@@ -192,7 +192,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 
   ──► W (UI clean-up: adopt a CSS framework — V's site writing clean-up folded in) ✅
   ──► Z1 (the v1 JSON API — entities, search, lists, generations, plays) ✅
-  ──► AC (play context — what each scrobbled play was played from)
+  ──► AC (play context — what each scrobbled play was played from) ✅
   ──► Y (entity browser — the browse UI over Z1's list endpoints)
   ──► Z2 (convert existing pages onto the API where incremental loading helps)
   ──► X (table standardisation — one way to render a table of entities)
@@ -206,11 +206,12 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W and Z1 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1 and AC have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
-left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23. Their
+left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
+built, verified and merged in one session 2026-12-01. Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -1358,9 +1359,10 @@ than for anything about the request.
 
 ---
 
-## AC — Play context
+## AC — Play context ✅ DONE
 
-**Specced** → `docs/specs/play-context-AC.md`. Added 2026-12-01, its own step rather than part of
+**Done** → `docs/specs/play-context-AC.md` is authoritative for what shipped (read it, not this
+summary, before touching it — its §6.1 is the verify record). Added 2026-12-01, its own step rather than part of
 Z2 (Finn's call). The scrobbler's recently-played response carries each play's **context** — the
 playlist, album, artist or Liked Songs it was played from — and R §9 had discarded it. AC stores it,
 carries it onto the export row that later supersedes the scrobble, fetches names for contexts Symr
@@ -1374,6 +1376,11 @@ recurring favourites (Oceanside, Japanese Posters, My playlist #134 with 4 track
 almost permanently. Neither measures what was pressed play on.
 
 History starts the day AC ships; there is no backfill.
+
+**Measured at Verify, 2026-12-01, against a real poll:** a Spotify-owned playlist context
+(`37i9dQZF1…`) 404s on the name fetch exactly as `docs/spotify_constraints.md` predicts, and costs
+that one request ever. **Liked Songs' context uri form is still unverified** — no Liked Songs plays
+were in the window; look at `/api/v1/contexts?kind=other` on production once one has been.
 
 ---
 

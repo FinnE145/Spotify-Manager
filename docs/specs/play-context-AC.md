@@ -193,17 +193,26 @@ resolves itself. Plus **`last_played_at`**, the newest such play's `ts`, or `nul
   played from sorts lowest, as an unscored entity does for `score`.
 - **Entity details** — playlist, album and artist details gain a `context_plays` section, same shape.
 - **Track detail** gains `contexts`: every context this track's plays came from, each
-  `{context, plays, last_played_at}` where `context` is the item shape `/contexts` uses without its
-  `plays`/`last_track`, ordered `last_played_at` descending.
-- **`GET /api/v1/plays`** — each play gains `context` (the same compact context shape, or `null`),
+  `{context, plays, last_played_at}`, ordered `last_played_at` descending (`plays` is a total, not
+  windowed). `context` is the **compact context shape** —
+  `{uri, kind, id, name, image_url, owner_name, spotify_url, url, entity}`, i.e. a `/contexts` item
+  without `last_played_at`, `plays` or `last_track`. *(As built — this spec first said "without its
+  plays/last_track", which kept the context's own `last_played_at`; that is meaningless on a single
+  play and duplicates the track's own `last_played_at` here, so Verify settled it.)*
+- **`GET /api/v1/plays`** — each play gains `context` (the compact context shape, or `null`),
   and the endpoint gains a `context=<uri>` filter. It combines with the existing entity filter
   rather than counting as one, so "plays of this song from this playlist" is one call.
+  **`/plays/timeline` takes the same `context=` filter** (as built: the two share one filter
+  declaration, and Z1 §9.2 documents the timeline as "same filters as /plays", so accepting the
+  param while ignoring it would have broken Z1's never-silently-ignored rule).
 - `GET /api/v1/` documents all of the above from the same param declarations as everything else.
 
 ### 5.2 Pages (Finn's call: all of them, matching existing layout and style)
 
 - **Playlist, album and artist pages** — under the existing `Plays` heading, a second line beside
-  `play_stats`, rendered by a new `context_stats` macro in `_macros.html` so all three pages match:
+  `play_stats`, rendered by a new `played_from_stats` macro in `_macros.html` so all three pages match (named
+  so as built — `context_stats` is the template variable it renders, and a macro of the same name
+  would shadow it):
   `Played from here: 12 plays · 5 in 30d · 2 in 7d · last 3 days ago` (or `Never played from here`
   when the total is 0). Same separators, same `datetime_span`, same thousands rule.
 - **Track page** — a new collapsible `Played from` section in the same style as the page's existing
@@ -235,13 +244,29 @@ resolves itself. Plus **`last_played_at`**, the newest such play's `ts`, or `nul
 
 ---
 
+## 6.1 Verify notes (2026-12-01)
+
+- **Driven against a real poll on the laptop.** 50 plays stored with their context, no duplicates,
+  the 173 pre-AC scrobbles left at `NULL`. Two contexts: Finn's `v39.0.1` (unknown to the laptop's
+  stale snapshot, so fetched and named) and a Spotify-owned `37i9dQZF1…` playlist, which **404'd
+  exactly as §1 predicted, was stamped, and is never retried**. Three Spotify requests in all.
+- **Still unverified: Liked Songs' `:collection` form.** No Liked Songs plays were in the window.
+  If the guess is wrong those plays store fine and surface as `kind: other` rather than linking —
+  `/api/v1/contexts?kind=other` on production is where to look.
+- `_is_known` checks only `artist`, not `artist_alias`: `artist_alias.artist_id` is a foreign key into
+  `artist`, so an alias id always has a row of its own.
+
+---
+
 ## 7. Side fix: generation-confirm buttons
 
 Finn, during this plan: the **Yes / No buttons on the new-generation prompt** (`/dev/snapshot`, and
 `/dev/generations`, which shares the macro) are unstyled — W missed them. They become Bootstrap
 buttons in `_macros.html`'s `generation_confirm_banner`: **Yes** `btn btn-primary btn-sm`, **No**
 `btn btn-outline-secondary btn-sm`. Any `style.css` rule that fights them is removed. The form's
-`id`, names and values are untouched — `generation_confirm.js` binds to them. Its own commit.
+`id`, names and values are untouched — `generation_confirm.js` binds to them. *(Planned as its own commit; it landed with the pages'
+commit instead, since `_macros.html` holds both changes and commits are whole files, per
+`CLAUDE.md`.)*
 
 ---
 
