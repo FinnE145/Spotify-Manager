@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime_span, play_stats, entity_link, spotify_track_link, score_display, breadcrumb_nav, cover_cell %}
+{% from "_macros.html" import datetime_span, play_stats, context_link, entity_link, spotify_track_link, score_display, breadcrumb_nav, cover_cell %}
 
 {% block title %}Symr | {{ track.name }}{% endblock %}
 
@@ -36,6 +36,32 @@
   {{ play_stats(stats) }}
 
   <hr>
+
+  {% if contexts %}
+  <h2 class="collapse-heading">
+    <button type="button" class="btn" data-bs-toggle="collapse" data-bs-target="#track-contexts"
+            aria-expanded="false" aria-controls="track-contexts">
+      Played from ({{ contexts|length }})
+    </button>
+  </h2>
+  <div class="collapse" id="track-contexts">
+    <table class="table table-sm table-hover align-middle">
+      <thead><tr><th></th><th>Context</th><th>Plays</th><th>Last played</th></tr></thead>
+      <tbody>
+        {% for c in contexts %}
+        <tr>
+          {{ cover_cell(c.image_url, '' if c.kind == 'other' else c.kind) }}
+          <td>{{ context_link(c) }}</td>
+          <td>{{ "{:,}".format(c.plays) }}</td>
+          <td class="muted">{{ datetime_span(c.last_played_at) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <hr>
+  {% endif %}
 
   <h2 class="collapse-heading">
     <button type="button" class="btn" data-bs-toggle="collapse" data-bs-target="#track-memberships"

@@ -296,7 +296,9 @@ _SECTION_DOCS = {
               "playlist row (live and removed; unfollowed playlists excluded) with position, "
               "added_at and removed_at; `aliases` the requested uris relinked onto it. "
               "`playlists` lists the playlists holding it live, each with its added_at, and "
-              "`generations` is {ordinals, total, tenure, run_count, first_ordinal, last_ordinal}."),
+              "`generations` is {ordinals, total, tenure, run_count, first_ordinal, last_ordinal}. "
+              "`contexts` lists every context its plays came from, newest first, each "
+              "{context, plays, last_played_at} (`plays` is a total, not windowed)."),
     "group": (" `pinned` (song only; null at other tiers) says whether the representative is pinned; "
               "`parents` the summaries of the tiers above, keyed by tier; `children` the next tier "
               "down (null at release); `members` every member track, ordered by score then name. "
@@ -307,14 +309,16 @@ _SECTION_DOCS = {
               "empty, if it was never fetched**, with `tracklist_count` and `total_duration_ms` null "
               "alongside it; `tracklist_fetched_at` set with `tracklist` still null means an earlier "
               "fetch failed. `appended` holds owned tracks not in the stored tracklist (all of them "
-              "when it is null). `playlists` and `generations` cover the owned tracks."),
+              "when it is null). `playlists` and `generations` cover the owned tracks. "
+              "`context_plays` counts plays played *from* the album."),
     "artist": (" `image_url` is null until fetched (`image_fetched_at` set with it still null means "
                "an earlier fetch failed). `merged_ids` are the alias ids folded into it; its tracks "
                "are not inlined -- list them with /api/v1/versions?artist=<id>. `playlists` and "
-               "`generations` cover every track credited to it."),
+               "`generations` cover every track credited to it. `context_plays` counts plays played "
+               "*from* the artist (alias ids included)."),
     "playlist": (" `generation` is {ordinal, started_at, ended_at} or null. Its items are not "
-                 "inlined: see /api/v1/playlists/<id>/items. A playlist has no `playlists` or "
-                 "`generations` section."),
+                 "inlined: see /api/v1/playlists/<id>/items. `context_plays` counts plays played "
+                 "*from* the playlist. A playlist has no `playlists` or `generations` section."),
 }
 _REQUEST_DOC = {
     "album": ("`spotify_request=1` makes exactly one Spotify request (always -- even if the tracklist "
@@ -378,6 +382,10 @@ def _make_list_view(type_):
     extra = "" if type_ == "playlist" else (
         ", `memberships` (live membership rows across its tracks), `generations` (how many "
         "generations it was present in) and `tenure` (its longest consecutive run of them)")
+    if type_ in resources.CONTEXTED:
+        extra += (". `context_plays` is the plays shape plus `last_played_at`, counting only plays "
+                  "*played from* it (`sort=context_plays` / `last_played`; an entity never played "
+                  "from sorts lowest)")
     view.__doc__ = _LIST_DOC.format(label=plural.capitalize(), type=type_, extra_metrics=extra)
     route(f"/{plural}", params=_list_params(type_))(view)
 
@@ -444,6 +452,8 @@ _PLAY_FILTERS = [
     for name in resources.PLAY_ENTITY_FILTERS
 ] + [
     P("source", "enum", "Only plays from this source.", choices=("export", "scrobble")),
+    P("context", "str", "Only plays played from this context uri (e.g. `spotify:playlist:<id>`). "
+      "Combines with an entity filter rather than counting as one."),
 ]
 
 
@@ -462,8 +472,11 @@ def plays():
     """Individual plays, newest first (`sort=ts` reverses).
 
     List envelope. Each play: `{id, ts, ms_played, source, track, spotify_track_uri,
-    reported, reason_start, reason_end, shuffle, skipped, platform, conn_country,
-    offline, offline_ts, incognito_mode}`. `track` is the track summary, resolved
+    context, reported, reason_start, reason_end, shuffle, skipped, platform, conn_country,
+    offline, offline_ts, incognito_mode}`. `context` is where the play was played from
+    (the compact context shape, see /api/v1/contexts) or null -- null for every export
+    row Symr could not carry a scrobble's context onto, and for a play with none.
+    `track` is the track summary, resolved
     through relinked uris, or null for a play that does not resolve (those cannot
     match an entity filter). `reported` is what the export claimed at play time;
     its `artist_name` is the *album* artist, so it misses featured credits. At most
@@ -471,7 +484,7 @@ def plays():
     a = parse_args(_PARAMS["plays"])
     return jsonify(resources.plays_list(
         db.get_db(), _play_entity(a), a["source"], _window(a), a["sort"] == "ts",
-        a["page"], a["per_page"]))
+        a["page"], a["per_page"], context=a["context"]))
 
 
 @route("/plays/timeline", params=[
@@ -489,7 +502,38 @@ def plays_timeline():
     DST changes. Same filters as /plays. Spends no Spotify request."""
     a = parse_args(_PARAMS["plays_timeline"])
     return jsonify(resources.plays_timeline(
-        db.get_db(), _play_entity(a), a["source"], _window(a), a["bucket"]))
+        db.get_db(), _play_entity(a), a["source"], _window(a), a["bucket"], context=a["context"]))
+
+
+# -- Contexts (play-context-AC.md §5.1) -----------------------------------------------------
+
+
+@route("/contexts", params=[
+    P("kind", "enum", "Only contexts of this kind. `liked` is Liked Songs, `other` anything Symr "
+      "cannot map to an entity.", choices=resources.CONTEXT_KINDS),
+    P("sort", "enum", "`-last_played` newest first (the default), `last_played`, `-plays` or "
+      "`plays`. `plays` is the window count when from/to are given, else the total. An id "
+      "tie-break is always appended.", default="-last_played",
+      choices=("last_played", "-last_played", "plays", "-plays")),
+    *WINDOW, *PAGING])
+def contexts():
+    """Where plays were played from: every playlist, album, artist or Liked Songs a
+    scrobbled play has come from, one item each. List envelope.
+
+    Each: `{uri, kind, id, name, image_url, owner_name, spotify_url, url, entity,
+    last_played_at, plays, last_track}`. `entity` is Symr's own playlist/album/artist
+    summary when Symr has it (null otherwise -- a Daily Mix, a playlist nobody follows),
+    and `name`/`image_url`/`owner_name` come from it when present, else from the one name
+    fetch Symr makes per unknown context (null if that never succeeded). `url` is the Symr
+    page or null; `spotify_url` is derived from the uri, null for `liked` and `other`.
+    `plays` is the plays shape (total, past_30d, past_7d, window, data_through);
+    `last_played_at` ignores from/to; `last_track` is the track summary of the newest
+    play from it. History starts the day tracking shipped and only scrobbled plays carry
+    a context. "My most recent playlists" is `?kind=playlist&per_page=8`. Spends no Spotify
+    request."""
+    a = parse_args(_PARAMS["contexts"])
+    return jsonify(resources.contexts_list(
+        db.get_db(), a["kind"], a["sort"], _window(a), a["page"], a["per_page"]))
 
 
 # -- Generations (§9.3) -----------------------------------------------------------------------

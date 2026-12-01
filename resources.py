@@ -40,6 +40,7 @@ import entities
 import generations
 import jobs
 import normalize
+import play_context
 import scoring
 import scrobble
 import search
@@ -223,6 +224,7 @@ class _Metrics:
         self.week_start = (now - timedelta(days=entities._WEEK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.data_through = conn.execute("SELECT MAX(ts) FROM play").fetchone()[0]
         self._full = {}
+        self._context = None
 
     def _load(self, name, loader, track_ids):
         if name in self._full:
@@ -280,6 +282,12 @@ class _Metrics:
                 month += t[1]
                 week += t[2]
                 win += t[3]
+        return self.play_shape(total, month, week, win)
+
+    def play_shape(self, total, month, week, win):
+        """The one place the rolling-window rule lives: a window is None when
+        the play data ends before it starts. Shared by `plays` and by AC's
+        `context_plays`, which must follow exactly the same rule."""
         dt = self.data_through
         return {
             "total": total,
@@ -287,6 +295,26 @@ class _Metrics:
             "past_7d": None if dt and dt < self.week_start else week,
             "window": win if self.window.has_range else None,
             "data_through": dt,
+        }
+
+    # -- plays from a context (play-context-AC.md §5) ------------------------
+
+    def context_by_entity(self):
+        """{(entity_type, entity_id): stats}, loaded once per request."""
+        if self._context is None:
+            w = self.window
+            self._context = play_context.stats_by_entity(
+                self.conn, self.month_start, self.week_start, w.lo, w.hi, w.min_played_ms
+            )
+        return self._context
+
+    def context_plays(self, type_, entity_id):
+        """The `plays` shape plus `last_played_at`, over plays whose context
+        resolves to this playlist / album / artist."""
+        s = self.context_by_entity().get((type_, entity_id), play_context.ZERO_STATS)
+        return {
+            **self.play_shape(s["total"], s["month"], s["week"], s["window"]),
+            "last_played_at": s["last"],
         }
 
     def play_sort_value(self, track_ids, by_track):
@@ -762,6 +790,97 @@ def resolve_artist(conn, artist_id):
     return row[0] if row else artist_id
 
 
+# -- Contexts (play-context-AC.md §5.1) --------------------------------------------------
+
+
+def context_summaries(conn, uris):
+    """{uri: {uri, kind, id, name, image_url, owner_name, spotify_url, url,
+    entity}} -- the compact shape every place a context appears shares.
+
+    `entity` is Symr's own summary (the unchanged playlist/album/artist shape)
+    when Symr has it, else None; `name`/`image_url`/`owner_name` come from that
+    entity when there is one, else from the one-off fetch, so a caller reads
+    one set of fields either way. `url` is the Symr page or None."""
+    desc = play_context.describe(conn, uris)
+    by_type = {"playlist": [], "album": [], "artist": []}
+    for d in desc.values():
+        if d["known"]:
+            by_type[d["entity_type"]].append(d["entity_id"])
+    entities_by_type = {t: summaries(conn, t, ids) for t, ids in by_type.items()}
+    out = {}
+    for uri, d in desc.items():
+        entity = entities_by_type[d["entity_type"]].get(d["entity_id"]) if d["known"] else None
+        out[uri] = {
+            "uri": uri, "kind": d["kind"], "id": d["id"], "name": d["name"],
+            "image_url": d["image_url"], "owner_name": d["owner_name"],
+            "spotify_url": d["spotify_url"],
+            "url": entity_url(d["entity_type"], d["entity_id"]) if entity else None,
+            "entity": entity,
+        }
+    return out
+
+
+def track_contexts(conn, track_id):
+    """§5.1: every context this track's plays came from, newest first."""
+    rows = play_context.track_contexts(conn, track_id)
+    ctx = context_summaries(conn, [r[0] for r in rows])
+    return [
+        {"context": ctx[uri], "plays": plays, "last_played_at": last}
+        for uri, plays, last in rows
+    ]
+
+
+CONTEXT_KINDS = ("playlist", "album", "artist", "liked", "other")
+
+
+def contexts_list(conn, kind, sort, window, page, per_page):
+    """§5.1's GET /contexts: every context in play_context, one item each.
+    `sort` is "last_played" / "plays", optionally "-"-prefixed. An id tie-break
+    (the uri, ascending) is last in line even for a descending sort."""
+    metrics = _Metrics(conn, window)
+    stats = play_context.uri_stats(
+        conn, metrics.month_start, metrics.week_start, window.lo, window.hi, window.min_played_ms
+    )
+    uris = sorted(
+        r[0] for r in conn.execute("SELECT uri FROM play_context")
+        if kind is None or play_context.parse_uri(r[0])[0] == kind
+    )
+    descending = sort.startswith("-")
+    key = sort.lstrip("-")
+
+    def value(uri):
+        s = stats.get(uri, play_context.ZERO_STATS)
+        if key == "last_played":
+            return s["last"] or ""
+        return s["window"] if window.has_range else s["total"]
+
+    uris.sort(key=value, reverse=descending)
+    start = (page - 1) * per_page
+    page_uris = uris[start:start + per_page]
+    ctx = context_summaries(conn, page_uris)
+
+    last_track = {}
+    for uri in page_uris:
+        row = conn.execute(
+            "SELECT x.track_id FROM play p JOIN played_uri_track x ON x.uri = p.spotify_track_uri "
+            "WHERE p.context_uri = ? ORDER BY p.ts DESC, p.id DESC LIMIT 1", (uri,),
+        ).fetchone()
+        if row:
+            last_track[uri] = row[0]
+    tracks = track_summaries(conn, list(last_track.values()))
+
+    items = []
+    for uri in page_uris:
+        s = stats.get(uri, play_context.ZERO_STATS)
+        items.append({
+            **ctx[uri],
+            "last_played_at": s["last"],
+            "plays": metrics.play_shape(s["total"], s["month"], s["week"], s["window"]),
+            "last_track": tracks.get(last_track.get(uri)),
+        })
+    return {"items": items, "total": len(uris), "page": page, "per_page": per_page}
+
+
 # -- Details (§6.2) --------------------------------------------------------------------
 
 
@@ -846,6 +965,7 @@ def track_detail(conn, track_id, window):
             for r in mem_rows if r["playlist_id"] in pl
         ],
         "aliases": aliases,
+        "contexts": track_contexts(conn, track_id),
         **_entity_sections(conn, [track_id], window),
     }
 
@@ -978,6 +1098,7 @@ def album_detail(conn, album_id, window, *, spotify_request=False, queue_unowned
         "tracklist_count": None if tracklist is None else len(tracklist),
         "appended": appended,
         "total_duration_ms": total_duration,
+        "context_plays": _Metrics(conn, window).context_plays("album", album_id),
         **_entity_sections(conn, owned_ids, window),
     }
 
@@ -1020,6 +1141,7 @@ def artist_detail(conn, artist_id, window, *, spotify_request=False):
         "version_count": version_count,
         "album_count": len(albums),
         "albums": albums,
+        "context_plays": _Metrics(conn, window).context_plays("artist", artist_id),
         **_entity_sections(conn, track_ids, window),
     }
 
@@ -1052,6 +1174,7 @@ def playlist_detail(conn, playlist_id, window):
              "ended_at": span["ended_at"]}
             if span is not None else None
         ),
+        "context_plays": _Metrics(conn, window).context_plays("playlist", playlist_id),
         **sections,
     }
 
@@ -1100,6 +1223,7 @@ def playlist_items(conn, playlist_id, page, per_page, include_removed=False):
 # -- Lists (§7) --------------------------------------------------------------------------
 
 TRACKLIKE = ("track",) + GROUP_TIERS
+CONTEXTED = ("playlist", "album", "artist")  # the types a play can be played *from*
 _NO_PLAYLIST = tuple(t for t in TYPES if t != "playlist")
 
 # Which types accept each filter / sort (§7.3, §7.4). api.py rejects a real one
@@ -1122,6 +1246,7 @@ SORT_TYPES = {
     "memberships": _NO_PLAYLIST, "generations": _NO_PLAYLIST, "tenure": _NO_PLAYLIST,
     "duration": TRACKLIKE,
     "release_date": TRACKLIKE + ("album",),
+    "context_plays": CONTEXTED, "last_played": CONTEXTED,
 }
 
 
@@ -1327,6 +1452,16 @@ class _SortKeys:
         by_track = self.metrics.memberships_by_track(self._all_tracks())
         return {i: self.metrics.memberships(self.cov[i], by_track) for i in self.ids}
 
+    def _v_context_plays(self):
+        by = self.metrics.context_by_entity()
+        key = "window" if self.window.has_range else "total"
+        return {i: by.get((self.type_, i), play_context.ZERO_STATS)[key] for i in self.ids}
+
+    def _v_last_played(self):
+        # "" for never, so an entity never played from sorts lowest.
+        by = self.metrics.context_by_entity()
+        return {i: by.get((self.type_, i), play_context.ZERO_STATS)["last"] or "" for i in self.ids}
+
     def _facts(self):
         by_track = self.metrics.ordinals_by_track(self._all_tracks())
         return {i: generation_facts(self.metrics.ordinals(self.cov[i], by_track)) for i in self.ids}
@@ -1404,6 +1539,8 @@ def entity_metrics(conn, type_, ids, window):
             m["memberships"] = metrics.memberships(cov[i], mem)
             m["generations"] = facts["total"]
             m["tenure"] = facts["tenure"]
+        if type_ in CONTEXTED:
+            m["context_plays"] = metrics.context_plays(type_, i)
         out[i] = m
     return out
 
@@ -1487,7 +1624,7 @@ def search_results(conn, q, type_=None, page=1, per_page=DEFAULT_PER_PAGE):
 PLAY_ENTITY_FILTERS = ("track", "song", "version", "recording", "release", "album", "artist", "playlist")
 
 
-def _plays_from(conn, entity, window, source):
+def _plays_from(conn, entity, window, source, context=None):
     """(FROM/WHERE sql, params) for the play filters. Resolution goes through
     played_uri_track, so relinked uris count and an unresolved play cannot
     match an entity filter."""
@@ -1515,30 +1652,34 @@ def _plays_from(conn, entity, window, source):
             params.append(value)
     if source is not None:
         where += " AND p.source = ?"; params.append(source)
+    if context is not None:
+        where += " AND p.context_uri = ?"; params.append(context)
     bounds, bparams = _play_bounds_sql(window)
     return f"FROM play p {joins} WHERE {where}{bounds}", params + bparams
 
 
-def plays_list(conn, entity, source, window, ascending, page, per_page):
+def plays_list(conn, entity, source, window, ascending, page, per_page, context=None):
     """§9.1: individual plays, newest first unless `ascending`. `ip_addr` is
     never selected."""
-    from_sql, params = _plays_from(conn, entity, window, source)
+    from_sql, params = _plays_from(conn, entity, window, source, context)
     total = conn.execute(f"SELECT COUNT(*) {from_sql}", params).fetchone()[0]
     order = "ASC" if ascending else "DESC"
     rows = conn.execute(
         "SELECT p.id, p.ts, p.ms_played, p.source, p.spotify_track_uri, p.reported_track_name, "
         "p.reported_artist_name, p.reported_album_name, p.reason_start, p.reason_end, p.shuffle, "
         "p.skipped, p.platform, p.conn_country, p.offline, p.offline_ts, p.incognito_mode, "
-        f"x.track_id {from_sql} ORDER BY p.ts {order}, p.id {order} LIMIT ? OFFSET ?",
+        f"p.context_uri, x.track_id {from_sql} ORDER BY p.ts {order}, p.id {order} LIMIT ? OFFSET ?",
         params + [per_page, (page - 1) * per_page],
     ).fetchall()
     tracks = track_summaries(conn, [r["track_id"] for r in rows if r["track_id"]])
+    contexts = context_summaries(conn, [r["context_uri"] for r in rows if r["context_uri"]])
     return {
         "items": [
             {
                 "id": r["id"], "ts": r["ts"], "ms_played": r["ms_played"], "source": r["source"],
                 "track": tracks.get(r["track_id"]),
                 "spotify_track_uri": r["spotify_track_uri"],
+                "context": contexts.get(r["context_uri"]),
                 "reported": {
                     "track_name": r["reported_track_name"],
                     "artist_name": r["reported_artist_name"],
@@ -1572,11 +1713,11 @@ def _next_bucket(start, bucket):
     return (start.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
-def plays_timeline(conn, entity, source, window, bucket):
+def plays_timeline(conn, entity, source, window, bucket, context=None):
     """§9.2: play and ms_played totals per day/week/month, empty buckets
     included as zeros. A bucket's boundaries are real local midnights converted
     to UTC, so a DST change inside a week cannot shift a play across them."""
-    from_sql, params = _plays_from(conn, entity, window, source)
+    from_sql, params = _plays_from(conn, entity, window, source, context)
     plays = conn.execute(f"SELECT p.ts, p.ms_played {from_sql} ORDER BY p.ts", params).fetchall()
     data_through = conn.execute("SELECT MAX(ts) FROM play").fetchone()[0]
     tz = window.tz

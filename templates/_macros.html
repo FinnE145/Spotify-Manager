@@ -31,8 +31,8 @@
   <form id="generation-confirm-form" method="post" action="{{ url_for('dev_generations_confirm') }}" class="inline-form">
     <input type="hidden" name="playlist_id" value="{{ pending.playlist_id }}">
     <input type="hidden" name="return_to" value="{{ return_to }}">
-    <button type="submit" name="decision" value="yes">Yes</button>
-    <button type="submit" name="decision" value="no">No</button>
+    <button type="submit" name="decision" value="yes" class="btn btn-primary btn-sm">Yes</button>
+    <button type="submit" name="decision" value="no" class="btn btn-outline-secondary btn-sm">No</button>
   </form>
 </div>
 {%- endif %}
@@ -49,6 +49,34 @@
   &middot; {{ "{:,}".format(stats.week) if stats.week is not none else "—" }} in 7d
   {%- if stats.data_through %} &middot; data through {{ datetime_span(stats.data_through) }}{% endif %}
 </span>
+{%- endmacro %}
+
+{# "Played from here" for a playlist / album / artist (docs/specs/play-context-AC.md
+   §5.2): plays whose *context* is this entity, as opposed to play_stats'
+   plays-of-its-tracks. Same separators and the same None -> "—" rule, so the
+   two lines read as a pair on the page. #}
+{% macro played_from_stats(stats) -%}
+<span class="play-stats">
+  {%- if stats.total %}
+  Played from here: {{ "{:,}".format(stats.total) }} play{{ "" if stats.total == 1 else "s" }}
+  &middot; {{ "{:,}".format(stats.month) if stats.month is not none else "—" }} in 30d
+  &middot; {{ "{:,}".format(stats.week) if stats.week is not none else "—" }} in 7d
+  &middot; last {{ datetime_span(stats.last) }}
+  {%- else %}
+  Never played from here
+  {%- endif %}
+</span>
+{%- endmacro %}
+
+{# A play context (play_context.describe's shape) as a link: into Symr when Symr
+   has the entity, out to Spotify when it doesn't, plain text when there is
+   nothing to open at all (an unrecognised uri). Shared by the track page's
+   `Played from` table and /dev/scrobble's Context column so the two can't
+   drift. #}
+{% macro context_link(c) -%}
+{%- if c.known %}{{ entity_link(c.entity_type, c.entity_id, c.name) }}
+{%- elif c.spotify_url %}<a href="{{ c.spotify_url }}" target="_blank" rel="noreferrer">{{ c.name or c.kind|capitalize }} <i class="bi bi-box-arrow-up-right"></i></a>
+{%- else %}{{ c.name or "Unknown context" }}{% endif -%}
 {%- endmacro %}
 
 {# One way to link every entity kind, so it can't drift page to page. song/

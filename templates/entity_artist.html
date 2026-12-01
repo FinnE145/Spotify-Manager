@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime_span, play_stats, entity_link, generation_strip, score_display, cover_cell %}
+{% from "_macros.html" import datetime_span, play_stats, played_from_stats, entity_link, generation_strip, score_display, cover_cell %}
 
 {% block title %}Symr | {{ artist.name }}{% endblock %}
 
@@ -41,6 +41,7 @@
 
   <h2>Plays</h2>
   {{ play_stats(stats) }}
+  <div>{{ played_from_stats(context_stats) }}</div>
 
   <hr>
 

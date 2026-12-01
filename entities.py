@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 import canonical
 import generations
 import jobs
+import play_context
 import scoring
 from spotify_client import get_spotify_client
 
@@ -72,6 +73,43 @@ def play_stats(conn, track_ids):
     if data_through and data_through < week_start:
         week = None
     return {"total": row["total"], "month": month, "week": week, "data_through": data_through}
+
+
+def context_stats(conn, entity_type, entity_id):
+    """Plays *played from* a playlist / album / artist (play-context-AC.md §5):
+    {"total", "month", "week", "last", "data_through"}, on exactly play_stats'
+    rule -- a window is None when the play data ends before it starts, so a
+    young history reads differently from a genuine zero (Finn's call: nothing
+    special for "since tracking began"). `last` is the newest such play's ts,
+    None when there is none."""
+    data_through = conn.execute("SELECT MAX(ts) FROM play").fetchone()[0]
+    now = datetime.now(timezone.utc)
+    week_start = (now - timedelta(days=_WEEK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    month_start = (now - timedelta(days=_MONTH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    s = play_context.stats_by_entity(conn, month_start, week_start).get(
+        (entity_type, entity_id), play_context.ZERO_STATS
+    )
+    month, week = s["month"], s["week"]
+    if data_through and data_through < month_start:
+        month = None
+    if data_through and data_through < week_start:
+        week = None
+    return {
+        "total": s["total"], "month": month, "week": week,
+        "last": s["last"], "data_through": data_through,
+    }
+
+
+def track_contexts(conn, track_id):
+    """The track page's `Played from` rows: every context this track's plays
+    came from, newest first, each play_context.describe's light shape plus
+    `plays` and `last_played_at`."""
+    rows = play_context.track_contexts(conn, track_id)
+    described = play_context.describe(conn, [r[0] for r in rows])
+    return [
+        {**described[uri], "plays": plays, "last_played_at": last}
+        for uri, plays, last in rows
+    ]
 
 
 def playlists_for_tracks(conn, track_ids):
@@ -443,6 +481,7 @@ def track_detail(conn, track_id):
         "breadcrumb": _breadcrumb(conn, "track", [track_id], {track_id: track}),
         "memberships": memberships,
         "stats": play_stats(conn, [track_id]),
+        "contexts": track_contexts(conn, track_id),
         "aliases": aliases,
         "score": scoring.get_both(conn, "track", track_id),
     }
@@ -510,6 +549,7 @@ def playlist_detail(conn, playlist_id):
         "artist_credits": artist_credits,
         "totals": totals,
         "stats": play_stats(conn, live_track_ids),
+        "context_stats": context_stats(conn, "playlist", playlist_id),
         "generation": generation,
         "score": scoring.playlist_scores(conn, [playlist_id]).get(
             playlist_id, {"all_time": 0.0, "recent": 0.0}
@@ -673,6 +713,7 @@ def album_detail(conn, album_id):
         "known_count": len(owned_ids),
         "total_duration": format_duration(sum(durations)) if complete else None,
         "stats": play_stats(conn, owned_ids),
+        "context_stats": context_stats(conn, "album", album_id),
         "playlists": playlists_for_tracks(conn, owned_ids),
         "score": scoring.album_scores(conn, [album_id]).get(
             album_id, {"all_time": 0.0, "recent": 0.0}
@@ -783,6 +824,7 @@ def artist_detail(conn, artist_id):
         "ordinals": generations.presence_for_tracks(conn, all_track_ids),
         "spans": generations.generation_spans(conn),
         "stats": play_stats(conn, all_track_ids),
+        "context_stats": context_stats(conn, "artist", artist_id),
         "score": scoring.artist_group_score(conn, [artist_id]),
     }
 

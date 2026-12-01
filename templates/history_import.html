@@ -115,6 +115,8 @@
           <th>Files</th>
           <th>Rows read</th>
           <th>Rows inserted</th>
+          <th>Contexts carried</th>
+          <th>Contexts unmatched</th>
           <th>Covered range</th>
           <th>Error</th>
         </tr>
@@ -128,6 +130,8 @@
           <td>{{ imp.files_parsed if imp.files_parsed is not none else "" }}</td>
           <td>{{ "{:,}".format(imp.rows_read) if imp.rows_read is not none else "" }}</td>
           <td>{{ "{:,}".format(imp.rows_inserted) if imp.rows_inserted is not none else "" }}</td>
+          <td>{{ "{:,}".format(imp.contexts_carried) if imp.contexts_carried is not none else "" }}</td>
+          <td>{{ "{:,}".format(imp.contexts_unmatched) if imp.contexts_unmatched is not none else "" }}</td>
           <td>
             {%- if imp.range_start -%}
             {{ datetime_span(imp.range_start) }} → {{ datetime_span(imp.range_end) }}
