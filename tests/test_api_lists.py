@@ -504,7 +504,9 @@ def test_entity_metrics_roll_up_each_types_own_tracks(client, conn):
     assert alpha_album["plays"]["total"] == 2 and alpha_album["memberships"] == 1
     assert song["plays"]["total"] == 2 + 4 and song["memberships"] == 1
     assert playlist == 1 + 2  # the removed row's track is not covered
-    assert set(list_playlist) == {"plays"}  # a playlist has no memberships/generations/tenure
+    # A playlist has no memberships/generations/tenure; play-context-AC.md §5.1
+    # added context_plays to the three types a play can be played *from*.
+    assert set(list_playlist) == {"plays", "context_plays"}
 
 
 def test_generation_metrics_use_the_same_runs_rule_as_the_tenure_page(client, conn):

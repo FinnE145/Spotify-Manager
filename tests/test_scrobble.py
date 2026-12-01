@@ -816,7 +816,8 @@ def test_the_export_divider_is_rendered_once_between_the_two_sources(client, con
         "Older Export"
     )
     # Spans the whole table, or it would draw a rule under one column only.
-    assert body.count('colspan="4"') == 1
+    # Five columns since play-context-AC.md §5.2 added Context (it was four).
+    assert body.count('colspan="5"') == 1
 
 
 def test_a_play_renders_its_album_cover_and_falls_back_to_the_song_glyph(client, conn):

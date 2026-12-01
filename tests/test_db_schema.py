@@ -65,6 +65,35 @@ CREATE TABLE wanted_uri (
 """
 
 
+# `play` and `play_import` before play-context-AC added the context columns.
+LEGACY_PLAY = """
+CREATE TABLE play (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    row_hash TEXT NOT NULL UNIQUE,
+    source TEXT NOT NULL DEFAULT 'export',
+    import_id INTEGER,
+    source_file TEXT,
+    ts TEXT NOT NULL,
+    ms_played INTEGER NOT NULL,
+    spotify_track_uri TEXT NOT NULL
+);
+CREATE TABLE play_import (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'export',
+    uploaded_at TEXT,
+    original_name TEXT,
+    folder TEXT NOT NULL,
+    files_parsed INTEGER,
+    rows_read INTEGER,
+    rows_inserted INTEGER,
+    range_start TEXT,
+    range_end TEXT,
+    error TEXT
+);
+"""
+
+
 @pytest.fixture
 def legacy():
     """Opens a second database file, for building old schemas in.
@@ -173,6 +202,29 @@ def test_an_album_id_is_added_to_wanted_uri_and_backfilled_from_the_tracklist(le
     # A uri belonging to no stored tracklist has nothing to match against and
     # is left alone rather than guessed at.
     assert rows["spotify:track:zz"] is None
+
+
+def test_the_context_columns_and_index_are_added_to_old_play_tables_without_losing_rows(legacy):
+    # source: play-context-AC.md §2.1 / §3 -- play.context_uri and its index,
+    # play_import.contexts_carried / contexts_unmatched. This is the path the
+    # real symr.db takes on the first start after AC ships, so existing plays
+    # must survive it with a NULL context.
+    legacy.executescript(LEGACY_PLAY)
+    legacy.execute(
+        "INSERT INTO play (row_hash, ts, ms_played, spotify_track_uri) "
+        "VALUES ('h', '2024-01-01T00:00:00Z', 1000, 'spotify:track:t1')"
+    )
+    legacy.commit()
+    assert "context_uri" not in columns(legacy, "play")
+
+    upgrade(legacy)
+
+    assert "context_uri" in columns(legacy, "play")
+    assert {"contexts_carried", "contexts_unmatched"} <= columns(legacy, "play_import")
+    indexes = {r[1] for r in legacy.execute("PRAGMA index_list(play)")}
+    assert "idx_play_context" in indexes
+    assert legacy.execute("SELECT context_uri FROM play WHERE row_hash = 'h'").fetchone()[0] is None
+    upgrade(legacy)  # and running it again is a no-op, not an error
 
 
 # -- The `roundtrip_failed_uri` rebuild -------------------------------------

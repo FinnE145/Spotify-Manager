@@ -207,6 +207,7 @@ def test_a_play_carries_every_documented_field(client, conn):
     assert play == {
         "ts": "2025-05-05T05:05:05Z", "ms_played": 12345, "source": "export",
         "spotify_track_uri": "spotify:track:t-aard",
+        "context": None,  # play-context-AC.md §5.1: null for a play with no context
         "reported": {"track_name": "Aardvark!", "artist_name": "Beta", "album_name": "Alpha Album"},
         "reason_start": "clickrow", "reason_end": "fwdbtn", "shuffle": True, "skipped": True,
         "platform": "ios", "conn_country": "CA", "offline": True, "offline_ts": "2025-05-05T05:00:00Z",

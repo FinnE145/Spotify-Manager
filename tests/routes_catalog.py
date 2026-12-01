@@ -278,6 +278,7 @@ CASES = (
     Case("api.playlist_items", "GET", "/api/v1/playlists/{playlist}/items"),
     Case("api.plays", "GET", "/api/v1/plays"),
     Case("api.plays_timeline", "GET", "/api/v1/plays/timeline"),
+    Case("api.contexts", "GET", "/api/v1/contexts"),
     Case("api.generations_index", "GET", "/api/v1/generations"),
     Case("api.generations_pending", "GET", "/api/v1/generations/pending"),
     Case("api.generation_detail", "GET", "/api/v1/generations/{generation_ordinal}"),

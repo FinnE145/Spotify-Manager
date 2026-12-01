@@ -217,13 +217,22 @@ class FakeSpotify:
             self.tracks[track["id"]] = track
         return playlist
 
-    def add_recently_played(self, track, played_at):
+    def add_recently_played(self, track, played_at, context=None):
         """Seeds one item for current_user_recently_played, in the order
         added (most-recent-first, matching the real endpoint -- callers
         should add newest first). Registers the track so it's also servable
-        by sp.track()."""
+        by sp.track().
+
+        `context` is a uri string (play-context-AC.md §1), shaped as the real
+        endpoint shapes it -- `{type, uri, href, external_urls}` -- or None,
+        which the endpoint really does send for a play with no surrounding
+        context. Its `type` is the uri's own, so a Liked Songs uri
+        ("spotify:user:finn:collection") reads as `collection`."""
         self.tracks.setdefault(track["id"], track)
-        self.recently_played.append({"track": track, "played_at": played_at, "context": None})
+        if context is not None:
+            kind = "collection" if context.endswith(":collection") else context.split(":")[1]
+            context = {"type": kind, "uri": context, "href": None, "external_urls": {}}
+        self.recently_played.append({"track": track, "played_at": played_at, "context": context})
 
     def add_saved_tracks(self, tracks):
         """Seeds Liked Songs, which snapshot pulls through its own endpoint
@@ -292,8 +301,8 @@ class FakeSpotify:
         self._record("current_user_saved_tracks", limit=limit, offset=offset)
         return self._paginate(self.saved_tracks, limit, offset)
 
-    def playlist(self, playlist_id):
-        self._record("playlist", playlist_id)
+    def playlist(self, playlist_id, fields=None):
+        self._record("playlist", playlist_id, fields=fields)
         for playlist in self.playlists:
             if playlist["id"] == playlist_id:
                 return playlist
