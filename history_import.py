@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import config
 import db
 import jobs
+import play_context
 import scoring
 
 # One folder per upload, named for the upload time (UTC, like every other
@@ -244,9 +245,36 @@ def _parse_folder(conn, import_id, folder, counts):
 
 
 def _finish(conn, import_id, counts, error):
+    # scrobbling-R.md §6: a successful import supersedes every scrobble its
+    # range covers -- deleted, not merged or flagged, since a scrobble is a
+    # low-fidelity placeholder (a derived ms_played, NULL reason/skip/shuffle)
+    # that must not sit beside the export's real row and double-count the
+    # play. scoring.recompute already runs on this path, so the deletion is
+    # reflected without a second call.
+    #
+    # The one exception is the play's context (play-context-AC.md §3): the
+    # export has none, so each scrobble's context is first handed to the export
+    # row that is the same play. contexts_carried / contexts_unmatched stay NULL
+    # when nothing was superseded, so "0 unmatched" only ever means a real zero.
+    carried = unmatched = None
+    if error is None and counts["range_end"] is not None:
+        scrobbles = [
+            (r[0], r[1], r[2])
+            for r in conn.execute(
+                "SELECT spotify_track_uri, ts, context_uri FROM play "
+                "WHERE source = 'scrobble' AND ts <= ? AND context_uri IS NOT NULL "
+                "ORDER BY ts, id",
+                (counts["range_end"],),
+            )
+        ]
+        carried, unmatched = play_context.carry_over(conn, scrobbles)
+        conn.execute(
+            "DELETE FROM play WHERE source = 'scrobble' AND ts <= ?", (counts["range_end"],)
+        )
     conn.execute(
         "UPDATE play_import SET files_parsed = ?, rows_read = ?, rows_inserted = ?, "
-        "range_start = ?, range_end = ?, error = ? WHERE id = ?",
+        "range_start = ?, range_end = ?, error = ?, contexts_carried = ?, "
+        "contexts_unmatched = ? WHERE id = ?",
         (
             counts["files_parsed"],
             counts["rows_read"],
@@ -254,19 +282,11 @@ def _finish(conn, import_id, counts, error):
             counts["range_start"],
             counts["range_end"],
             error,
+            carried,
+            unmatched,
             import_id,
         ),
     )
-    # scrobbling-R.md §6: a successful import supersedes every scrobble its
-    # range covers -- deleted, not merged or flagged, since a scrobble is a
-    # low-fidelity placeholder (a derived ms_played, NULL reason/skip/shuffle)
-    # that must not sit beside the export's real row and double-count the
-    # play. scoring.recompute already runs on this path, so the deletion is
-    # reflected without a second call.
-    if error is None and counts["range_end"] is not None:
-        conn.execute(
-            "DELETE FROM play WHERE source = 'scrobble' AND ts <= ?", (counts["range_end"],)
-        )
     conn.commit()
 
 
@@ -351,7 +371,8 @@ def latest_upload(conn):
 def import_rows(conn):
     return conn.execute(
         "SELECT id, kind, uploaded_at, original_name, files_parsed, rows_read, "
-        "rows_inserted, range_start, range_end, error FROM play_import ORDER BY id DESC"
+        "rows_inserted, range_start, range_end, error, contexts_carried, contexts_unmatched "
+        "FROM play_import ORDER BY id DESC"
     ).fetchall()
 
 

@@ -318,6 +318,23 @@ CREATE TABLE IF NOT EXISTS play (
     incognito_mode    INTEGER
 );
 
+-- One row per distinct play context ever seen (docs/specs/play-context-AC.md
+-- §2.3): a playlist/album/artist/Liked Songs a scrobbled play was played from.
+-- Holds only what has to be *remembered* -- that it was seen, and what the
+-- one-off name fetch returned. Counts and last-played times are always
+-- derived from `play`, so nothing here can go stale.
+CREATE TABLE IF NOT EXISTS play_context (
+    uri           TEXT PRIMARY KEY,
+    first_seen_at TEXT NOT NULL,
+    name          TEXT,
+    image_url     TEXT,
+    owner_name    TEXT,
+    -- Stamped on success AND on failure, so a context that can't be fetched
+    -- (an algorithmic playlist) costs one request ever. NULL = never tried.
+    fetched_at    TEXT,
+    fetch_error   TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_play_uri ON play(spotify_track_uri);
 CREATE INDEX IF NOT EXISTS idx_play_ts ON play(ts);
 CREATE INDEX IF NOT EXISTS idx_play_import ON play(import_id);
@@ -757,6 +774,17 @@ def _migrate(conn):
     play_columns = {row[1] for row in conn.execute("PRAGMA table_info(play)")}
     if "poll_id" not in play_columns:
         conn.execute("ALTER TABLE play ADD COLUMN poll_id INTEGER REFERENCES scrobble_poll(id)")
+    # docs/specs/play-context-AC.md §2.1. Verbatim context uri; NULL = none known.
+    if "context_uri" not in play_columns:
+        conn.execute("ALTER TABLE play ADD COLUMN context_uri TEXT")
+    # Here rather than in SCHEMA: on a DB that predates the column, SCHEMA runs
+    # first and an index on a column that does not exist yet would fail.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_play_context ON play(context_uri)")
+
+    import_columns = {row[1] for row in conn.execute("PRAGMA table_info(play_import)")}
+    for column in ("contexts_carried", "contexts_unmatched"):
+        if column not in import_columns:
+            conn.execute(f"ALTER TABLE play_import ADD COLUMN {column} INTEGER")
 
     wanted_uri_columns = {row[1] for row in conn.execute("PRAGMA table_info(wanted_uri)")}
     if "album_id" not in wanted_uri_columns:

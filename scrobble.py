@@ -22,6 +22,7 @@ from spotipy.exceptions import SpotifyException
 import api_log
 import db
 import jobs
+import play_context
 import scoring
 import snapshot
 from spotify_client import get_spotify_client
@@ -180,6 +181,16 @@ def poll(conn):
     if rows_inserted:
         scoring.request_recompute()
 
+    # AC §4.2: names for contexts Symr has never seen, after the ingest has
+    # committed (it commits per context itself). A 429 backs the whole poller
+    # off exactly as the poll's own request would.
+    retry_after = play_context.fetch_pending(conn, sp)
+    if retry_after is not None:
+        db.set_meta(
+            conn, "scrobble_backoff_until", _iso_after(retry_after or _POLL_INTERVAL_SECONDS)
+        )
+        conn.commit()
+
 
 def _iso_after(seconds):
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime(
@@ -272,6 +283,7 @@ def _ingest(conn, started_at, items):
     ).lastrowid
 
     rows_inserted = 0
+    contexts_seen = []
     for index, item in enumerate(items):
         track = item.get("track")
         if not snapshot._usable_track(track):
@@ -280,16 +292,25 @@ def _ingest(conn, started_at, items):
 
         played_at = item["played_at"]
         ts = _truncate_to_seconds(played_at)
+        # AC §4.1: the play's context, verbatim. None when Spotify sent none.
+        context_uri = (item.get("context") or {}).get("uri")
+        contexts_seen.append(context_uri)
         # The track upsert above still runs -- the export supersedes the
         # *play*, not what Symr knows about the track.
         if export_through is not None and ts <= export_through:
+            # AC §3: the play is the export's now, but the export has no
+            # context. Offer this one to the matching export row -- without it
+            # a play first seen *after* an import that already covers it would
+            # lose its context outright. A no-op once the row has one.
+            if context_uri:
+                play_context.carry_over(conn, [(track["uri"], ts, context_uri)])
             continue
 
         album = track.get("album") or {}
         cursor = conn.execute(
             "INSERT OR IGNORE INTO play (row_hash, source, poll_id, ts, ms_played, "
             "spotify_track_uri, reported_track_name, reported_artist_name, "
-            "reported_album_name) VALUES (?, 'scrobble', ?, ?, ?, ?, ?, ?, ?)",
+            "reported_album_name, context_uri) VALUES (?, 'scrobble', ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 _row_hash(played_at, track["uri"]),
                 poll_id,
@@ -299,10 +320,14 @@ def _ingest(conn, started_at, items):
                 track.get("name"),
                 _album_artist_name(album),
                 album.get("name"),
+                context_uri,
             ),
         )
         if cursor.rowcount:
             rows_inserted += 1
+
+    # AC §4.1: one play_context row per distinct uri in the batch.
+    play_context.note_contexts(conn, contexts_seen, started_at)
 
     oldest_played = items[-1]["played_at"] if items else None
     newest_played = items[0]["played_at"] if items else None
@@ -359,7 +384,7 @@ def _last_poll_row(conn):
 
 def _recent_plays(conn, limit=50):
     rows = conn.execute(
-        "SELECT p.ts, p.source, p.spotify_track_uri, p.reported_track_name, "
+        "SELECT p.ts, p.source, p.spotify_track_uri, p.reported_track_name, p.context_uri, "
         "t.track_id, t.name AS track_name, al.image_url AS album_image_url "
         "FROM play p "
         "LEFT JOIN played_uri_track x ON x.uri = p.spotify_track_uri "
@@ -368,7 +393,12 @@ def _recent_plays(conn, limit=50):
         "ORDER BY p.ts DESC, p.id DESC LIMIT ?",
         (limit,),
     ).fetchall()
-    return [dict(row) for row in rows]
+    plays = [dict(row) for row in rows]
+    # AC §5.2: the Context column. One describe() for the whole page of rows.
+    described = play_context.describe(conn, [p["context_uri"] for p in plays])
+    for p in plays:
+        p["context"] = described.get(p["context_uri"])
+    return plays
 
 
 def set_enabled(conn, enabled):
