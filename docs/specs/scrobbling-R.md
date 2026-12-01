@@ -500,7 +500,8 @@ by the outage, and the poller is production-only (§4.1) so the laptop never scr
 - **Recovering an overflowed window.** §1.4 proves it is impossible, not merely unbudgeted.
 - **`context`** (the playlist/album/artist a play came from). The endpoint returns it and Symr
   discards it; it is not in the export, so a column carrying it for scrobbles only would be populated
-  for a shrinking sliver of `play` that §6 then deletes.
+  for a shrinking sliver of `play` that §6 then deletes. **Reversed by step AC** (`docs/specs/play-context-AC.md`), which
+  carries the context onto the export row instead.
 - **Spending `GET /v1/tracks/{id}` per new track to get the ISRC directly.** That is unbounded
   recurring spend, exactly what R is meant not to be; §5.2 gets the same result on a button press.
 - **A budget or "remaining today" figure.** That is step O, still gated on the `api_request` log

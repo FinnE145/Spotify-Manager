@@ -25,6 +25,9 @@ The ordered plan lives in **`docs/Planning/roadmap.md`** — the standing roadma
 - **Early-warning / promotion signal** — front-loading measured early predicts long-run outcome. Intended for patch-removal decisions, never auto-dropping.
 - **"Too early to judge" flag** — surface that recent material is genuinely unevaluable, since the instinct is to assess far sooner.
 
+**Context metrics** (need roadmap AC's play context)
+- **Context plays in scoring** — a playlist actually played *from* could score higher than one that merely holds hot songs. Changes `scoring.py`'s parameters and recomputes everything, so it was kept out of AC (`docs/specs/play-context-AC.md` §8).
+
 **Artist metrics** (need play history + artist ids from roadmap A)
 - **Artist aggregates** — plays, unique tracks, completion, skip rate, sub-30s rate, share owned, first/last play. Known bias: skip rate only registers when you're paying enough attention to reach for the button, so pleasant background music reads as approval.
 - **Song-fan vs artist-fan** — what share of an artist's plays come from their single biggest track. High intent + high concentration means the songs, not the artist.

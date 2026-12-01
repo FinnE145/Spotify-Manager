@@ -10,13 +10,13 @@
 
 ## Spec index
 
-What each of the 26 indexed specs in `docs/specs/` actually covers, and the code it's
+What each of the 27 indexed specs in `docs/specs/` actually covers, and the code it's
 authoritative for — built during P1 (`docs/codebase-health/P1_spec_audit.md`) after tracing a
 cross-module question (which spec introduced `jobs.py`'s single-lock design?) through four
 files before landing on the answer. This table exists so that question, and ones like it, are
 a lookup from now on rather than a re-derivation. `codebase-health-P.md` itself isn't in the
-26 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
-is why `docs/specs/` holds 27 files against 26 rows.
+27 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
+is why `docs/specs/` holds 28 files against 27 rows.
 
 **Every new spec gets a row here as it is written**, with `no` in the P1 column — that step
 postdates the audit. `mutation-sweep-S.md` was missed when it landed and is added back below;
@@ -54,6 +54,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `ui-framework-W.md` | Bootstrap 5.3.8 as the design system: vendoring, the three-state theme, the per-page conversion briefs (§9), and the site copy pass absorbed from **V**. Written page-by-page as the work lands, so §9 is a record rather than a plan | `templates/` (all of them), `static/css/style.css`, `static/js/theme.js`, `static/{css,js}/vendor/` | W | no |
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
+| `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
 
 ---
 
@@ -191,6 +192,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 
   ──► W (UI clean-up: adopt a CSS framework — V's site writing clean-up folded in) ✅
   ──► Z1 (the v1 JSON API — entities, search, lists, generations, plays) ✅
+  ──► AC (play context — what each scrobbled play was played from)
   ──► Y (entity browser — the browse UI over Z1's list endpoints)
   ──► Z2 (convert existing pages onto the API where incremental loading helps)
   ──► X (table standardisation — one way to render a table of entities)
@@ -267,6 +269,11 @@ would then have to move. **Z2 follows Y** because Y is built API-first from the 
 conversion; Z2 converts the pages that predate the API. **X follows Z2**, since its tables will
 render from API data. **AB and AA sit after X**, Finn's call: the desk dashboard project that will
 use the API runs on `fe-pro` inside the tailnet, so nothing reachable from outside is needed yet.
+
+**AC sits directly after Z1, ahead of Y — Finn's call, 2026-12-01, when he added it.** It came out
+of planning a desk-dashboard button: the dashboard wants "my most recently played playlists", and
+measuring the existing sorts on production showed no current metric means that. Every day it
+waits is a day of context history that can never be recovered, since the export carries none.
 
 **Labels after Z are two letters: AA, AB, …** (Finn's call, 2026-09-29, when Z ran out). They are
 labels, not an order, like every letter above: AB, authentication, sits **before** AA, the MCP
@@ -1348,6 +1355,25 @@ Found while planning it, and fixed on its own branch, verified and merged 2026-1
 writes** (`docs/specs/cross-site-writes.md`). Any page open in Finn's browser could make it POST to
 Symr, including starting the round-trip, because the login guard checks for a Spotify token rather
 than for anything about the request.
+
+---
+
+## AC — Play context
+
+**Specced** → `docs/specs/play-context-AC.md`. Added 2026-12-01, its own step rather than part of
+Z2 (Finn's call). The scrobbler's recently-played response carries each play's **context** — the
+playlist, album, artist or Liked Songs it was played from — and R §9 had discarded it. AC stores it,
+carries it onto the export row that later supersedes the scrobble, fetches names for contexts Symr
+doesn't know (at most 5 per poll, once each), and serves "plays from here" on the playlist, album,
+artist and track pages and through v1, including `GET /api/v1/contexts` for the desk dashboard.
+
+**Measured 2026-12-01 on production, the reason it exists:** `/api/v1/playlists?sort=-plays` ranks by
+size (Finn All 1,132 plays in 30d, then Home music, ATG, ✨Leafy✨), and `sort=-recent_score` gets the
+last three generations right (v38.12.1, v37.23.2, v36.16.2) and then lists small playlists of
+recurring favourites (Oceanside, Japanese Posters, My playlist #134 with 4 tracks) that stay high
+almost permanently. Neither measures what was pressed play on.
+
+History starts the day AC ships; there is no backfill.
 
 ---
 
