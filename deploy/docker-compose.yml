@@ -15,6 +15,7 @@ services:
       # app level and relies entirely on Tailscale as the reachability
       # boundary (§12). Widening this bind changes that security model and
       # needs §12 read first.
+      # desk-music (desk-bridge) calls the v1 API on this port: see /srv/fe-pro/services/symr.md before changing it.
       - "127.0.0.1:45660:45660"
     restart: unless-stopped
     # Docker's default is 10s, too short for jobs.drain()'s 40s poll window
