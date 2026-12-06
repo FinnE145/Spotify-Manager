@@ -421,18 +421,24 @@ def test_the_recent_horizon_is_blended_toward_all_time(conn):
     assert recent[v2] == pytest.approx(scoring.RECENT_ALLTIME_BLEND * all_time[v2])
 
 
-def test_both_horizons_use_the_same_shrinkage(conn):
+def test_the_recent_horizon_scores_with_its_own_half_values(conn):
     """Two versions, both with a membership added 5 days ago (so both count
     on the recent horizon) and different play weights, so their recent raw
-    scores differ from each other and from the shared baseline -- meaning
-    shrinkage actually moves both. Hand-derived independently of scoring.py,
-    using the identical K_SHRINK=3.0/SHRINK_MAX=0.5 the all-time horizon
-    uses: vX -> 0.376162, vY -> 0.306308. A "no shrinkage on recent"
-    implementation would instead leave each at its raw, unshrunk value:
-    0.394324 and 0.254615."""
-    # source: scoring-H.md §7.1b -- "Both horizons use the same shrinkage ...
-    # `recent` uses the identical `K_SHRINK = 3.0` / `SHRINK_MAX = 0.5` as
-    # `all_time`. There is no recent-specific shrink parameter."
+    scores differ from each other and from the bucket-B baseline -- meaning
+    shrinkage actually moves both. Hand-derived with the recent half-values
+    (K_MEM_RECENT=1, K_SHRINK_RECENT=1):
+
+      R: vX 1.0*30/14 = 2.142857, vY 0.2*30/14 = 0.428571; M = 1 each, T = 0
+      raw: vX 0.4*0.810811 + 0.35*0.5 = 0.499324
+           vY 0.4*0.461538 + 0.35*0.5 = 0.359615
+      baseline B (median R 1.285714, M 1, T 0): 0.4*0.72 + 0.175 = 0.463
+      pull: vX min(1/2, 0.5) = 0.5, vY min(1/1.2, 0.5) = 0.5
+      -> vX 0.481162, vY 0.411308
+
+    With the all-time half-values (K_MEM=4), the recent horizon's old
+    constants, the same inputs give 0.376162 and 0.306308."""
+    # source: recent-horizon-scale.md §3 -- "the recent horizon has its own
+    # half-values: K_MEM_RECENT = 1.0 ... K_SHRINK_RECENT = 1.0"
     gx = builders.make_group(conn, ["tx"])
     builders.make_membership(conn, track_id="tx", added_at=builders.days_ago(5))
     builders.make_play(conn, track_id="tx", ts=builders.days_ago(5), ms_played=210_000)  # full play
@@ -443,13 +449,101 @@ def test_both_horizons_use_the_same_shrinkage(conn):
 
     now = _now()
     recent_rows = scoring._fetch_version_inputs(conn, True, now, [])
-    recent_windowed, _ = scoring._score_all(recent_rows)
+    recent_windowed, _ = scoring._score_all(recent_rows, recent=True)
 
-    assert recent_windowed[gx["version"]] == pytest.approx(0.376162, abs=1e-5)
-    assert recent_windowed[gy["version"]] == pytest.approx(0.306308, abs=1e-5)
-    # neither collapsed to its unshrunk raw value
-    assert recent_windowed[gx["version"]] != pytest.approx(0.394324, abs=1e-4)
-    assert recent_windowed[gy["version"]] != pytest.approx(0.254615, abs=1e-4)
+    assert recent_windowed[gx["version"]] == pytest.approx(0.481162, abs=1e-5)
+    assert recent_windowed[gy["version"]] == pytest.approx(0.411308, abs=1e-5)
+    # not the all-time constants' answer
+    assert recent_windowed[gx["version"]] != pytest.approx(0.376162, abs=1e-4)
+
+    # And the horizon itself scores its window that way: §7.1a's blend over
+    # 0.481162, not over the all-time constants' 0.376162.
+    all_time, recent = scoring._version_horizons(conn, now, [])
+    vx = gx["version"]
+    assert recent[vx] == pytest.approx(
+        (1 - scoring.RECENT_ALLTIME_BLEND) * 0.481162 + scoring.RECENT_ALLTIME_BLEND * all_time[vx], abs=1e-5
+    )
+
+
+def test_the_recent_horizon_shrinks_with_its_own_k(conn):
+    """x has W = 3, where the two horizons' pulls part: min(3/6, 0.5) = 0.5 on
+    all-time, min(1/4, 0.5) = 0.25 on recent. The fixture above can't show
+    this -- both its versions sit at the 0.5 cap under either K. z1 and z2 put
+    every bucket-C median at 0, so the baseline is 0 and only the pull moves
+    x: raw 0.4*sat(1, 0.5) = 0.266667 (M and T are 0, so their half-values
+    don't enter) -> 0.2 recent, 0.133333 all-time."""
+    # source: recent-horizon-scale.md §3 -- "K_SHRINK_RECENT = 1.0"
+    zero = {"W": 0.0, "R": 0.0, "M": 0, "T": 0, "bucket": "C"}
+    rows = {"z1": dict(zero), "z2": dict(zero), "x": {"W": 3.0, "R": 1.0, "M": 0, "T": 0, "bucket": "C"}}
+    recent, _ = scoring._score_all({k: dict(v) for k, v in rows.items()}, recent=True)
+    all_time, _ = scoring._score_all({k: dict(v) for k, v in rows.items()})
+
+    assert recent["x"] == pytest.approx(0.2)
+    assert all_time["x"] == pytest.approx(0.133333, abs=1e-6)
+
+
+def test_recent_tenure_is_the_share_of_the_windows_generations(conn):
+    """Generation 1 began 60 days ago and generation 2 10 days ago, both
+    inside the window. v is in both, w only in generation 2. As a share,
+    v's recent T is 2/2 = 1.0 and w's 1/2 = 0.5 -- the values a version in
+    every one (or half) of the window's generations gets however many began
+    there, which is what stops recent scores stepping down when an old
+    generation leaves the window. All-time T stays a count."""
+    # source: recent-horizon-scale.md §3 -- "recent tenure is the share of
+    # the window's generations the version is in, not their count"
+    playlist_1 = builders.make_playlist(conn)
+    builders.make_generation(conn, ordinal=1, playlist_id=playlist_1)
+    playlist_2 = builders.make_playlist(conn)
+    builders.make_generation(conn, ordinal=2, playlist_id=playlist_2)
+    v = builders.make_group(conn, ["tv"])
+    w = builders.make_group(conn, ["tw"])
+    builders.make_membership(conn, playlist_id=playlist_1, track_id="tv", added_at=builders.days_ago(60))
+    builders.make_membership(conn, playlist_id=playlist_2, track_id="tv", added_at=builders.days_ago(10))
+    builders.make_membership(conn, playlist_id=playlist_2, track_id="tw", added_at=builders.days_ago(10))
+
+    now = _now()
+    recent_ordinals = scoring._recent_ordinals(conn, now)
+    assert recent_ordinals == [1, 2]
+    recent = scoring._fetch_version_inputs(conn, True, now, recent_ordinals)
+    all_time = scoring._fetch_version_inputs(conn, False, now, recent_ordinals)
+
+    assert recent[v["version"]]["T"] == pytest.approx(1.0)
+    assert recent[w["version"]]["T"] == pytest.approx(0.5)
+    assert all_time[v["version"]]["T"] == 2
+    assert all_time[w["version"]]["T"] == 1
+
+
+def test_the_live_generation_stands_in_when_none_began_in_the_window(conn):
+    """Generation 1 began 200 days ago and generation 2, still live, 120 days
+    ago: neither began within the 90-day window. Generation 2 is the window's
+    generation then, so a version in it keeps full recent tenure instead of
+    every song's falling to 0 on the 90th day of a long generation."""
+    # source: recent-horizon-scale.md §3 -- "when no generation began within
+    # the window, the live one stands in"
+    playlist_1 = builders.make_playlist(conn)
+    builders.make_generation(conn, ordinal=1, playlist_id=playlist_1)
+    playlist_2 = builders.make_playlist(conn)
+    builders.make_generation(conn, ordinal=2, playlist_id=playlist_2)
+    group = builders.make_group(conn, ["t1"])
+    builders.make_membership(conn, playlist_id=playlist_1, track_id="anchor1", added_at=builders.days_ago(200))
+    builders.make_membership(conn, playlist_id=playlist_2, track_id="t1", added_at=builders.days_ago(120))
+
+    now = _now()
+    recent_ordinals = scoring._recent_ordinals(conn, now)
+    assert recent_ordinals == [2]
+    recent = scoring._fetch_version_inputs(conn, True, now, recent_ordinals)
+    assert recent[group["version"]]["T"] == pytest.approx(1.0)
+
+
+def test_no_generations_at_all_leaves_the_window_empty(conn):
+    # source: recent-horizon-scale.md §3 -- the live generation stands in only
+    # when there is one; with none, recent tenure is 0 for every version.
+    group = builders.make_group(conn, ["t1"])
+    builders.make_membership(conn, track_id="t1", added_at=builders.days_ago(5))
+    now = _now()
+    assert scoring._recent_ordinals(conn, now) == []
+    recent = scoring._fetch_version_inputs(conn, True, now, [])
+    assert recent[group["version"]]["T"] == 0
 
 
 # ---------------------------------------------------- post-P mutation sweep
@@ -485,7 +579,7 @@ def test_the_recent_blend_weights_the_windowed_half_too(conn):
 
     now = _now()
     all_time, recent = scoring._version_horizons(conn, now, [])
-    windowed, _ = scoring._score_all(scoring._fetch_version_inputs(conn, True, now, []))
+    windowed, _ = scoring._score_all(scoring._fetch_version_inputs(conn, True, now, []), recent=True)
     vid = group["version"]
 
     # The premise the older test lacks -- without this the assertion below

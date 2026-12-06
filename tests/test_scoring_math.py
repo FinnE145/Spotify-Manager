@@ -42,6 +42,20 @@ def test_each_term_carries_its_own_weight():
     assert scoring._raw({"R": 0, "M": 0, "T": 2}) == pytest.approx(0.125)
 
 
+def test_the_recent_horizon_saturates_at_its_own_half_values():
+    """The same one-term-at-a-time pattern on the recent horizon: each input
+    at its RECENT half-value gives that term's weight times 0.5, and the
+    all-time half-values on the same input give something else (M=1 -> 0.07,
+    T=0.25 -> 0.0278). R's half-value is shared: it is already a rate per 30
+    days on both horizons."""
+    # source: recent-horizon-scale.md §3 -- "K_MEM_RECENT = 1.0, K_TEN_RECENT
+    # = 0.25 on the share of the window's generations; K_RATE is shared"
+    assert scoring._raw({"R": 0.5, "M": 0, "T": 0}, recent=True) == pytest.approx(0.20)
+    assert scoring._raw({"R": 0, "M": 1, "T": 0}, recent=True) == pytest.approx(0.175)
+    assert scoring._raw({"R": 0, "M": 0, "T": 0.25}, recent=True) == pytest.approx(0.125)
+    assert scoring._raw({"R": 0, "M": 1, "T": 0}) == pytest.approx(0.07)
+
+
 def test_the_weights_sum_to_one_so_raw_is_bounded_below_one():
     # source: scoring-H.md §4.4 -- "with `W_RATE + W_MEM + W_TEN = 1`, so
     # `raw ∈ [0, 1)`"

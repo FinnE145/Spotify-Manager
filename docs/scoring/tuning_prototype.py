@@ -29,6 +29,9 @@ P = dict(
     P_AGG=2.5, TAIL_FLOOR=1.0,            # TAIL_FLOOR is deliberately inert
     FEATURED_WEIGHT=0.6, SUBTIER_W=0.05,
     RECENT_WINDOW_DAYS=90, RECENT_ALLTIME_BLEND=0.15,
+    # the recent horizon's own half-values (docs/specs/recent-horizon-scale.md);
+    # K_TEN_RECENT is on the SHARE of the window's generations, not a count
+    K_MEM_RECENT=1.0, K_TEN_RECENT=0.25, K_SHRINK_RECENT=1.0,
     SCALE=100.0, GAMMA=0.5,
 )
 
@@ -37,14 +40,27 @@ def sat(x, k):
     return x / (x + k)
 
 
+def window_ordinals(conn, prm):
+    """The generations that began within the recent window (§7.1), or the
+    live one when none did (recent-horizon-scale §3) -- a generation can run
+    past 90 days, and an empty window would zero every song's recent tenure."""
+    win = (END - timedelta(days=prm['RECENT_WINDOW_DAYS'])).strftime('%Y-%m-%dT%H:%M:%SZ')
+    starts = conn.execute("SELECT g.ordinal, MIN(mm.added_at) s FROM generation g JOIN membership mm "
+                          "ON mm.playlist_id=g.playlist_id AND mm.removed_at IS NULL "
+                          "GROUP BY g.ordinal ORDER BY g.ordinal").fetchall()
+    within = [r[0] for r in starts if r[1] >= win]
+    return within if within or not starts else [starts[-1][0]]
+
+
 def fetch(conn, recent, prm):
-    """Per-version raw inputs (W, M, T, exposure) for one horizon."""
+    """Per-version raw inputs (W, M, T, exposure) for one horizon. On the
+    recent one T is the share of the window's generations the version is in
+    (recent-horizon-scale §3), so the cap doesn't move with how many began."""
     win = (END - timedelta(days=prm['RECENT_WINDOW_DAYS'])).strftime('%Y-%m-%dT%H:%M:%SZ')
     pf = f"AND p.ts >= '{win}'" if recent else ''
     af = f"AND m.added_at >= '{win}'" if recent else ''
-    gf = (f"AND gp.ordinal IN (SELECT g.ordinal FROM generation g JOIN membership mm "
-          f"ON mm.playlist_id=g.playlist_id AND mm.removed_at IS NULL GROUP BY g.ordinal "
-          f"HAVING MIN(mm.added_at) >= '{win}')") if recent else ''
+    ords = window_ordinals(conn, prm) if recent else []
+    gf = f"AND gp.ordinal IN ({','.join(str(o) for o in ords) or 'NULL'})" if recent else ''
     rw = prm.get('REASON_END_WEIGHT') or {}
     wexpr = "MIN(p.ms_played*1.0/NULLIF(t.duration_ms,0),1.0)"
     if rw:   # struck by default: the listen fraction already prices skips
@@ -85,21 +101,24 @@ def fetch(conn, recent, prm):
             fo = win
         E = prm['MIN_EXPOSURE_DAYS'] if fo == '9999' else max((END - datetime.fromisoformat(fo)).days,
                                                               prm['MIN_EXPOSURE_DAYS'])
-        out[r['version_id']] = dict(W=r['W'], M=r['M'], T=r['T'], R=r['W'] / E * 30,
+        T = (r['T'] / len(ords) if ords else 0.0) if recent else r['T']
+        out[r['version_id']] = dict(W=r['W'], M=r['M'], T=T, R=r['W'] / E * 30,
                                     bucket=('C' if r['T_all'] > 0 else 'B' if r['M_all'] > 0 else 'A'))
     return out
 
 
-def raw(v, prm):
+def raw(v, prm, recent=False):
+    k_mem, k_ten = (prm['K_MEM_RECENT'], prm['K_TEN_RECENT']) if recent else (prm['K_MEM'], prm['K_TEN'])
     return (prm['W_RATE'] * sat(v['R'], prm['K_RATE'])
-            + prm['W_MEM'] * sat(v['M'], prm['K_MEM'])
-            + prm['W_TEN'] * sat(v['T'], prm['K_TEN']))
+            + prm['W_MEM'] * sat(v['M'], k_mem)
+            + prm['W_TEN'] * sat(v['T'], k_ten))
 
 
-def score_all(rows, prm):
-    """raw -> bucket baselines (median inputs, scored once) -> bounded shrinkage."""
+def score_all(rows, prm, recent=False):
+    """raw -> bucket baselines (median inputs, scored once) -> bounded shrinkage.
+    `recent` picks that horizon's half-values (recent-horizon-scale §3)."""
     for v in rows.values():
-        v['raw'] = raw(v, prm)
+        v['raw'] = raw(v, prm, recent)
     base = {}
     for b in 'ABC':
         mem = [v for v in rows.values() if v['bucket'] == b]
@@ -107,13 +126,13 @@ def score_all(rows, prm):
             base[b] = 0.0
             continue
         synth = {k: statistics.median([v[k] for v in mem]) for k in ('R', 'M', 'T')}
-        base[b] = raw(synth, prm)
+        base[b] = raw(synth, prm, recent)
     out = {}
-    k = prm['K_SHRINK']
+    k = prm['K_SHRINK_RECENT'] if recent else prm['K_SHRINK']
     for vid, v in rows.items():
-        # k == 0 disables shrinkage outright (the recent horizon, §7.1b) --
-        # guarded rather than computed, since 0/(0+0) is undefined for a
-        # version with no evidence, which is most of the recent window.
+        # k == 0 disables shrinkage outright (measured and rejected for the
+        # recent horizon, §7.1b) -- guarded rather than computed, since 0/(0+0)
+        # is undefined for a version with no evidence, most of the window.
         pull = 0.0 if k <= 0 else min(k / (v['W'] + k), prm['SHRINK_MAX'])
         out[vid] = v['raw'] + pull * (base[v['bucket']] - v['raw'])
     return out, base
@@ -140,15 +159,15 @@ def display(s, prm):
 def horizons(conn, prm):
     """Both horizons, with the recent one blended toward all_time (§7.1a).
 
-    The recent horizon uses the SAME shrinkage parameters as all_time. Its
-    bucket baselines come out at 0.000 because the median version has no
-    activity in a 90-day window -- that is correct, not broken: shrinkage
-    toward an honestly-zero typical value degenerates to a scaling. See
-    §7.1b."""
+    The recent horizon has its own half-values (K_MEM_RECENT, K_TEN_RECENT,
+    K_SHRINK_RECENT; recent-horizon-scale). Its bucket baselines come out at
+    0.000 because the median version has no activity in a 90-day window --
+    that is correct, not broken: shrinkage toward an honestly-zero typical
+    value is a scaling, which K_SHRINK_RECENT keeps small. See §7.1b."""
     a_rows = fetch(conn, False, prm)
     r_rows = fetch(conn, True, prm)
     a_sc, a_base = score_all(a_rows, prm)
-    r_sc, r_base = score_all(r_rows, prm)
+    r_sc, r_base = score_all(r_rows, prm, recent=True)
     lam = prm['RECENT_ALLTIME_BLEND']
     blended = {v: (1 - lam) * r_sc.get(v, 0.0) + lam * a_sc.get(v, 0.0) for v in a_sc}
     return {'all_time': a_sc, 'recent': blended,

@@ -6,6 +6,8 @@ per P1-021's `Test:` field -- the positive ("no shrinkage applied") is what
 is easy to accidentally reintroduce later.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 
 import builders
@@ -147,3 +149,50 @@ def test_the_own_inputs_carry_no_bucket(conn):
     now = datetime.now(timezone.utc)
     own_inputs = scoring._fetch_own_inputs(conn, "track", False, now, [])
     assert set(own_inputs["a1"]) == {"R", "M", "T"}
+
+
+def test_the_subtier_own_score_uses_the_recent_half_values_on_recent(conn):
+    """One track, alone in its version, with a membership added 5 days ago
+    and nothing else: on the recent horizon its own inputs are R = 0, M = 1,
+    T = 0, so its own score is 0.35*sat(1, K_MEM_RECENT=1) = 0.175, and the
+    track's recent score sits 0.05*0.175 = 0.00875 above 0.95 times its
+    version's. With the all-time half-value (K_MEM=4) the own score would be
+    0.07 and the gap 0.0035."""
+    # source: recent-horizon-scale.md §3 -- the recent half-values apply
+    # wherever the recent horizon's raw is computed, the subtier own-score
+    # included (scoring-H.md §6)
+    group = builders.make_group(conn, ["t1"])
+    builders.make_membership(conn, track_id="t1", added_at=builders.days_ago(5))
+    now = datetime.now(timezone.utc)
+    version_all, version_recent = scoring._version_horizons(conn, now, [])
+    _, track_recent = scoring._subtier_scores(conn, "track", now, [], version_all, version_recent)
+
+    gap = track_recent["t1"] - 0.95 * version_recent[group["version"]]
+    assert gap == pytest.approx(0.00875, abs=1e-9)
+
+
+def test_the_subtier_own_recent_tenure_is_a_share_too(conn):
+    """Generations 1 (began 60 days ago) and 2 (10 days ago) are both in the
+    window; t1 is only in generation 2, added 10 days ago. Its own recent
+    inputs are R = 0, M = 1, T = 1/2, so its own score is
+    0.35*sat(1, 1) + 0.25*sat(0.5, 0.25) = 0.175 + 0.166667 = 0.341667 and the
+    gap above 0.95 times its version's recent is 0.05*0.341667 = 0.0170833.
+    Counting T as 1 would give 0.375 and a gap of 0.01875."""
+    # source: recent-horizon-scale.md §3 -- recent tenure is a share wherever
+    # the recent horizon's inputs are read, the subtier own-score included
+    playlist_1 = builders.make_playlist(conn)
+    builders.make_generation(conn, ordinal=1, playlist_id=playlist_1)
+    playlist_2 = builders.make_playlist(conn)
+    builders.make_generation(conn, ordinal=2, playlist_id=playlist_2)
+    builders.make_membership(conn, playlist_id=playlist_1, track_id="anchor1", added_at=builders.days_ago(60))
+    group = builders.make_group(conn, ["t1"])
+    builders.make_membership(conn, playlist_id=playlist_2, track_id="t1", added_at=builders.days_ago(10))
+
+    now = datetime.now(timezone.utc)
+    recent_ordinals = scoring._recent_ordinals(conn, now)
+    assert recent_ordinals == [1, 2]
+    version_all, version_recent = scoring._version_horizons(conn, now, recent_ordinals)
+    _, track_recent = scoring._subtier_scores(conn, "track", now, recent_ordinals, version_all, version_recent)
+
+    gap = track_recent["t1"] - 0.95 * version_recent[group["version"]]
+    assert gap == pytest.approx(0.0170833, abs=1e-6)

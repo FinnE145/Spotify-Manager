@@ -60,6 +60,15 @@ FEATURED_WEIGHT = 0.6   # collection-membership weight for a featured-only credi
 SUBTIER_W = 0.05        # recording/release/track's own-score blend, §6
 RECENT_WINDOW_DAYS = 90
 RECENT_ALLTIME_BLEND = 0.15
+# The recent horizon's own constants (docs/specs/recent-horizon-scale.md).
+# Counted over a 90-day window, memberships and tenure can't get near the
+# values the all-time constants were set for, and the window's few plays made
+# K_SHRINK a flat discount toward a baseline of 0, so even the most-played
+# current song topped out near 80 recent against 92 all-time (measured
+# 2026-12-06: the 400 most active songs averaged 23 points lower recently).
+K_MEM_RECENT = 1.0      # half-value for M, memberships added within the window
+K_TEN_RECENT = 0.25     # half-value for T, the SHARE of the window's generations present in
+K_SHRINK_RECENT = 1.0
 SCALE = 100.0
 GAMMA = 0.5
 
@@ -78,14 +87,17 @@ def _sat(x, k):
     return x / (x + k)
 
 
-def _raw(inputs):
+def _raw(inputs, recent=False):
     """§4.4's weighted sum of the three saturated terms -- shared by version
     scoring (feeding §4.5's shrinkage) and by the subtier own-score (used
-    unshrunk, see _fetch_own_inputs's docstring)."""
+    unshrunk, see _fetch_own_inputs's docstring). `recent` picks that
+    horizon's half-values; K_RATE is shared, since R is already a rate per 30
+    days on both."""
+    k_mem, k_ten = (K_MEM_RECENT, K_TEN_RECENT) if recent else (K_MEM, K_TEN)
     return (
         W_RATE * _sat(inputs["R"], K_RATE)
-        + W_MEM * _sat(inputs["M"], K_MEM)
-        + W_TEN * _sat(inputs["T"], K_TEN)
+        + W_MEM * _sat(inputs["M"], k_mem)
+        + W_TEN * _sat(inputs["T"], k_ten)
     )
 
 
@@ -143,10 +155,29 @@ def _recent_ordinals(conn, now):
     """Generation ordinals whose span *began* within the recency window
     (§7.1 -- "began within", not "overlaps"). generations.generation_spans()
     is the one place a generation's start is defined, so this reads through
-    it rather than re-deriving "started_at" a second time."""
+    it rather than re-deriving "started_at" a second time.
+
+    When none began within the window, the live generation stands in for
+    them (recent-horizon-scale): a generation can run past 90 days (four have,
+    up to 152), and an empty list would set every song's recent tenure to 0
+    on the 90th day of one."""
     win = (now - timedelta(days=RECENT_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    spans = generations.generation_spans(conn)
-    return [s["ordinal"] for s in spans if s["started_at"] and s["started_at"] >= win]
+    started = [s for s in generations.generation_spans(conn) if s["started_at"]]
+    within = [s["ordinal"] for s in started if s["started_at"] >= win]
+    if within or not started:
+        return within
+    return [started[-1]["ordinal"]]
+
+
+def _tenure_input(t, recent, recent_ordinals):
+    """T as the scoring terms read it: the count of generations on the
+    all-time horizon, the share of the window's generations on the recent one
+    (recent-horizon-scale). A count made the recent cap move with how many
+    generations happened to start in the last 90 days -- one, two or three --
+    so every recent score stepped down on the day an old one left the window."""
+    if not recent:
+        return t
+    return t / len(recent_ordinals) if recent_ordinals else 0.0
 
 
 # §4.2: a play's contribution is min(ms_played/duration_ms, 1.0); a track
@@ -242,18 +273,20 @@ def _fetch_version_inputs(conn, recent, now, recent_ordinals):
         out[row["group_id"]] = {
             "W": w,
             "M": row["m"],
-            "T": row["t"],
+            "T": _tenure_input(row["t"], recent, recent_ordinals),
             "R": w / exposure_days * 30,
             "bucket": "C" if row["t_all"] > 0 else ("B" if row["m_all"] > 0 else "A"),
         }
     return out
 
 
-def _score_all(rows):
+def _score_all(rows, recent=False):
     """raw (§4.4) -> bucket baselines (median inputs, scored once, §4.5) ->
-    bounded shrinkage. Returns (scores, baselines), both normalized [0,1)."""
+    bounded shrinkage. Returns (scores, baselines), both normalized [0,1).
+    `recent` picks that horizon's constants (recent-horizon-scale)."""
+    k_shrink = K_SHRINK_RECENT if recent else K_SHRINK
     for v in rows.values():
-        v["raw"] = _raw(v)
+        v["raw"] = _raw(v, recent)
 
     baselines = {}
     for bucket in "ABC":
@@ -262,11 +295,11 @@ def _score_all(rows):
             baselines[bucket] = 0.0
             continue
         synthetic = {key: statistics.median([v[key] for v in members]) for key in ("R", "M", "T")}
-        baselines[bucket] = _raw(synthetic)
+        baselines[bucket] = _raw(synthetic, recent)
 
     scores = {}
     for group_id, v in rows.items():
-        pull = min(K_SHRINK / (v["W"] + K_SHRINK), SHRINK_MAX)
+        pull = min(k_shrink / (v["W"] + k_shrink), SHRINK_MAX)
         scores[group_id] = v["raw"] + pull * (baselines[v["bucket"]] - v["raw"])
     return scores, baselines
 
@@ -278,7 +311,7 @@ def _version_horizons(conn, now, recent_ordinals):
     all_rows = _fetch_version_inputs(conn, False, now, recent_ordinals)
     recent_rows = _fetch_version_inputs(conn, True, now, recent_ordinals)
     all_scores, _all_baselines = _score_all(all_rows)
-    recent_windowed, _recent_baselines = _score_all(recent_rows)
+    recent_windowed, _recent_baselines = _score_all(recent_rows, recent=True)
 
     recent_scores = {
         vid: (1 - RECENT_ALLTIME_BLEND) * recent_windowed.get(vid, 0.0) + RECENT_ALLTIME_BLEND * s
@@ -352,7 +385,11 @@ def _fetch_own_inputs(conn, tier, recent, now, recent_ordinals):
     out = {}
     for row in conn.execute(query, params):
         exposure_days = _first_opportunity_days(now, recent, win, row["fo"])
-        out[row["group_id"]] = {"R": row["w"] / exposure_days * 30, "M": row["m"], "T": row["t"]}
+        out[row["group_id"]] = {
+            "R": row["w"] / exposure_days * 30,
+            "M": row["m"],
+            "T": _tenure_input(row["t"], recent, recent_ordinals),
+        }
     return out
 
 
@@ -372,17 +409,17 @@ def _subtier_scores(conn, tier, now, recent_ordinals, version_all, version_recen
     recent_scores) for the given finer tier."""
     version_of = _own_tier_to_version(conn, tier)
 
-    def blend(own_rows, version_scores):
+    def blend(own_rows, version_scores, recent):
         out = {}
         for group_id, inputs in own_rows.items():
             vid = version_of.get(group_id)
             v_score = version_scores.get(vid, 0.0) if vid is not None else 0.0
-            out[group_id] = (1 - SUBTIER_W) * v_score + SUBTIER_W * _raw(inputs)
+            out[group_id] = (1 - SUBTIER_W) * v_score + SUBTIER_W * _raw(inputs, recent)
         return out
 
     own_all = _fetch_own_inputs(conn, tier, False, now, recent_ordinals)
     own_recent = _fetch_own_inputs(conn, tier, True, now, recent_ordinals)
-    return blend(own_all, version_all), blend(own_recent, version_recent)
+    return blend(own_all, version_all, False), blend(own_recent, version_recent, True)
 
 
 # ---------------------------------------------------------------- recompute (§9)
