@@ -11,6 +11,11 @@ tenure under-rewards recent arrivals, and neither handles recency.
 
 **Audited 2026-08-17** against the code, as part of P1 (`docs/codebase-health/P1_spec_audit.md`).
 
+**Amended 2026-12-06** by `docs/specs/recent-horizon-scale.md`: the recent horizon has its
+own half-values, counts tenure as a share of the window's generations, and falls back to
+the live generation when none began in the window (§7.1, §7.1b, §10.1). That file records
+the measurements and the options compared.
+
 ---
 
 ## 0. What planning changed
@@ -118,9 +123,9 @@ choice stays deferred to F/G** — nothing here picks one.
    what it is combining (§5).
 4. **Recording, release and track** get their own scores by the same function over their
    own track set, blended heavily toward their version's (§6).
-5. **Two horizons, one algorithm.** `all_time` and `recent` differ only by the time window
-   the inputs are read through, plus a small all_time blend that stops 86% of the library
-   tying at zero on `recent` (§7).
+5. **Two horizons, one algorithm.** `all_time` and `recent` differ by the time window the
+   inputs are read through, half-values sized to that window, and a small all_time blend
+   that stops 86% of the library tying at zero on `recent` (§7).
 6. **All arithmetic in normalized space**, one monotonic transform to a displayed number
    that typically lands 10–99, is unbounded above and floored at 0. The *stored* score is
    the displayed one (§8).
@@ -333,6 +338,10 @@ as low as 0.40 without losing anything real.
 Noah Kahan shows the largest drop of any artist tested, landing beside The Weeknd on recent
 while staying respectable on all_time — exactly the souring signature the split exists to
 capture. Schur shows the smallest, confirming him as the most current.
+
+(Measured 2026-08-14 with the recent horizon's original constants. Since
+`recent-horizon-scale.md` recent scores sit higher, so every drop above is smaller; the
+order is what this table shows.)
 
 **Version-level spot check.** The library's top 25 by score was reviewed directly: no entry
 looked wrong or out of place, though exact ordering was not claimed.
@@ -771,15 +780,26 @@ so it doesn't settle this either way (§0.2, §12).
 ### 7.1 One algorithm, two windows
 
 `all_time` and `recent` are **the same computation over different time windows**, not two
-models. `recent` is not a differently-weighted score; it simply makes only recent signals
-visible:
+models. `recent` is not a differently-weighted score: the weights are shared, and it makes
+only recent signals visible. What it does have is **half-values sized to its window**
+(`K_MEM_RECENT`, `K_TEN_RECENT`, `K_SHRINK_RECENT`, §10.1), since counts read through 90 days
+can't approach what the all-time ones were set for (`recent-horizon-scale.md` §2):
 
 | | `all_time` | `recent` |
 |---|---|---|
 | Plays counted | all | within the window |
 | Memberships counted | all live | those **added** within the window |
-| Tenure | full | generations that **began** within the window |
+| Tenure `T` | count of generations present in | **share** of the window's generations present in |
+| The window's generations | — | those that **began** within it; if none did, the live one |
 | Exposure `E` | since first opportunity | clamped to the window |
+| Half-values | `K_MEM`, `K_TEN`, `K_SHRINK` | `K_MEM_RECENT`, `K_TEN_RECENT`, `K_SHRINK_RECENT` |
+
+**Recent tenure is a share, not a count**, so a version in every one of the window's
+generations has `T = 1.0` however many began there. As a count, the cap moved with the
+calendar: one, two or three generations, and every recent score stepped down on the day an
+old one left the window. **When no generation began within the window, the live one stands
+in**: four generations have run past 90 days, and an empty window would zero every song's
+recent tenure on the 90th day of one.
 
 Memberships count by `added_at` inside the window because membership is cumulative — a
 3-year-old add sitting in a stale playlist is not a recent signal, and "live during the
@@ -823,26 +843,26 @@ because "generations that began within the window" is unambiguous.
 wanted here — it is what gives old favourites their edge — but they are no longer
 independent views of the library.
 
-### 7.1b Both horizons use the same shrinkage
+### 7.1b The recent horizon shrinks with its own K
 
-**`recent` uses the identical `K_SHRINK = 3.0` / `SHRINK_MAX = 0.5` as `all_time`.** There
-is no recent-specific shrink parameter.
-
-(An earlier draft of this section said `recent` should use "little or none". That was
-written before tuning and never settled; every recorded figure in §2.9 and §7.1a was
-produced with the same parameters as `all_time`, and this is the reconciliation.)
+**`recent` uses `K_SHRINK_RECENT = 1.0` with the shared `SHRINK_MAX = 0.5`**
+(`recent-horizon-scale.md`). The window holds few plays, so `K_SHRINK = 3.0` pulled a
+version with 9 recent plays 25% of the way, where all-time pulls a version with 51 plays 6%.
 
 **Its bucket baselines all come out at 0.000, and that is correct, not broken.** Baselines
 are the median inputs of each bucket (§4.5), and inside a 90-day window the median version
 has no plays, no new memberships and no tenure — because 86% of the library is inactive
-(§7.1a). So the honest typical value really is zero, and shrinkage toward it degenerates to
-a scaling by `1 − pull`, i.e. between 1× and 2× down. Anyone seeing `A=0.0000 B=0.0000
-C=0.0000` in the prototype output should recognise it as expected.
+(§7.1a). So the honest typical value really is zero, and shrinkage toward it is a scaling by
+`1 − pull`, between 1× and 2× down; `K_SHRINK_RECENT` is what keeps that scaling small once a
+version has a few plays. Anyone seeing `A=0.0000 B=0.0000 C=0.0000` in the prototype output
+should recognise it as expected.
 
-Disabling shrinkage on `recent` was measured and **rejected**: it lifts half•alive from
-47.7 to 55.0 and Schur from 50.1 to 53.7, flipping them, which puts the all-time favourite
-above the artist Finn identifies as his most current — the wrong answer for a score whose
-entire job is "what should I listen to now".
+**Disabling shrinkage on `recent` was measured and rejected** (2026-08-14): it lifted
+half•alive from 47.7 to 55.0 and Schur from 50.1 to 53.7, flipping them. Shrinking `recent`
+toward each version's own all-time score instead was measured and rejected too (2026-12-06,
+`recent-horizon-scale.md` §4: it reordered the top far more than the problem called for).
+The half•alive / Schur pair is no longer a check: by December half•alive was above Schur
+under either set of constants, and Schur is no longer Finn's most current.
 
 ### 7.2 The window
 
@@ -1080,6 +1100,9 @@ All tuned in the planning session against the real DB via
 | `SUBTIER_W` | 0.05 | **on principle only, not validated** — see below |
 | `RECENT_WINDOW_DAYS` | 90 | §7.2; robust anywhere in 79–142 |
 | `RECENT_ALLTIME_BLEND` | 0.15 | §7.1a |
+| `K_MEM_RECENT` | 1.0 | `recent-horizon-scale.md`; memberships added within the window average 0.74 for the active songs, against 5.93 all-time |
+| `K_TEN_RECENT` | 0.25 | on the **share** of the window's generations: in all of them 0.8, in half 0.67, which is `K_TEN = 0.5` on the count with two generations in the window |
+| `K_SHRINK_RECENT` | 1.0 | `recent-horizon-scale.md`; the window's few plays made `K_SHRINK = 3` a flat discount |
 | `SCALE` | 100 | |
 | `GAMMA` | 0.5 | §8; clean square root, p10 = 11.7, max = 92.6 |
 
