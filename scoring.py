@@ -57,6 +57,9 @@ SHRINK_MAX = 0.5
 P_AGG = 2.5            # combine()'s power-mean exponent -- a ceiling, §5.2
 TAIL_FLOOR = 1.0        # deliberately inert -- see combine()'s docstring
 FEATURED_WEIGHT = 0.6   # collection-membership weight for a featured-only credit
+ARTIST_BEST_K = 7       # an artist is scored on their best K versions, zero-padded to K
+                        # (docs/specs/artist-best-k.md): over the full catalogue one-song
+                        # artists topped the list and deep catalogues sank under their tails
 SUBTIER_W = 0.05        # recording/release/track's own-score blend, §6
 RECENT_WINDOW_DAYS = 90
 RECENT_ALLTIME_BLEND = 0.15
@@ -859,10 +862,23 @@ def _artist_role_rows(conn, artist_ids):
     return out
 
 
+def _best_k(scores, weights, k):
+    """The k highest-scoring members, padded with zero-scoring members of
+    weight 1.0 up to k (artist-best-k.md). Ties go to the heavier weight, so
+    a primary credit is kept over a featured one at the same score. Like
+    §5.4's album padding, this chooses what goes into combine(); combine()
+    itself is unchanged."""
+    ranked = sorted(zip(scores, weights), key=lambda sw: (-sw[0], -sw[1]))[:k]
+    ranked += [(0.0, 1.0)] * (k - len(ranked))
+    return [s for s, _ in ranked], [w for _, w in ranked]
+
+
 def _weighted_score(maps, member_roles):
-    """member_roles: {version_id: featured_only}. Builds what combine() needs
-    from a set of version/role pairs and displays the result, both
-    horizons."""
+    """member_roles: {version_id: featured_only}. An artist's score, both
+    horizons: each version weighted for its role (§5.3), then the best
+    ARTIST_BEST_K of them, zero-padded to K, combined and displayed. The best
+    K are picked per horizon, since a version's recent and all-time ranks
+    differ."""
     out = {}
     for h in ("all_time", "recent"):
         scores, weights = [], []
@@ -871,13 +887,14 @@ def _weighted_score(maps, member_roles):
                 continue
             scores.append(maps[h][vid])
             weights.append(FEATURED_WEIGHT if featured_only else 1.0)
-        out[h] = _display(combine(scores, weights))
+        out[h] = _display(combine(*_best_k(scores, weights, ARTIST_BEST_K)))
     return out
 
 
 def artist_scores(conn, artist_ids):
     """{artist_id: {"all_time": display, "recent": display}}, one entry per
-    artist -- batched over many artists at once (e.g. /search)."""
+    artist -- batched over many artists at once (e.g. /search). Scored on
+    their best ARTIST_BEST_K versions (_weighted_score)."""
     if not artist_ids:
         return {}
     maps = _version_scores_maps(conn)
@@ -891,8 +908,8 @@ def artist_group_score(conn, artist_ids):
     is the ordinary per-artist score; several score a *group* of artists --
     e.g. a candidate duplicate-artist pair on /dev/artists, where "the
     pair's score" is the score of everything either credits, not a
-    comparison of two separately-computed numbers. The combiner does not
-    know what it is combining (§5)."""
+    comparison of two separately-computed numbers, so the group is scored
+    on its best ARTIST_BEST_K versions like any one artist."""
     if not artist_ids:
         return {"all_time": 0.0, "recent": 0.0}
     maps = _version_scores_maps(conn)

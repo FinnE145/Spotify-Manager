@@ -1351,9 +1351,13 @@ def test_album_detail_reports_both_horizons_of_the_albums_score(conn):
     assert entities.album_detail(conn, "al-lo")["score"] == {"all_time": 20.0, "recent": 80.0}
 
 
-def test_artist_detail_reports_both_horizons_of_the_artists_score(conn):
+def test_artist_detail_reports_both_horizons_of_the_artists_score(conn, monkeypatch):
     # source: scoring-H.md -- as above, for the artist page's headline
     # number, through artist_group_score rather than album_scores.
+    # ARTIST_BEST_K = 1 keeps each one-version artist at its version's score,
+    # so the payload is what is tested, not best-K's padding (tested in
+    # test_scoring_aggregation.py).
+    monkeypatch.setattr(entities.scoring, "ARTIST_BEST_K", 1)
     _scored_album(conn, "hi", all_time=90.0, recent=10.0)
     _scored_album(conn, "lo", all_time=20.0, recent=80.0)
 

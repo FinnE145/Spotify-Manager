@@ -16,6 +16,10 @@ own half-values, counts tenure as a share of the window's generations, and falls
 the live generation when none began in the window (§7.1, §7.1b, §10.1). That file records
 the measurements and the options compared.
 
+**Amended 2026-12-06** by `docs/specs/artist-best-k.md`: an artist is scored on their best 7
+versions, zero-padded to 7, instead of their full catalogue (§2.8, §5, §5.6, §10.1). That file
+records the measurements, the values of K compared, and the validation set's state.
+
 ---
 
 ## 0. What planning changed
@@ -120,7 +124,8 @@ choice stays deferred to F/G** — nothing here picks one.
 3. **Everything above version is aggregated by one combiner** — a weighted power mean with
    two dials, head-dominant and size-independent. Songs, albums, artists, playlists and
    arbitrary collections all go through the identical function; the combiner does not know
-   what it is combining (§5).
+   what it is combining. What goes *into* it can depend on the collection: albums are padded
+   with their untouched tracks, and an artist is their best 7 versions, zero-padded (§5).
 4. **Recording, release and track** get their own scores by the same function over their
    own track set, blended heavily toward their version's (§6).
 5. **Two horizons, one algorithm.** `all_time` and `recent` differ by the time window the
@@ -133,7 +138,7 @@ choice stays deferred to F/G** — nothing here picks one.
    is always whole-library, triggered by every mutating job and backstopped by a check no
    forgotten write path can bypass (§9).
 8. **Every parameter is already settled** (§10.1), tuned in planning against the real DB.
-   `docs/scoring/tuning_prototype.py` is the executable reference; §2.7's eleven-collection
+   `docs/scoring/tuning_prototype.py` is the executable reference; §2.7's eight-collection
    validation set is the acceptance test.
 
 The invariant that constrains all of it: **absence of plays is never negative evidence**
@@ -271,6 +276,12 @@ only 47 tier-crossing pairs and fitting 8 parameters to 47 binary comparisons ov
 **Final result: 2 inversions of 47 (96% concordant)**, both being half•alive below the two
 HIGH playlists — which §2.8 shows is correct behaviour rather than error.
 
+**Now eight (2026-12-06).** `My playlist #149`, `Indie Rock Mix` and `1984 Playlist` are no
+longer in the library, and `v37.2.1` is now `v37.23.2`. Finn kept the remaining eight, with
+the tiers above, as the set. With artists on their best seven versions (§5.6) it gives **1
+inversion of 25 all-time** (Schur above `v37.23.2`) and 3 of 25 recent
+(`artist-best-k.md` §5).
+
 Useful incidental findings: the airpods playlist has only 9 plays across 5 tracks, so Jams
 listening does **not** appear in the export; and 24 of Indie Rock Mix's 50 tracks already
 carry tenure, so Spotify's recommendations were substantially songs Finn had already
@@ -298,15 +309,15 @@ everything of theirs that entered the library, including acoustic takes, Vevo li
 and a spoken interlude. No aggregation parameter can reconcile those populations, because
 the difference is in *what is in the set*.
 
-**Decision: artists aggregate over their full catalogue**, because it is truthful. Do not
-"fix" this. Restricting an artist to their engaged-with songs would quietly redefine an
-artist score as "their hits", and would make an artist known for one song score identically
-to one loved entirely.
-
-Related, for later: slicing artists by top-N reorders them (Schur beats half•alive at top-5
-and top-10; half•alive wins at top-20 and full), because top-N asks "whose best songs do I
-love most" while full catalogue asks "whose body of work engages me most". Both are
-legitimate; only the second is built here.
+**Decision (amended 2026-12-06): an artist is scored on their best 7 versions, padded with
+zeros up to 7** (§5.6). The original decision here was the full catalogue, "because it is
+truthful", with two objections to top-N: it would redefine an artist as "their hits", and
+an artist known for one song would score identically to one loved entirely. In practice the
+full catalogue let one-song artists inherit their song's score and top the list, while deep
+catalogues sank under their tails. The padding answers the second objection: one song fills
+one of seven slots. Finn accepted the first. The score now asks "whose best songs do I love
+most", which this section had already called legitimate. The measurements and the K values
+compared are in `artist-best-k.md`.
 
 ### 2.9 Independent validations
 
@@ -611,9 +622,11 @@ suppressed for the period after `MAX(play.ts)`**, which is always known.
 ## 5. Aggregation
 
 One function, used for every collection: song groups over their versions, albums over
-their tracks, artists over their versions, playlists over their tracks, and any arbitrary
-grouping. **The combiner does not know what kind of thing it is combining.** There are no
-artist-specific or album-specific terms.
+their tracks, artists over their best versions, playlists over their tracks, and any
+arbitrary grouping. **The combiner does not know what kind of thing it is combining.** It
+has no artist-specific or album-specific terms. Collection type enters only through what is
+fed into it: the membership weight (§5.3), an album's padding (§5.4) and an artist's best K
+(§5.6).
 
 ### 5.1 The combiner
 
@@ -729,6 +742,26 @@ holds few members. It resolves as album-tracklist coverage improves, because a b
 track joins its twin's version group by ISRC and inherits that score. No album-identity
 feature is required for the score to be correct.
 
+### 5.6 Artists are scored on their best K versions
+
+An artist's members are their **best `ARTIST_BEST_K` = 7 versions, padded with zero-scoring
+members up to 7**, then combined as any collection is (`artist-best-k.md`).
+
+- **Picked per horizon.** The best seven all-time and the best seven recent are chosen
+  separately, since a version's ranks on the two differ.
+- **Membership weight still applies** (§5.3): a featured-only version keeps
+  `FEATURED_WEIGHT`. **The pads weigh 1.0**, so a one-feature artist lands below a one-song
+  primary artist.
+- **Ties at the cut go to the heavier weight**, keeping a primary credit over a featured one
+  at the same score.
+- **A group of artists** (a candidate duplicate pair on `/dev/artists`) is scored on the
+  best seven of the union.
+
+One great song makes a seventh of an artist, and an artist's tail of filler stops counting
+once they have seven better songs. Measured 2026-12-06: the four one-song artists that had
+topped the recent list fell to #30 and below, and Dominic Fike, The Royston Club, half•alive
+and Schur rose into the top ten.
+
 ### 5.5 What the combiner must not be
 
 Recorded because each was considered and rejected for a reason that will otherwise be
@@ -738,7 +771,8 @@ re-litigated:
 - **Plain mean** (`p = 1`) — a tail of unlistened tracks drags a genuinely great album to
   mid. This is the failure mode the whole design exists to avoid.
 - **Top-N mean** — collapses toward top-1 on small collections, and many collections here
-  are small.
+  are small. (An artist's best K, §5.6, is padded with zeros up to K exactly so that it
+  does not.)
 - **Noisy-OR** — the original inspiration (a pipeline-risk POE or-gate, where one severe
   feature carries the bulk and twenty benign ones add almost nothing). It only *looks*
   size-independent because POE lives on a ~15-decade log scale. On this scale 20 members
@@ -1097,6 +1131,7 @@ All tuned in the planning session against the real DB via
 | `P_AGG` | **2.5** | ceiling — p≥3 and p≥4 each break an ordering (§5.2) |
 | `TAIL_FLOOR` | 1.0 | inert; lowering it makes rankings worse (§5.2) |
 | `FEATURED_WEIGHT` | 0.6 | on principle; 13% of credits library-wide are featured, 26% for Phoebe Bridgers, so it does bite |
+| `ARTIST_BEST_K` | 7 | `artist-best-k.md`; Finn's pick between K=5 (a few great songs) and K=10 (depth); ranks barely move past 10 |
 | `SUBTIER_W` | 0.05 | **on principle only, not validated** — see below |
 | `RECENT_WINDOW_DAYS` | 90 | §7.2; robust anywhere in 79–142 |
 | `RECENT_ALLTIME_BLEND` | 0.15 | §7.1a |
@@ -1240,7 +1275,8 @@ reference: run it, and the implementation must reproduce its numbers.
 
 The check that matters, and the one verification step that cannot be skipped: **the eleven
 validation collections in §2.7 must come out in the order recorded there, at 2 inversions
-of 47.** If the real implementation disagrees with the prototype, one of them is wrong and
+of 47.** (That was the acceptance test for this spec as built. Since 2026-12-06 it is the
+eight collections still in the library, at 1 inversion of 25; see §2.7.) If the real implementation disagrees with the prototype, one of them is wrong and
 the difference must be resolved deliberately rather than by re-tuning until the numbers
 look nice.
 

@@ -28,6 +28,7 @@ P = dict(
     K_SHRINK=3.0, SHRINK_MAX=0.5,
     P_AGG=2.5, TAIL_FLOOR=1.0,            # TAIL_FLOOR is deliberately inert
     FEATURED_WEIGHT=0.6, SUBTIER_W=0.05,
+    ARTIST_BEST_K=7,                      # artists: best K versions, zero-padded (artist-best-k.md)
     RECENT_WINDOW_DAYS=90, RECENT_ALLTIME_BLEND=0.15,
     # the recent horizon's own half-values (docs/specs/recent-horizon-scale.md);
     # K_TEN_RECENT is on the SHARE of the window's generations, not a count
@@ -180,9 +181,18 @@ def subtier_score(version_score, own_score, prm):
     return (1 - w) * version_score + w * own_score
 
 
+def best_k(scores, weights, k):
+    """artist-best-k.md -- the k highest-scoring members, ties to the heavier
+    weight, padded with zero-scoring members of weight 1.0 up to k."""
+    ranked = sorted(zip(scores, weights), key=lambda sw: (-sw[0], -sw[1]))[:k]
+    ranked += [(0.0, 1.0)] * (k - len(ranked))
+    return [s for s, _ in ranked], [w for _, w in ranked]
+
+
 def artist_score(conn, artist_id, sc, prm):
     """§5.3 -- a version reaching an artist only through a featured credit
-    carries FEATURED_WEIGHT rather than 1.0."""
+    carries FEATURED_WEIGHT rather than 1.0. Then only the artist's best
+    ARTIST_BEST_K versions count, zero-padded to K (artist-best-k.md)."""
     rows = conn.execute(
         """
         SELECT DISTINCT tg.version_id,
@@ -200,6 +210,7 @@ def artist_score(conn, artist_id, sc, prm):
             continue
         scores.append(sc[r['version_id']])
         weights.append(prm['FEATURED_WEIGHT'] if r['featured_only'] else 1.0)
+    scores, weights = best_k(scores, weights, prm['ARTIST_BEST_K'])
     return combine(scores, prm['P_AGG'], prm['TAIL_FLOOR'], weights)
 
 
@@ -222,7 +233,7 @@ def album_score(conn, album_id, sc, prm):
 
 # ---------------------------------------------------------------- validation set
 def collections(conn):
-    ids = {'v37': conn.execute("SELECT playlist_id FROM snapshot WHERE name='v37.2.1'").fetchone()[0],
+    ids = {'v37': conn.execute("SELECT playlist_id FROM snapshot WHERE name='v37.23.2'").fetchone()[0],
            'schur': conn.execute("SELECT artist_id FROM artist WHERE name='Schur' LIMIT 1").fetchone()[0],
            'wknd': conn.execute("SELECT artist_id FROM artist WHERE name='The Weeknd' LIMIT 1").fetchone()[0]}
     PL = ('SELECT DISTINCT tg.version_id FROM track_group tg JOIN membership m ON m.track_id=tg.track_id '
@@ -231,13 +242,10 @@ def collections(conn):
           'ON rta.track_id=tg.track_id WHERE rta.artist_id=?')
     return [('My playlist #134', 'playlist', PL, '7mWfK1TSXu6wD7qCV5WsaJ', 'TOP'),
             ('half•alive', 'artist', AR, '7sOR7gk6XUlGnxj3p9F54k', 'TOP'),
-            ('v37.2.1', 'playlist', PL, ids['v37'], 'HIGH'),
-            ('My playlist #149', 'playlist', PL, '2vEu5Q0uJDBxgdNU7V9SoK', 'HIGH'),
-            ('Indie Rock Mix', 'playlist', PL, '1T5ntM6oTognvuwWAad2rD', 'MID'),
+            ('v37.23.2', 'playlist', PL, ids['v37'], 'HIGH'),
             ('Schur', 'artist', AR, ids['schur'], 'MID'),
             ('Phoebe Bridgers', 'artist', AR, '1r1uxoy19fzMxunt3ONAkG', 'MID'),
             ('The Weeknd', 'artist', AR, ids['wknd'], 'LOW'),
-            ('1984 (noah)', 'playlist', PL, '474CNZAHx7kDPetrvDBGqC', 'LOW'),
             ('k-poop', 'playlist', PL, '0qDdsg0DcSNcJOHyxsSdGO', 'LOW'),
             ('airpods', 'playlist', PL, '4mvmZRmDxdLLiSRhLYlQwH', 'BOTTOM')]
 

@@ -186,7 +186,7 @@ def test_a_playlist_counts_only_its_live_members(conn):
     assert result[playlist_id]["all_time"] != pytest.approx(87.5925, abs=1e-2)
 
 
-def test_a_featured_only_credit_is_discounted_in_an_artist_score(conn):
+def test_a_featured_only_credit_is_discounted_in_an_artist_score(conn, monkeypatch):
     """Artist credited on two versions: primary on one (album 1, matches the
     album artist), featured-only on the other (album 2, credited alongside
     the real album artist "other"). If FEATURED_WEIGHT were ignored, both
@@ -203,12 +203,15 @@ def test_a_featured_only_credit_is_discounted_in_an_artist_score(conn):
     builders.make_score(conn, "version", g1["version"], all_time=100.0, recent=100.0)
     builders.make_score(conn, "version", g2["version"], all_time=50.0, recent=50.0)
 
+    # ARTIST_BEST_K pinned to the fixture's two versions, so no zero pads
+    # dilute it: this test is about FEATURED_WEIGHT, best-K has its own below.
+    monkeypatch.setattr(scoring, "ARTIST_BEST_K", 2)
     result = scoring.artist_scores(conn, ["art1"])
     assert result["art1"]["all_time"] == pytest.approx(91.367, abs=1e-3)
     assert result["art1"]["all_time"] != pytest.approx(87.5925, abs=1e-2)
 
 
-def test_featured_only_means_every_credit_on_the_version_is_featured(conn):
+def test_featured_only_means_every_credit_on_the_version_is_featured(conn, monkeypatch):
     """The discriminating fixture is version A: **two tracks in one version
     group**, the artist primary on one and featured on the other. Every other
     fixture in this file gives an artist one role per version, where "any
@@ -237,6 +240,9 @@ def test_featured_only_means_every_credit_on_the_version_is_featured(conn):
     builders.make_score(conn, "version", version_a["version"], all_time=100.0, recent=100.0)
     builders.make_score(conn, "version", version_b["version"], all_time=50.0, recent=50.0)
 
+    # ARTIST_BEST_K pinned to the fixture's two versions, so no zero pads
+    # dilute it: this test is about FEATURED_WEIGHT, best-K has its own below.
+    monkeypatch.setattr(scoring, "ARTIST_BEST_K", 2)
     roles = scoring._artist_role_rows(conn, ["art1"])
     assert roles["art1"][version_a["version"]] is False  # one credit is primary
     assert roles["art1"][version_b["version"]] is True
@@ -246,13 +252,21 @@ def test_featured_only_means_every_credit_on_the_version_is_featured(conn):
     assert result["art1"]["all_time"] != pytest.approx(87.5925, abs=1e-2)
 
 
-def test_a_version_with_no_materialized_score_drops_out_rather_than_counting_zero(conn):
+def test_a_version_with_no_materialized_score_takes_no_slot_of_its_own(conn):
     """An artist credited on two versions, only one of which has a `score`
     row -- the state between a grouping change and the next recompute. The
-    unscored version must leave the collection entirely; treating it as 0.0
-    would drag the artist to 87.0551 on evidence that does not exist yet."""
-    # source: scoring-H.md §4.6 -- absence of evidence is never negative
-    # evidence; _weighted_score's `if vid not in maps[h]: continue`
+    unscored version leaves the collection (§4.6), and the artist is scored
+    exactly as a one-version artist: its one score and six zero pads.
+
+    Before best-K this test could tell "drops out" from "counts as 0.0"
+    (100.0 against 87.0551). With zero padding it can't, at the artist tier:
+    a dropped version's slot is filled by a zero pad, so the two agree. What
+    is left to pin is that the unscored version neither raises nor lowers
+    the artist against the same artist without it."""
+    # source: scoring-H.md §4.6; artist-best-k.md §3 -- "padded with
+    # zero-scoring members up to K". One member s among seven, weights all
+    # 1.0: (s^2.5 / 7)^(1/2.5) = s * 7^-0.4 normalized, so the display
+    # (square root) is 100 * 7^-0.2 = 67.7611 for s = 1.0.
     album1 = builders.make_album(conn, artists=["art1"])
     builders.make_track(conn, track_id="t1", album_id=album1, artists=["art1"])
     g_scored = builders.make_group(conn, ["t1"])
@@ -264,11 +278,10 @@ def test_a_version_with_no_materialized_score_drops_out_rather_than_counting_zer
     builders.make_score(conn, "version", g_scored["version"], all_time=100.0, recent=100.0)
 
     result = scoring.artist_scores(conn, ["art1"])
-    assert result["art1"]["all_time"] == pytest.approx(100.0, abs=1e-3)
-    assert result["art1"]["all_time"] != pytest.approx(87.0551, abs=1e-2)
+    assert result["art1"]["all_time"] == pytest.approx(67.7611, abs=1e-3)
 
 
-def test_an_artist_group_score_unions_the_pairs_versions(conn):
+def test_an_artist_group_score_unions_the_pairs_versions(conn, monkeypatch):
     """Two artists sharing one version and each holding a distinct one --
     the group's score is the combine over the union, not a comparison of
     two separately-computed scores."""
@@ -291,6 +304,7 @@ def test_an_artist_group_score_unions_the_pairs_versions(conn):
     builders.make_score(conn, "version", g_a["version"], all_time=50.0, recent=50.0)
     builders.make_score(conn, "version", g_b["version"], all_time=25.0, recent=25.0)
 
+    monkeypatch.setattr(scoring, "ARTIST_BEST_K", 3)  # every version fits, no pads
     group_score = scoring.artist_group_score(conn, ["artA", "artB"])
     a_alone = scoring.artist_scores(conn, ["artA"])["artA"]
     b_alone = scoring.artist_scores(conn, ["artB"])["artB"]
@@ -299,7 +313,7 @@ def test_an_artist_group_score_unions_the_pairs_versions(conn):
     assert group_score["all_time"] != pytest.approx(b_alone["all_time"], abs=1e-2)
 
 
-def test_a_version_one_artist_leads_is_not_featured_only_for_the_group(conn):
+def test_a_version_one_artist_leads_is_not_featured_only_for_the_group(conn, monkeypatch):
     """v1: "lead" is primary, "feat" is featured -- the group must NOT
     discount v1, since not every credited artist reaches it only through a
     featured credit. v2: both "lead" and "feat" are featured (alongside a
@@ -328,9 +342,116 @@ def test_a_version_one_artist_leads_is_not_featured_only_for_the_group(conn):
     builders.make_score(conn, "version", g_v1["version"], all_time=100.0, recent=100.0)
     builders.make_score(conn, "version", g_v2["version"], all_time=50.0, recent=50.0)
 
+    # ARTIST_BEST_K pinned to the fixture's two versions, so no zero pads
+    # dilute it: this test is about FEATURED_WEIGHT, best-K has its own below.
+    monkeypatch.setattr(scoring, "ARTIST_BEST_K", 2)
     result = scoring.artist_group_score(conn, ["lead", "feat"])
     assert result["all_time"] == pytest.approx(91.367, abs=1e-3)
     assert result["all_time"] != pytest.approx(87.5925, abs=1e-2)
+
+
+# ---------------------------------------------------------------- best K (artist-best-k.md)
+
+
+def _artist_version(conn, artist, track_id, all_time, recent, featured=False):
+    """One version crediting `artist`, primary (it is the album artist) or
+    featured-only (credited beside another album artist), with a score."""
+    album = builders.make_album(conn, artists=["someone-else" if featured else artist])
+    credits = ["someone-else", artist] if featured else [artist]
+    builders.make_track(conn, track_id=track_id, album_id=album, artists=credits)
+    group = builders.make_group(conn, [track_id])
+    builders.make_score(conn, "version", group["version"], all_time=all_time, recent=recent)
+    return group["version"]
+
+
+def test_an_artist_is_scored_on_their_best_k_versions_and_the_rest_do_not_count(conn):
+    """Seven versions at 100 and five at 25. Over the full catalogue the five
+    would pull the artist below 100; on the best seven they are not in it."""
+    # source: artist-best-k.md §3 -- "an artist is scored on their best
+    # ARTIST_BEST_K versions"; seven members all at 100 combine to 100
+    assert scoring.ARTIST_BEST_K == 7
+    for i in range(7):
+        _artist_version(conn, "art1", f"top{i}", 100.0, 100.0)
+    for i in range(5):
+        _artist_version(conn, "art1", f"tail{i}", 25.0, 25.0)
+
+    result = scoring.artist_scores(conn, ["art1"])["art1"]
+    assert result["all_time"] == pytest.approx(100.0, abs=1e-6)
+    assert result["recent"] == pytest.approx(100.0, abs=1e-6)
+
+
+def test_an_artist_with_fewer_than_k_versions_is_padded_with_zeros(conn):
+    """One version at 100: one member among seven, the other six zero."""
+    # source: artist-best-k.md §3 -- "padded with zero-scoring members up to
+    # K". (1.0^2.5 / 7)^(1/2.5) = 7^-0.4 normalized; display 100 * 7^-0.2
+    _artist_version(conn, "art1", "only", 100.0, 36.0)
+
+    result = scoring.artist_scores(conn, ["art1"])["art1"]
+    assert result["all_time"] == pytest.approx(67.7611, abs=1e-3)
+    assert result["recent"] == pytest.approx(36.0 * 7 ** -0.2, abs=1e-3)  # 24.3940
+
+
+def test_the_pads_weigh_one_even_for_a_featured_only_artist(conn):
+    """A featured-only one-song artist (the Zoe Manville case): its version
+    weighs FEATURED_WEIGHT, the six pads weigh 1.0, so it lands below a
+    primary one-song artist. If the pads took the member's 0.6, the weights
+    would cancel and it would score 67.7611 like a primary one."""
+    # source: artist-best-k.md §3 -- "the pads weigh 1.0". 0.6 / (0.6 + 6)
+    # = 1/11 under the power, so the display is 100 * 11^-0.2 = 61.9044
+    _artist_version(conn, "feat1", "guest", 100.0, 100.0, featured=True)
+
+    result = scoring.artist_scores(conn, ["feat1"])["feat1"]
+    assert result["all_time"] == pytest.approx(61.9044, abs=1e-3)
+
+
+def test_the_best_k_are_picked_separately_for_each_horizon(conn):
+    """One version is the artist's best all-time and nearly dead recently;
+    seven others sit at 50 on both. All-time takes the old favourite and six
+    of the 50s; recent must take the seven 50s and score exactly 50. Picking
+    the recent members by their all-time order would keep the dead one
+    (48.48)."""
+    # source: _weighted_score's docstring -- "The best K are picked per
+    # horizon". All-time: normalized 1.0 and six 0.25 ->
+    # ((1 + 6 * 0.25^2.5) / 7)^(1/2.5) = 0.49183, display 70.1305
+    _artist_version(conn, "art1", "old-favourite", 100.0, 1.0)
+    for i in range(7):
+        _artist_version(conn, "art1", f"steady{i}", 50.0, 50.0)
+
+    result = scoring.artist_scores(conn, ["art1"])["art1"]
+    assert result["recent"] == pytest.approx(50.0, abs=1e-6)
+    assert result["all_time"] == pytest.approx(70.1305, abs=1e-3)
+
+
+def test_a_tie_at_the_cut_keeps_the_primary_credit_over_the_featured_one(conn):
+    """One version at 100 and seven at 50, one of those seven featured-only
+    and created first, so it comes first among the 50s. Six slots are left
+    for the seven 50s: the featured one is the one left out, and every kept
+    member weighs 1.0. Keeping it instead (in place of a primary 50) gives
+    70.8107."""
+    # source: _best_k's docstring -- "Ties go to the heavier weight". Kept:
+    # 1.0 and six 0.25, all weight 1 -> 70.1305, as in the test above
+    _artist_version(conn, "art1", "feat50", 50.0, 50.0, featured=True)
+    _artist_version(conn, "art1", "best", 100.0, 100.0)
+    for i in range(6):
+        _artist_version(conn, "art1", f"prim50-{i}", 50.0, 50.0)
+
+    result = scoring.artist_scores(conn, ["art1"])["art1"]
+    assert result["all_time"] == pytest.approx(70.1305, abs=1e-3)
+
+
+def test_an_artist_group_is_scored_on_its_best_k_too(conn):
+    """Two artists with four versions at 100 each, and a 25 each: the group
+    has eight at 100, so its best seven are all 100. Without best-K on the
+    group the two 25s would count."""
+    # source: artist_group_score's docstring -- "the group is scored on its
+    # best ARTIST_BEST_K versions like any one artist"
+    for artist in ("artA", "artB"):
+        for i in range(4):
+            _artist_version(conn, artist, f"{artist}-hit{i}", 100.0, 100.0)
+        _artist_version(conn, artist, f"{artist}-filler", 25.0, 25.0)
+
+    result = scoring.artist_group_score(conn, ["artA", "artB"])
+    assert result["all_time"] == pytest.approx(100.0, abs=1e-6)
 
 
 def test_scores_for_tier_returns_the_key_types_it_was_given(conn):

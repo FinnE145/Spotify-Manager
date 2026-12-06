@@ -373,6 +373,9 @@ def test_combined_cross_type_ranking_by_rank_key_not_type_or_insertion_order(con
     carrier_group = builders.make_group(conn, [carrier_track])
     builders.make_score(conn, "version", carrier_group["version"], all_time=1000.0)
     conn.commit()
+    # A one-version artist keeps its version's score only at ARTIST_BEST_K = 1;
+    # the rank_key arithmetic below is this test's subject, not best-K padding.
+    monkeypatch.setattr(search.scoring, "ARTIST_BEST_K", 1)
 
     ranked = search.rank(conn, "zzzalpha zzzbeta")
 
