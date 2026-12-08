@@ -550,6 +550,21 @@ def test_a_complete_two_page_list_passes_the_check(conn, fake_spotify):
     assert _live_and_unfollowed(conn) == (60, 0)
 
 
+def test_a_null_entry_for_a_deleted_playlist_counts_toward_the_total(conn, fake_spotify):
+    """Spotify lists a deleted-but-followed playlist as a null item, and its
+    `total` counts it. Counting after the nulls are dropped would abort every
+    pull for as long as Finn follows one."""
+    # source: snapshot._fetch_all_playlists -- "`raw` is counted before the
+    # None entries are dropped, since `total` counts them too".
+    _two_page_library(fake_spotify)
+    fake_spotify.playlists.insert(3, None)
+
+    snapshot._run_pull(force_all=False)
+
+    assert snapshot._status.get()["phase"] == "done"
+    assert _live_and_unfollowed(conn) == (60, 0)
+
+
 def test_one_failing_playlist_records_its_error_and_the_run_continues(conn, library):
     """A failure is per-playlist. The run keeps going and the error is stored,
     which is what puts that playlist back in every subsequent work list."""
