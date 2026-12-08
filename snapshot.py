@@ -475,9 +475,27 @@ def _sync_playlists_and_get_targets(conn, sp, force_all):
 def _fetch_all_playlists(sp):
     results = _call(sp.current_user_playlists, limit=50)
     raw = list(results["items"])
+    totals = {results["total"]}
     while results["next"]:
         results = _call(sp.next, results)
         raw.extend(results["items"])
+        totals.add(results["total"])
+
+    # Every playlist missing from this list gets marked unfollowed and has its
+    # memberships ended, so the list must be complete before anything trusts
+    # it. On 2026-12-08 Spotify answered the first two pages with a 200, no
+    # items and a `next` link, and later pages normally -- 56 of 156 came back,
+    # and 100 playlists Finn still had were unfollowed with their 9,617
+    # memberships. Raising here aborts the run before its first write. `raw`
+    # is counted before the None entries are dropped, since `total` counts
+    # them too; every page's `total` is checked, so one page reporting a
+    # wrong total can't vouch for a short list.
+    if totals != {len(raw)}:
+        raise RuntimeError(
+            f"Spotify's playlist list came back incomplete ({len(raw)} received, "
+            f"total reported as {', '.join(str(t) for t in sorted(totals))}). "
+            "Nothing was marked unfollowed -- run it again."
+        )
 
     playlists = []
     for p in raw:

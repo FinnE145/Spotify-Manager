@@ -463,6 +463,93 @@ def test_ending_them_does_not_rewrite_a_membership_removed_earlier(conn, library
     ).fetchone()[0] == "2020-01-01T00:00:00Z"
 
 
+def _two_page_library(sp, n=60):
+    """More playlists than one 50-item page, each holding one track."""
+    for i in range(n):
+        sp.add_playlist(f"p{i}", f"Playlist {i}", tracks=[fakes.spotify_track(f"t{i}")])
+
+
+def _tamper_first_page(monkeypatch, sp, **changes):
+    """Serves the listing's first page with `changes` applied, leaving `next`
+    and the later pages as they were -- the shape of the 2026-12-08 incident,
+    where Spotify answered pages with a 200 and no items but still linked on."""
+    original = sp.current_user_playlists
+
+    def tampered(limit=50, offset=0):
+        return {**original(limit=limit, offset=offset), **changes}
+
+    monkeypatch.setattr(sp, "current_user_playlists", tampered)
+
+
+def _live_and_unfollowed(conn):
+    return (
+        conn.execute("SELECT COUNT(*) FROM membership WHERE removed_at IS NULL").fetchone()[0],
+        conn.execute("SELECT COUNT(*) FROM snapshot WHERE unfollowed_at IS NOT NULL").fetchone()[0],
+    )
+
+
+def test_an_incomplete_playlist_list_unfollows_nothing(conn, fake_spotify, monkeypatch):
+    """A list missing playlists Finn still has must not be read as him having
+    unfollowed them: the run aborts before its first write instead."""
+    # source: the 2026-12-08 incident -- the first two pages came back empty
+    # with a `next` link, 100 of 156 playlists were marked unfollowed and
+    # their memberships ended. snapshot._fetch_all_playlists's count check.
+    _two_page_library(fake_spotify)
+    snapshot._run_pull(force_all=False)
+    assert _live_and_unfollowed(conn) == (60, 0)
+    reads_before = len(playlist_item_calls(fake_spotify))
+    # A rename on the page that still arrives: a check placed after the
+    # playlist-level upsert would record it, so it shows whether the abort
+    # really comes before the first write.
+    fake_spotify.playlists[55]["name"] = "Renamed"
+
+    _tamper_first_page(monkeypatch, fake_spotify, items=[])
+    snapshot._run_pull(force_all=True)
+
+    assert _live_and_unfollowed(conn) == (60, 0)
+    status = snapshot._status.get()
+    assert status["phase"] == "error"
+    assert "10 received" in status["error"] and "60" in status["error"]
+    assert conn.execute(
+        "SELECT name FROM snapshot WHERE playlist_id = 'p55'"
+    ).fetchone()[0] == "Playlist 55"
+    assert len(playlist_item_calls(fake_spotify)) == reads_before
+
+
+def test_a_page_reporting_a_different_total_aborts_the_run(conn, fake_spotify, monkeypatch):
+    """Every page's `total` is checked, not just the last one's: a listing
+    whose pages disagree about how many playlists exist is not one to trust
+    with ending memberships."""
+    # source: snapshot._fetch_all_playlists -- "every page's `total` is
+    # checked, so one page reporting a wrong total can't vouch for a short
+    # list". Here the items are all present and only the first page's total
+    # is off, so a check reading the final page alone would pass.
+    _two_page_library(fake_spotify)
+    _tamper_first_page(monkeypatch, fake_spotify, total=61)
+
+    snapshot._run_pull(force_all=False)
+
+    assert snapshot._status.get()["phase"] == "error"
+    assert conn.execute(
+        "SELECT COUNT(*) FROM snapshot WHERE playlist_id != ?", (snapshot.LIKED_PLAYLIST_ID,)
+    ).fetchone()[0] == 0
+
+
+def test_a_complete_two_page_list_passes_the_check(conn, fake_spotify):
+    """The check must not fire on an honest listing that spans pages -- the
+    real library always does."""
+    # source: snapshot._fetch_all_playlists -- `total` is the whole
+    # collection on every page (fakes._paginate's docstring), so a check
+    # comparing it per page against that page's item count would abort
+    # every real pull.
+    _two_page_library(fake_spotify)
+
+    snapshot._run_pull(force_all=False)
+
+    assert snapshot._status.get()["phase"] == "done"
+    assert _live_and_unfollowed(conn) == (60, 0)
+
+
 def test_one_failing_playlist_records_its_error_and_the_run_continues(conn, library):
     """A failure is per-playlist. The run keeps going and the error is stored,
     which is what puts that playlist back in every subsequent work list."""
