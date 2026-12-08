@@ -1,0 +1,6 @@
+{
+  "template": "1b7ece2",
+  "mode": "full",
+  "modules": ["python", "dev-server", "frontend", "protected-data", "fe-pro", "docker-fe-pro"],
+  "updated": "2026-12-08"
+}

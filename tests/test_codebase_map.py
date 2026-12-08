@@ -18,7 +18,7 @@ have committed twice over (`normalize.py` in session 1, and session 3's
 its mirror, a module the map still names after it is gone.
 
 Scope is deliberate too. The forward direction covers the repo's own modules
-(root and `scripts/`), which the map documents one bullet each. It does *not*
+(root, `scripts/` and `tools/`), which the map documents one bullet each. It does *not*
 cover `tests/`: the map names the six files there that carry design decisions
 and not the thirty-odd test modules, and demanding all of them would fail
 legitimately the first time anyone adds a test file.
@@ -55,13 +55,14 @@ def _repo_modules():
     forward check can only report what the scan hands it.
     """
     out = [f for f in os.listdir(ROOT) if f.endswith(".py")]
-    scripts = os.path.join(ROOT, "scripts")
-    for dirpath, dirnames, filenames in os.walk(scripts):
-        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-        for f in filenames:
-            if f.endswith(".py"):
-                full = os.path.join(dirpath, f)
-                out.append(os.path.relpath(full, ROOT))
+    # tools/ joined at the flow setup (tools/mutate.py), walked the same way.
+    for top in ("scripts", "tools"):
+        for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, top)):
+            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+            for f in filenames:
+                if f.endswith(".py"):
+                    full = os.path.join(dirpath, f)
+                    out.append(os.path.relpath(full, ROOT))
     return sorted(out)
 
 

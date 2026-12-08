@@ -13,7 +13,9 @@ data/
 htmlcov/
 .spotipy_cache*
 .claude/*
-!.claude/skills/
+!.claude/flow.json
+!.claude/flow/
+!.claude/settings.json
 
 # Golden-snapshot capture output (P2_tests.md §4.6) -- the tooling
 # (tests/golden.py) is committed, captured snapshots never are.
