@@ -193,11 +193,17 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► W (UI clean-up: adopt a CSS framework — V's site writing clean-up folded in) ✅
   ──► Z1 (the v1 JSON API — entities, search, lists, generations, plays) ✅
   ──► AC (play context — what each scrobbled play was played from) ✅
+  ──► AB1 (accounts + login — the Switchyard port)
+  ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist)
+  ──► AB3 (per-account v1 API keys — Switchyard's machine tokens)
+  ──► AE (Symr for everyone — settings, feature flags, automation)
+  ──► AF (dev mode + the admin portal)
+  ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
+  ──► AD (onboarding — setup guides + a walkthrough of the site)
   ──► Y (entity browser — the browse UI over Z1's list endpoints)
   ──► Z2 (convert existing pages onto the API where incremental loading helps)
   ──► X (table standardisation — one way to render a table of entities)
-  ──► AB (real authentication — the prerequisite for anything outside the tailnet)
-  ──► AA (the MCP server, reachable from claude.ai)
+  ──► AA (the MCP server, reachable from claude.ai — OAuth on AB1's accounts)
 
   ──► U (extras: songdoku)
 ```
@@ -275,6 +281,14 @@ use the API runs on `fe-pro` inside the tailnet, so nothing reachable from outsi
 of planning a desk-dashboard button: the dashboard wants "my most recently played playlists", and
 measuring the existing sorts on production showed no current metric means that. Every day it
 waits is a day of context history that can never be recovered, since the export carries none.
+
+**The AB chain, AE, AF and AD jump Y, Z2 and X — Finn's call, 2026-12-08, when AB was split.**
+The goal changed: Symr is to be usable by a few close friends and family, publicly reachable but
+invite-only, by end of December 2026 or end of January 2027. Nothing in Y, Z2 or X is needed for
+that, and all of the AB chain is. **AB4 comes after AE and AF** because going public is the moment
+someone else actually uses the site, and the site should be the generalised one by then; it must
+in any case come after AB2. **AA keeps its place after X** — it was only ever placed after AB, and
+no part of the new goal needs it; move it up if that changes.
 
 **Labels after Z are two letters: AA, AB, …** (Finn's call, 2026-09-29, when Z ran out). They are
 labels, not an order, like every letter above: AB, authentication, sits **before** AA, the MCP
@@ -1594,15 +1608,30 @@ for the eventual `/symr-plan` session, not decided here.
 
 ---
 
-## AB — Real authentication
+## AB — Accounts and real authentication (split into AB1–AB4)
 
-**Not specced.** Own `/symr-plan` session. Added 2026-09-29, at Finn's call, as the prerequisite for
-**AA**: the MCP server must be reachable from claude.ai, whose connectors call from Anthropic's
-servers. That means a URL reachable from outside the tailnet, which is exactly Q §12's tripwire:
-*"real authentication becomes a prerequisite, not a follow-up, and it becomes its own roadmap step."*
-This is that step.
+**Not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
+must be reachable from claude.ai, whose connectors call from Anthropic's servers. That means a URL
+reachable from outside the tailnet, which is exactly Q §12's tripwire: *"real authentication becomes
+a prerequisite, not a follow-up, and it becomes its own roadmap step."* This is that step.
 
-What it inherits:
+**Rescoped and split 2026-12-08, Finn's call.** It is no longer only about letting a machine client
+in from outside. Symr is to become usable by a few close friends and family — Finn's sister and
+girlfriend first — each with **their own account and their own library**, publicly reachable but
+invite-only, with a target of **end of December 2026, or end of January 2027** depending on Finn's
+time. That is four pieces of work of very different sizes, so it is four steps, each its own
+`/symr-plan` session, in this order:
+
+- **AB1** — accounts and login (a port of Switchyard's auth).
+- **AB2** — per-account data, with a shared catalog. **The big one, and the risky one.**
+- **AB3** — per-account v1 API keys (a port of Switchyard's machine tokens).
+- **AB4** — go public: exposure, invite-only sign-up, hardening. **Last, by construction** — anything
+  reachable from outside before AB2 has separated the data would show every account Finn's library.
+
+Then **AE** and **AF** (generalising Symr's Finn-specific setup) and **AD** (onboarding) finish the
+"ready for someone who isn't Finn" work; see their sections.
+
+What all four inherit:
 
 - **Today Symr has no notion of who is asking.** The login guard checks that a Spotify token exists
   on the server; v1 skips even that (Z1 §4.1); and every device on the tailnet has full access,
@@ -1611,15 +1640,177 @@ What it inherits:
   with no fallback, and the cross-site write check (`docs/specs/cross-site-writes.md`).
 - **401 is reserved for this step.** Z1 deliberately answers a lapsed *server-side* Spotify sign-in
   with 503, not 401 (`api-Z1.md` §4.4), so that 401 can mean "your credentials are wrong" here.
-- **Machine clients are the main case:** the MCP server, and potentially the desk dashboard (which
-  runs on `fe-pro` inside the tailnet and does not need this step to use Z1). Browser sessions and
-  API callers likely want different mechanisms; that is this step's to decide. Security is the
-  exception to KISS (`CLAUDE.md`), so this is done fully, not minimally.
-- **What becomes reachable, and how.** Whether only v1 (and the MCP) is exposed beyond the tailnet
-  or the whole site, and the shape of the exposure (Caddy on a public interface, Tailscale Funnel,
-  something else), is this step's decision, read against Q §3.3 and §12. Q §12's tripwire sentence
-  still names "a public hostname, a reverse proxy" as triggers, wording that predates Caddy on
-  `symr.fmje.dev` (tailnet-bound), and is worth rewording here.
+- **Switchyard is the reference implementation**, Finn's other project, where this auth is already
+  being tested: passkeys, logins, email notifications, 2FA codes, machine-token generation with
+  permission rules, revoking, and a fresh-auth gate. It runs on `fe-pro` as `/srv/stacks/switchyard`;
+  its source is **not** on the laptop, so AB1's plan session starts by finding it. Port, don't
+  reinvent — but security is the exception to KISS (`CLAUDE.md`), so whatever is ported is read
+  and understood, not copied blind.
+- **Finn's existing library becomes Finn's account.** Nothing in `symr.db` may be lost or
+  re-derived wrongly in the move, and production is the source of truth (`fe-pro`'s DB, not the
+  laptop's). Back up first, per `SERVER.md`.
+
+### AB1 — Accounts and login
+
+The Switchyard port: accounts, sign-up and sign-in, passkeys, email notifications, 2FA codes, and
+the fresh-auth gate ("sign in again before something sensitive"). Browser sessions only — machine
+access is AB3's.
+
+- **Only login, no data split.** After AB1 there can be accounts, but Finn's is the only one with a
+  library. Signing up a second account before AB2 must not be possible, or must see nothing; which
+  of the two is this step's call.
+- **Email needs a sender.** How Symr sends mail (whatever Switchyard uses, or its own) is decided
+  here, and is a new outbound dependency for a service that has none today.
+- **The login guard changes meaning.** It currently means "a Spotify token exists"; it becomes "a
+  signed-in account", and the Spotify sign-in becomes a property *of* that account (AB2). The
+  `/login`/`/callback` Spotify OAuth round-trip keeps its canonical-host redirect and state check
+  (T §1).
+
+### AB2 — Per-account data, with a shared catalog
+
+Everything in Symr assumes one person today, and AB2 is what changes that. It is by far the biggest
+of the four. Things that are one shared thing today and need an answer:
+
+- **Every table** holds one library: playlists, memberships, plays, imports, generations, scores,
+  groupings, contexts, the request log, the `meta` flags.
+- **Process-wide singletons:** `jobs.py`'s one job slot, the scrobble thread, the scoring recompute
+  worker and its `ensure_fresh` connection, search's cached universe. Whether the job slot is per
+  account or still global (one person's full pull blocking everyone's) is this step's call; SQLite
+  write contention is the constraint either way.
+- **The Spotify sign-in:** one token cache file, one set of app credentials from the environment,
+  and the round-trip's loader playlist id is a hardcoded constant.
+
+**Per account, settable from the UI** (Finn's requirements):
+
+- **Spotify developer app credentials** (client id and secret) and the account's own token — each
+  person registers their own developer app, so their quota is their own. **Security, done fully:**
+  a stored client secret and refresh token are credentials at rest; how they are protected (e.g.
+  encrypted with a key from the environment), and that the UI never shows a secret back after it is
+  entered, are this step's decisions, not afterthoughts.
+- **Request usage** — `api_request` attributed to the account whose credentials made the request,
+  so `/dev`'s counts are that account's quota.
+- **The round-trip loader playlist** — today a hardcoded id; becomes an account setting, with the
+  existing name + owner guard (D) still verified live before any write. This is the one place Symr
+  writes to *anyone's* Spotify library, so the guard matters more, not less, with more libraries.
+- **The scrobbler** runs once per account that has it on.
+
+**What is shared — Finn's call, 2026-12-08.** Pure per-account files would waste everyone's Spotify
+requests re-downloading the same catalog, and between people who know each other the overlap will
+be large. So:
+
+- **The catalog is shared:** `track` / `album` / `artist` and their joins and `raw_json`, album
+  tracklists, artist images, ISRCs, and the facts about Spotify's ids (`track_uri_alias`,
+  `track_isrc_absent`, probably `roundtrip_failed_uri`). A track one account fetched, another never
+  fetches again. (Some catalog arrives free with a GDPR import anyway; the round-trip resolves it.)
+- **Artist aliases are per account with sharing, both directions opt-in:** a setting for *allow
+  aliases from others* and one for *let mine go to others*. How a shared alias is applied, and what
+  happens when two accounts disagree, is this step's to work out.
+- **Undecided, for this step's plan session:** whether canonical grouping (`canonical_group` /
+  `track_group` / `reviewed_pair`) is per account or shared the way aliases are; and the same for
+  `wanted_uri` and the backfill. A grouping is a judgment, which argues per account; it is also a
+  great deal of repeated work, which argues sharing.
+
+**How to split the storage — the lean, to be decided here, not settled.** Before the shared catalog
+came up, the lean was **one SQLite file per account**: almost no query changes, Symr only picks the
+right file per request. A shared catalog complicates that — it would become a catalog file plus one
+file per account, joined with `ATTACH`, and `db.VIEWS` (`played_uri_track`, `resolved_*_artist`,
+`track_artists`, …) join catalog tables to per-account ones, which a persistent view in one
+attached file cannot do (it would have to become a `TEMP` view per connection). The alternative is
+one file with an account id on every per-account table, which leaves the catalog untouched but
+touches nearly every query in the codebase. Measure both against the real queries before choosing.
+
+**Catalog-wide controls need a home from day one.** Once the catalog is shared, some controls
+act on every account (catalog maintenance, invite codes, the accounts themselves). AB2 can leave
+them behind an admin check on Finn's account; **AF** gives them a proper place.
+
+### AB3 — Per-account v1 API keys
+
+The Switchyard machine-token port, for v1: create a key from the UI, permission rules per key,
+revoking, and the fresh-auth gate on creating one. A key acts as its account and sees only that
+account's library.
+
+- **v1 stops being exempt from login.** Z1 §4.1 exempts the whole Blueprint from the login guard
+  (keyed on `request.blueprint == "api"`, before `get_spotify_client()` can spend a token refresh);
+  that exemption becomes "requires a valid key", and the ordering reason still applies — an
+  unauthenticated v1 request must be refused before anything can spend a Spotify request.
+- **The desk dashboard needs a key when this lands** — it calls v1 today with no credentials.
+- **Permissions worth having from the start:** read-only vs the three v1 writes, and whether a key
+  may pass `spotify_request=1` at all (Z1 §4.4).
+
+### AB4 — Go public
+
+What becomes reachable from outside the tailnet, and how — read against Q §3.3 and §12.
+
+- **Invite-only sign-up — Finn's call, 2026-12-08:** a simple code typed in at the bottom of the
+  sign-in screen. No open registration.
+- **Shape of the exposure:** Caddy on a public interface, Tailscale Funnel (which Q §3.1 rules out
+  *today* precisely because nothing authenticates), or something else.
+- **Hardening that only matters once it's public:** limiting repeated login and 2FA attempts, and
+  whatever else Switchyard does at its edge.
+- **Q §12's tripwire sentence** still names "a public hostname, a reverse proxy" as triggers, wording
+  that predates Caddy on `symr.fmje.dev` (tailnet-bound); reword it here, since this is the step that
+  trips it.
+
+---
+
+## AE — Symr for everyone: settings, feature flags, automation
+
+**Not specced.** Own `/symr-plan` session, after **AB3**. Added 2026-12-08, Finn's call. Symr is built
+around Finn's own conventions and habits, many of which will not be true for anyone else. This step
+finds them and makes each one a setting, a feature flag, or automatic.
+
+Finn's starting list:
+
+- **Feature flags for conventions not everyone has.** Generations first: not everyone keeps
+  semver-named current-favs playlists. **Scoring depends on this** — tenure is a scoring input
+  (H), so an account with generations off needs a score that is still on the same absolute scale
+  without it; that is a scoring question, not a UI one.
+- **Customisable generation detection**, or simply letting an account pick its generations by hand
+  from all its playlists, instead of `generations.py`'s `vXX.Y.Z` confirm-on-pull rule.
+- **Automatic library refresh**, on a schedule, in addition to the manual one — per account, and
+  spending that account's own quota (R's reasoning about recurring unattended spend applies).
+- **Running the auto-group automatically** — Finn's words: "automatically running the alias
+  auto-group" — instead of by button.
+- **Loosening what has to be grouped by hand**, so more is auto-grouped. Detection's rules were
+  tuned for Finn sitting at the review queue; someone who won't do that needs a better default.
+  The auto-group's undo is one level deep today, which matters more once it runs unattended.
+
+Anything else of the same kind found while planning belongs here too — the ATG and CI/CL playlists,
+the "Finn All" master playlist and the other conventions in `docs/library_spec.md` (TBD) are the
+obvious places to look.
+
+---
+
+## AF — Dev mode and the admin portal
+
+**Not specced.** Own `/symr-plan` session, after **AE**. Added 2026-12-08, Finn's call.
+
+- **Move everyday tools out of `/dev` into the main site.** Several dev pages are things any account
+  needs (pulling the library, importing history, the round-trip, the review queue, artist
+  curation). They move into the site proper; what stays is shown only with a per-account
+  **dev mode** setting.
+- **An admin portal for what is catalog-wide.** With a shared catalog (AB2), some controls act on
+  every account, and Finn wants his own account to become a normal one rather than the special
+  case. Those controls move to either a **separate admin account** or an **admin portal reachable
+  from Finn's account** — which of the two is this step's call. Either way it sits behind the
+  fresh-auth gate (AB1).
+- `_DEV_PAGES` (the one list both `/dev` and the navbar gear render from) is where this starts.
+
+---
+
+## AD — Onboarding
+
+**Not specced.** Own `/symr-plan` session, after **AB4**. Added 2026-12-08, Finn's call: the guides
+that make Symr usable by someone who has never seen it.
+
+- **Setup guides:** creating a Spotify developer app (with the redirect URI to register) and entering
+  its credentials; signing in to Spotify through it; requesting the GDPR extended streaming history
+  from Spotify and importing it when it arrives (it takes days); creating the round-trip loader
+  playlist and entering it; and whatever else AB2/AE leave as a per-account setting.
+- **A walkthrough of the site:** what each page does, what to click, and in what order on day one —
+  including what dev mode (AF) shows.
+- **Placed after AF** because it documents the pages and settings AE and AF settle; written before
+  them it would describe a site that is about to change.
 
 ---
 
@@ -1642,6 +1833,13 @@ What it inherits:
   ever passes it, and whether it may trigger anything on the internal endpoints (a refresh, never a
   full pull, never the round-trip, per Z1 §3.2/§3.3), is this step's decision.
 - Where it runs (on `fe-pro` beside Symr is the obvious candidate) and which transport, decided here.
+- **How it signs in — the expectation, recorded 2026-12-08 when AB was split, to be checked here
+  rather than trusted.** claude.ai's custom connectors are expected to authenticate with OAuth
+  (claude.ai sends the user to the server's own login and consent page) rather than take a pasted
+  key, so AB3's API keys would not serve it directly. The plan is therefore **not** a second auth
+  system: AA adds an OAuth authorization layer on top of AB1's accounts and login page, and an MCP
+  session acts as one account and sees only that account's library (AB2). If claude.ai turns out to
+  accept a static key after all, AB3's keys are the simpler answer.
 
 ---
 
