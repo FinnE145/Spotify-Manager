@@ -1,6 +1,6 @@
 # Symr — Roadmap
 
-**Status: planning, not a spec.** This is the standing, ordered plan of what gets built next. Each lettered step becomes its own `/symr-plan` session and its own `docs/specs/<feature>.md`. Nothing here is implementation-ready as written.
+**Status: planning, not a spec.** This is the standing, ordered plan of what gets built next. Each lettered step becomes its own `/flow plan` session and its own `docs/specs/<feature>.md`. Nothing here is implementation-ready as written.
 
 **How this doc works.** It's append-only in spirit: finished steps stay, marked ✅ DONE and pointing at the spec that is authoritative for what actually shipped. New work is added as a new lettered step (continue the letters — they're labels, not an order; the order is the diagram below). Anything measured goes under *Verified facts* with the date it was measured, so a later session can trust it or re-measure it deliberately.
 
@@ -198,12 +198,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens)
   ──► AE (Symr for everyone — settings, feature flags, automation)
   ──► AF (dev mode + the admin portal)
-  ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
+  ──► F/G (listening stats + the visual stats pages — Wrapped-style, charts, covers)
   ──► AD (onboarding — setup guides + a walkthrough of the site)
+  ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
   ──► Y (entity browser — the browse UI over Z1's list endpoints)
   ──► Z2 (convert existing pages onto the API where incremental loading helps)
   ──► X (table standardisation — one way to render a table of entities)
   ──► AA (the MCP server, reachable from claude.ai — OAuth on AB1's accounts)
+  ──► AG (emailed weekly/monthly listening reports, opt-in — some time after AB4)
 
   ──► U (extras: songdoku)
 ```
@@ -289,6 +291,16 @@ that, and all of the AB chain is. **AB4 comes after AE and AF** because going pu
 someone else actually uses the site, and the site should be the generalised one by then; it must
 in any case come after AB2. **AA keeps its place after X** — it was only ever placed after AB, and
 no part of the new goal needs it; move it up if that changes.
+
+**F/G and AD move ahead of AB4 — Finn's call, 2026-12-08, the same day.** The order is now
+AF ──► F/G ──► AD ──► AB4. The site should be finished and usable at the moment it goes public,
+and the stats pages are a large part of what someone else would actually come to Symr for, so
+what they show should be settled before anyone sees it. AD moves with them because it documents
+the pages F/G builds; written before F/G it would describe a site about to change. AB4 is now the
+last step before release.
+
+**AG sits after AA, some time after release — Finn's call, 2026-12-08.** Nothing about going public
+needs it; it needs AB1's email sender and F/G's stats to exist first.
 
 **Labels after Z are two letters: AA, AB, …** (Finn's call, 2026-09-29, when Z ran out). They are
 labels, not an order, like every letter above: AB, authentication, sits **before** AA, the MCP
@@ -575,9 +587,50 @@ an end-of-run line that says what the run captured rather than implying a total 
 has ever recorded, and it is deliberately kept for failed runs too — it is the only
 evidence of where the ceiling actually sits.
 
-## F / G — metrics, reports, visualisations
+## F / G — listening stats and the visual stats pages
 
-Deferred. The full inventory is carried in `feature_ideas.md` under *Listening analytics*; revisit which items are actually worth building once A–D have landed and the data is real. G additionally waits on the Power BI prototype step and the still-open charting-library choice.
+**Not specced.** Own `/flow plan` session, after **AF** and before **AD** and **AB4** — moved up
+2026-12-08, Finn's call, so the site is finished when it goes public and what it shows is decided
+before anyone else sees it. (Before that it was deferred: the full inventory is carried in
+`feature_ideas.md` under *Listening analytics*, and G waited on the Power BI prototype step and the
+still-open charting-library choice — whether either gate still stands is this step's to decide.)
+
+**Finn's brainstorm, 2026-12-08** — what to show:
+
+- **Wrapped-style totals:** listening minutes and plays for this day, week, month and year, and their
+  rolling versions (24 hours, 7 days, 30 days, 365 days) plus lifetime.
+- **Top playlists, artists, albums and songs** for each of those periods, with the minutes and plays
+  each got.
+- **The same four entities ranked by score** (H) instead of by plain stats.
+- **Easy-to-filter, easy-to-sort tables of all the data** — e.g. every album by score, limited to the
+  past 90 days. This is what Y (and X) build, so it **may mean moving Y up**; that is this step's
+  call, not settled.
+- **Generation info made more accessible and prettier**, for accounts with generations on (AE's flag).
+- **Charts and graphs for all of it:** a radial graph of listening through the year, a bar chart of
+  minutes per day through the month, a GitHub-style grid of squares with the day's top album or
+  playlist in each square, and timelines, gauges, heatmaps and the like.
+
+**How it should look — presentation matters, and depth must not be lost, only hidden:**
+
+- **Not lists.** Visuals, images and graphs up front; the less important things behind clicks,
+  sub-pages / See more, popups and tooltips. Everything stays reachable for whoever wants it.
+- **A big header** showing the period's top album, artist or song very large — **which one is
+  decided by how clearly each is winning**: a close tie between two songs but a clear album winner
+  shows the album; heavy listening to 25 songs by one artist spread over 4 albums shows the artist.
+  The other three (playlists included) sit along the side, smaller.
+- **Big numbers, big names, lots of covers** (album, artist, playlist). Spotify-style accent colour
+  picked from the image, or Apple-style zoomed-and-blurred image as the background.
+- **Prominent near the top:** the most frequently changing stats, e.g. minutes this week.
+- **Below that, a pinned section** of 2–6 graphs, charts or numbers depending on device size; then
+  the rest of the graphs, charts and features below.
+- **Top 1 / top 5 / one figure at a glance, the rest on click or hover:** clicking the top artist in
+  the header shows the top 10 with their minutes; its See more goes to a sub-page with the same stats
+  over a choice of periods.
+
+**For the plan session to settle:** the charting library (CLAUDE.md: never assume one); how a cover's
+accent colour is obtained (Spotify's image CDN and any outbound fetch — page renders must not depend
+on `fe-pro` reaching the internet, W §2); how "winning clearly" is measured; whether F and G are one
+step or two; and whether Y moves ahead of it.
 
 **Adoption stagger belongs here, not in scoring.** Moved out of B during B's planning. Distinct add-days ÷ tracks per artist — did an artist arrive gradually or as one discography dump? The original analysis found bulk-added artists survive slightly worse: real, but small. The reason it can't go anywhere near H is that it exists to **discover a mechanism** that drives liking and souring — so feeding it into a score would make the score predict itself. As a descriptive report about how listening actually works, it's interesting; as a scoring input, it's circular.
 
@@ -943,7 +996,7 @@ who can reach the port is Finn, with a live authed Spotify client and the round-
 
 ## O — Request-budget surfacing
 
-**Not specced.** Own `/symr-plan` session. **Gated on data, not code** — it cannot be
+**Not specced.** Own `/flow plan` session. **Gated on data, not code** — it cannot be
 started until J's `api_request` log has caught a real lockout.
 
 J (`docs/specs/partial-pulls-J.md`) deliberately ships **no budget**: Symr had never recorded
@@ -1251,7 +1304,7 @@ with a Bootstrap Icons `person-fill` glyph for artists, which is where **`.score
 found to have had no CSS rule at all** since H, and got one.
 
 **It stayed on `feat/better-search-L`** — a sub-letter continues its letter's branch rather than
-opening a new one (Finn's call, 2026-08-30; the rule is now in the `symr-plan` skill).
+opening a new one (Finn's call, 2026-08-30; the rule is now in the flow skill's Plan phase).
 
 *What the handoff expected, kept for the record — the paragraph after it is what actually
 happened.* Three pieces of work, plus the tests: the **self-titled `assoc` double-count** (one line, measured,
@@ -1400,7 +1453,7 @@ were in the window; look at `/api/v1/contexts?kind=other` on production once one
 
 ## Z2 — Convert existing pages onto the API
 
-**Not specced.** Own `/symr-plan` session, on `feat/api-Z` (a sub-step stays on its letter's
+**Not specced.** Own `/flow plan` session, on `feat/api-Z` (a sub-step stays on its letter's
 branch). Added 2026-09-29 at Finn's call: *"i dont wanna duplicate all this code … Some need it more
 than others, as some its better to just load right away, while others are slow and could use the
 incremental load from an api."*
@@ -1427,7 +1480,7 @@ What it inherits from Z1:
 
 ## X — Table standardisation
 
-**Not specced.** Own `/symr-plan` session. Placed immediately after **W**, at Finn's call on
+**Not specced.** Own `/flow plan` session. Placed immediately after **W**, at Finn's call on
 2026-09-01, made while converting `/playlist/<id>`: *"we might need a library or macro or
 something, but i want sorting, i want the same fields and displays used for places that use the
 same data, etc, and we are getting closer but not quite there."*
@@ -1481,7 +1534,7 @@ key either way rather than leaving it Y's private feature.
 
 ## Y — Entity browser: every entity type as one sortable, filterable list
 
-**Not specced.** Own `/symr-plan` session. Placed directly after **W**, ahead of X, on 2026-09-15,
+**Not specced.** Own `/flow plan` session. Placed directly after **W**, ahead of X, on 2026-09-15,
 when Finn asked for it: *"a simple browser that is just a paginated list of each entity type, with resizable
 columns for all of the relevant data we store and sortable. this would be mainly relevant for
 sorting things by score, plays, memberships, tenure, etc, across entity types. there should be a
@@ -1580,7 +1633,7 @@ re-litigate.
 
 ## U — Extras page: Songdoku
 
-**Not specced.** Own `/symr-plan` session. Placed last by decision, 2026-08-24 — it isn't part of
+**Not specced.** Own `/flow plan` session. Placed last by decision, 2026-08-24 — it isn't part of
 the listening-data chain and has no dependency on anything above it, and it's the one step here
 that's a toy rather than a library-management tool.
 
@@ -1604,7 +1657,7 @@ rather than a player.
 Wide open at this stage: daily-vs-anytime, how a guess is checked (exact track match? any track
 satisfying both criteria?), scoring/sharing, and how criteria get picked so the same grid isn't
 trivially easy or impossible on a library this size. All Extras-page and game-design questions
-for the eventual `/symr-plan` session, not decided here.
+for the eventual `/flow plan` session, not decided here.
 
 ---
 
@@ -1620,7 +1673,7 @@ in from outside. Symr is to become usable by a few close friends and family — 
 girlfriend first — each with **their own account and their own library**, publicly reachable but
 invite-only, with a target of **end of December 2026, or end of January 2027** depending on Finn's
 time. That is four pieces of work of very different sizes, so it is four steps, each its own
-`/symr-plan` session, in this order:
+`/flow plan` session, in this order:
 
 - **AB1** — accounts and login (a port of Switchyard's auth).
 - **AB2** — per-account data, with a shared catalog. **The big one, and the risky one.**
@@ -1628,8 +1681,9 @@ time. That is four pieces of work of very different sizes, so it is four steps, 
 - **AB4** — go public: exposure, invite-only sign-up, hardening. **Last, by construction** — anything
   reachable from outside before AB2 has separated the data would show every account Finn's library.
 
-Then **AE** and **AF** (generalising Symr's Finn-specific setup) and **AD** (onboarding) finish the
-"ready for someone who isn't Finn" work; see their sections.
+Between AB3 and AB4 come **AE** and **AF** (generalising Symr's Finn-specific setup), **F/G** (the
+stats pages) and **AD** (onboarding), which finish the "ready for someone who isn't Finn" work; see
+their sections.
 
 What all four inherit:
 
@@ -1755,7 +1809,7 @@ What becomes reachable from outside the tailnet, and how — read against Q §3.
 
 ## AE — Symr for everyone: settings, feature flags, automation
 
-**Not specced.** Own `/symr-plan` session, after **AB3**. Added 2026-12-08, Finn's call. Symr is built
+**Not specced.** Own `/flow plan` session, after **AB3**. Added 2026-12-08, Finn's call. Symr is built
 around Finn's own conventions and habits, many of which will not be true for anyone else. This step
 finds them and makes each one a setting, a feature flag, or automatic.
 
@@ -1783,7 +1837,7 @@ obvious places to look.
 
 ## AF — Dev mode and the admin portal
 
-**Not specced.** Own `/symr-plan` session, after **AE**. Added 2026-12-08, Finn's call.
+**Not specced.** Own `/flow plan` session, after **AE**. Added 2026-12-08, Finn's call.
 
 - **Move everyday tools out of `/dev` into the main site.** Several dev pages are things any account
   needs (pulling the library, importing history, the round-trip, the review queue, artist
@@ -1800,7 +1854,8 @@ obvious places to look.
 
 ## AD — Onboarding
 
-**Not specced.** Own `/symr-plan` session, after **AB4**. Added 2026-12-08, Finn's call: the guides
+**Not specced.** Own `/flow plan` session, after **F/G** and before **AB4** (moved ahead of AB4
+2026-12-08, Finn's call). Added 2026-12-08, Finn's call: the guides
 that make Symr usable by someone who has never seen it.
 
 - **Setup guides:** creating a Spotify developer app (with the redirect URI to register) and entering
@@ -1809,14 +1864,15 @@ that make Symr usable by someone who has never seen it.
   playlist and entering it; and whatever else AB2/AE leave as a per-account setting.
 - **A walkthrough of the site:** what each page does, what to click, and in what order on day one —
   including what dev mode (AF) shows.
-- **Placed after AF** because it documents the pages and settings AE and AF settle; written before
-  them it would describe a site that is about to change.
+- **Placed after AF and F/G** because it documents the pages and settings AE, AF and F/G settle;
+  written before them it would describe a site that is about to change. It comes before AB4 so the
+  site is documented on the day it goes public.
 
 ---
 
 ## AA — MCP server
 
-**Not specced.** Own `/symr-plan` session, after **AB**. Added 2026-09-29: the API in Z1 was planned
+**Not specced.** Own `/flow plan` session, after **AB**. Added 2026-09-29: the API in Z1 was planned
 *"that will also work well with a future mcp server"*, and Finn wants it usable from claude.ai too.
 
 What it inherits:
@@ -1840,6 +1896,20 @@ What it inherits:
   system: AA adds an OAuth authorization layer on top of AB1's accounts and login page, and an MCP
   session acts as one account and sees only that account's library (AB2). If claude.ai turns out to
   accept a static key after all, AB3's keys are the simpler answer.
+
+---
+
+## AG — Emailed listening reports
+
+**Not specced.** Own `/flow plan` session, some time after **AB4** (release). Added 2026-12-08,
+Finn's call: weekly or monthly listening reports emailed to each person who opts in.
+
+- **Opt-in, per account** — off unless the account turns it on; weekly vs monthly is the account's
+  choice (or both — decided here).
+- **Builds on F/G's stats** — the report is a summary of what the stats pages already compute, not a
+  second way of computing it.
+- **Needs AB1's email sender**, and is the first thing Symr would send on a schedule with nobody
+  watching.
 
 ---
 
