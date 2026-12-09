@@ -11,6 +11,33 @@ and a suite whose every request now needs a signed-in client):
   asks for the SMTP2GO key, the redeploy, then signing up, TOTP, passkeys on the phone and a laptop,
   real mail, and the browser checks (§9).
 
+## Where the implementation departed (2026-12-09)
+
+- **`check()`'s refusal (§3.1) is a constant, `settings.ALLOWED_SIGNUP_MODES = ("owner",)`**, rather than a
+  hardcoded test, so flow's invite and open sign-up code stays and its tests keep running: an autouse
+  fixture (`every_signup_mode_is_allowed`) widens it for the core suite, and the `signup_check` marker keeps
+  it narrow for the one test of the refusal. AB2 changes one line.
+- **`Settings.from_env` became `Settings.from_config()`** (§3.1): `config.py` already reads every other
+  setting and a second reader of `os.environ` could disagree with it. The dev defaults for the outbox and
+  the dev sign-in file apply **only on a plain-HTTP origin** (§3.1 said only "config.py grows the
+  defaults"): a production container that lost its env file must not fall into dev mode.
+- **`SIGN_IN_LIFETIME` is `settings.SIGN_IN_LIFETIME`** and `gate.SIGN_IN_LIFETIME` no longer exists (§3.1).
+- **The theme script is one file, `auth/templates/auth/theme_init.js`**, included by both
+  `templates/base.html` and `auth/base.html` (§3.3); `gate.py` hashes that file at import, dropping the one
+  trailing newline Jinja drops, and a test hashes the text actually rendered.
+- **`refresh_scores` still runs for v1** (§4.1 said its exemption "follows `require_spotify`'s"): v1 reads
+  scores and would otherwise serve stale ones. It skips what `require_spotify` skips *except* the v1
+  Blueprint. `require_spotify` also skips a request with no matched endpoint, so a signed-in unknown path
+  is a 404 and not a redirect to Spotify.
+- **A refused cross-site form post is the gate's JSON 403**, not `error.html` (cross-site-writes §2.5's page
+  shape): the gate has no error page and a real browser form post from Symr's own page never meets it.
+- **`/account/fresh` with no `next` lands on `/`** (flow's `safe_next` fallback applies there too, §3.2).
+- **`tests/auth/conftest.py` is `tests/auth/auth_fixtures.py`** (§4.7): two modules named `conftest` can't both
+  be imported, so `tests/conftest.py` imports the fixtures from it and `pytest.ini` puts `tests/auth` on the
+  path. `tmp_path` is shadowed in the root conftest so flow's databases sit under the run's temp directory,
+  the only place the `sqlite3` guard lets one open. Flow's `no_network` fixture is dropped (the root's block
+  is in force). `routes_catalog.py` gained the 38 auth routes, last, the two sign-out cases at the very end.
+
 ## 1. What this step is
 
 Symr gets accounts and a real sign-in, from flow-auth's standard code: the `auth/` package copied

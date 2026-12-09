@@ -529,14 +529,13 @@ and pushed, which is the Verify finish-up's job.
 
 1. `ssh fe-pro` → `git -C /srv/stacks/symr/repo pull --ff-only`
 2. `docker compose -f /srv/stacks/symr/repo/deploy/docker-compose.yml up -d --build`
-3. Health check, retried for up to 30 s: `curl` `http://127.0.0.1:45660/login` on the host,
-   expecting **302**.
+3. Health check, retried for up to 30 s: `curl` `http://127.0.0.1:45660/health` on the host,
+   expecting **200** (AB1: it was `/login` expecting 302 until that became the sign-in page).
 4. §7.4's gated backup pull.
 
-`/login` is the health target because it is in `app.py`'s `_PUBLIC_ENDPOINTS`, so it runs neither
-the login guard nor `scoring.ensure_fresh()`, and it makes no outbound Spotify request — it builds
-the authorize URL locally and redirects. A health check that triggered a recompute or spent a
-Spotify request every time would be worse than none.
+`/health` is the target because the gate lets it through with no sign-in and it touches nothing: no
+Spotify request and no `scoring.ensure_fresh()`. A health check that triggered a recompute or spent
+a Spotify request every time would be worse than none.
 
 The retry loop matters: `up -d` returns as soon as the container is created, not when waitress is
 listening.
@@ -601,6 +600,11 @@ truth again.
 ---
 
 ## 12. Out of scope: app-level authentication, and the tripwire
+
+> **Since AB1** (`docs/specs/accounts-AB1.md`) every page and internal `/api/*` endpoint needs a
+> signed-in account; the v1 API stays open until AB3 gives desk-music a key. The tripwire below is
+> unchanged: exposure is still tailnet-only, and AB4 rewords it. The rest of this section describes
+> Q's own reasoning at the time.
 
 Carried forward from the roadmap deliberately, because leaving Symr unauthenticated looks like
 exactly the shortcut `CLAUDE.md`'s security rule forbids.

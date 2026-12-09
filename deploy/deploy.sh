@@ -22,18 +22,18 @@ docker compose -f "$COMPOSE" up -d --build
 
 echo "deploy.sh: waiting for the health check"
 # `up -d` returns as soon as the container is *created*, not when waitress
-# is listening, so this retries for up to 30s. /login is the health target
-# because it's in app.py's _PUBLIC_ENDPOINTS: it runs neither the login
-# guard nor scoring.ensure_fresh(), and makes no outbound Spotify request
-# (it builds the authorize URL locally and redirects) -- a health check
-# that spent a Spotify request or triggered a recompute every time would be
-# worse than none. The container's port is published to fe-pro's own
-# loopback only (§3.3), which is where this runs.
+# is listening, so this retries for up to 30s. /health is the target because
+# the gate lets it through with no sign-in and it touches nothing: no Spotify
+# request, no recompute -- a health check that spent either every time would
+# be worse than none. (/login can't be: it now answers 200 to anyone, so it
+# proves nothing about the app being wired, docs/specs/accounts-AB1.md §4.6.)
+# The container's port is published to fe-pro's own loopback only (§3.3),
+# which is where this runs.
 healthy=0
 i=1
 while [ "$i" -le 30 ]; do
-    code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:45660/login 2>/dev/null || true)"
-    if [ "$code" = "302" ]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:45660/health 2>/dev/null || true)"
+    if [ "$code" = "200" ]; then
         healthy=1
         break
     fi
@@ -42,7 +42,7 @@ while [ "$i" -le 30 ]; do
 done
 
 if [ "$healthy" != "1" ]; then
-    echo "deploy.sh: health check failed -- /login did not return 302 within 30s" >&2
+    echo "deploy.sh: health check failed -- /health did not return 200 within 30s" >&2
     exit 1
 fi
 

@@ -12,11 +12,18 @@ set -eu
 # symr.db-wal, and a bare copy mid-write would silently produce a torn file.
 
 DB_PATH="/srv/stacks/symr/data/symr.db"
+# accounts-AB1.md §6: the sign-in tables are their own file, backed up the same way
+# and into the same directory. It does not exist until the app's first start after
+# AB1 is deployed, so a missing one is skipped with a line, not a failure. The TOTP
+# key (data/auth-key) is deliberately NOT copied: a backup must not be able to
+# produce codes.
+AUTH_DB_PATH="/srv/stacks/symr/data/auth.db"
 BACKUP_DIR="/var/backups/symr"
 RETENTION_DAYS=30
 
 DATE="$(date -u +%Y-%m-%d)"
 OUT="${BACKUP_DIR}/symr-${DATE}.db"
+AUTH_OUT="${BACKUP_DIR}/auth-${DATE}.db"
 
 mkdir -p "$BACKUP_DIR"
 
@@ -32,9 +39,10 @@ fi
 # VACUUM INTO refuses to write over an existing file, so a same-day re-run
 # (manual test, or a systemd retry after a transient failure) would
 # otherwise hard-fail against its own earlier output.
-rm -f "$OUT"
+rm -f "$OUT" "$AUTH_OUT"
 
-python3 - "$DB_PATH" "$OUT" <<'PYEOF'
+dump() {
+python3 - "$1" "$2" <<'PYEOF'
 import sqlite3
 import sys
 
@@ -45,6 +53,9 @@ try:
 finally:
     conn.close()
 PYEOF
+}
+
+dump "$DB_PATH" "$OUT"
 
 # Only reached if the dump above succeeded (set -e propagates a Python
 # traceback's non-zero exit). Belt-and-braces check that it actually wrote
@@ -55,6 +66,17 @@ if [ ! -s "$OUT" ]; then
     exit 1
 fi
 
-find "$BACKUP_DIR" -name 'symr-*.db' -mtime "+${RETENTION_DAYS}" -delete
+if [ -f "$AUTH_DB_PATH" ]; then
+    dump "$AUTH_DB_PATH" "$AUTH_OUT"
+    if [ ! -s "$AUTH_OUT" ]; then
+        echo "backup.sh: $AUTH_OUT was not written" >&2
+        exit 1
+    fi
+else
+    echo "backup.sh: $AUTH_DB_PATH does not exist yet, skipping it"
+fi
+
+find "$BACKUP_DIR" \( -name 'symr-*.db' -o -name 'auth-*.db' \) -mtime "+${RETENTION_DAYS}" -delete
 
 echo "backup.sh: wrote $OUT"
+[ ! -f "$AUTH_OUT" ] || echo "backup.sh: wrote $AUTH_OUT"

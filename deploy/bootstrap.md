@@ -227,19 +227,20 @@ Confirm the bind took before anything else: `ss -ltn | grep -E ':443|:80 '` on t
 `curl -I https://symr.fmje.dev/` from a tailnet device should answer with a Let's Encrypt
 certificate (a `curl: (60)` means the DNS-01 challenge hasn't completed — `docker logs caddy`).
 
-`reverse_proxy` passes the browser's `Host` header through unchanged, which `/login`'s
-canonical-host check depends on (`docs/specs/small-fixes-T.md` §1) — step 10 proves it.
+`reverse_proxy` passes the browser's `Host` header through unchanged, which the canonical-host
+check on `/login` and `/spotify/login` depends on (`docs/specs/small-fixes-T.md` §1) — step 10 proves it.
 
 ## 10. Verify
 
 From a tailnet device, browse to `https://symr.fmje.dev/`. Confirm:
 
-- it loads already authenticated (the copied token cache) — no redirect to `/login`;
+- it asks you to sign in first (AB1, `docs/specs/accounts-AB1.md`); once signed in, it loads
+  already connected to Spotify (the copied token cache) — no redirect to `/spotify/login`;
 - `/dev/snapshot` shows the expected playlist counts, matching the laptop's before step 6;
 - the scoring-failure banner is absent.
 
 The new redirect URI still has to be exercised once for future logins to work — click
-through `/login` manually to confirm it round-trips, even though the copied cache means
+through `/spotify/login` manually to confirm it round-trips, even though the copied cache means
 today's session doesn't need it. If you're already signed in to Spotify the whole bounce is two
 invisible redirects; the proof is a fresh `.spotipy_cache` in `/srv/stacks/symr/data/` and a
 `POST accounts.spotify.com/api/token` row with context `callback` in `api_request`.
@@ -247,10 +248,12 @@ invisible redirects; the proof is a fresh `.spotipy_cache` in `/srv/stacks/symr/
 Also check the proxy forwards `Host`, which nothing above exercises on its own:
 
 ```bash
-curl -sI https://symr.fmje.dev/login | grep -i location
+curl -sI https://symr.fmje.dev/spotify/login | grep -i location
 ```
 
-It must point straight at `accounts.spotify.com`. A `Location: https://symr.fmje.dev/login?canonical=1`
+Signed out, that is a redirect to the sign-in page, which proves the gate. Run it from a browser's
+session instead (or read the app log) to see Spotify's side: it must point straight at
+`accounts.spotify.com`. A `Location: https://symr.fmje.dev/spotify/login?canonical=1`
 means the proxy rewrote `Host` and the app never sees its canonical hostname — T §1.3 says what to
 do about that (trust the forwarded host; do not widen the comparison).
 
@@ -258,3 +261,18 @@ do about that (trust the forwarded host; do not widen the comparison).
 
 Bootstrap is done. From here on, redeploys go through `deploy/deploy.sh`
 (`CLAUDE.md`'s `## Commands` → Deploy).
+
+## Operations notes
+
+- **Account recovery** is a command Finn runs on the box, never reachable through the web or by an
+  agent (`stackctl` has no `exec` verb for this stack, on purpose):
+
+  ```bash
+  docker compose -f /srv/stacks/symr/repo/deploy/docker-compose.yml exec symr python -m auth.reset <email>
+  ```
+
+  It removes the password, authenticator app, passkeys and recovery codes, ends every sign-in and
+  prints a one-use link to set a new password within 15 minutes.
+- **First deploy after AB1** needs the four auth lines in `symr.env` first (production refuses to
+  start without the mail key): `/srv/fe-pro/review/symr-AB1-auth-env.sh`. `auth.db` and `auth-key`
+  are then made by the app on first start, in `/srv/stacks/symr/data/`.

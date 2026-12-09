@@ -1,3 +1,8 @@
+> **Superseded by `docs/specs/accounts-AB1.md` §4.4** (2026-12-09): the sign-in gate's origin check
+> replaced this spec's hook, and it is stricter. `Sec-Fetch-Site: none` and "neither header" no longer
+> pass a write, and an `Origin` must equal the configured origin exactly, scheme included. §1 below
+> (why a write needs the check at all) stays true.
+
 # Cross-site writes — refusing state-changing requests another site's page makes Finn's browser send
 
 Not a roadmap step — standalone.

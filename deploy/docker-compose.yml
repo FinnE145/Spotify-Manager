@@ -11,10 +11,10 @@ services:
     volumes:
       - /srv/stacks/symr/data:/data
     ports:
-      # Loopback only -- never 0.0.0.0. §3.3: Symr is unauthenticated at the
-      # app level and relies entirely on Tailscale as the reachability
-      # boundary (§12). Widening this bind changes that security model and
-      # needs §12 read first.
+      # Loopback only -- never 0.0.0.0. §3.3: pages need a sign-in (AB1) but the
+      # v1 API is open until AB3 gives desk-music a key, so Tailscale is still
+      # the reachability boundary (§12). Widening this bind changes that
+      # security model and needs §12 read first.
       # desk-music (desk-bridge) calls the v1 API on this port: see /srv/fe-pro/services/symr.md before changing it.
       - "127.0.0.1:45660:45660"
     restart: unless-stopped
