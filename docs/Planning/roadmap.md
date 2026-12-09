@@ -202,6 +202,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AF (dev mode + the admin portal)
   ──► F/G (listening stats + the visual stats pages — Wrapped-style, charts, covers)
   ──► AD (onboarding — setup guides + a walkthrough of the site)
+  ──► AH (legal pages — privacy policy, cookies, terms; written and linked)
   ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
   ──► Y (entity browser — the browse UI over Z1's list endpoints)
   ──► Z2 (convert existing pages onto the API where incremental loading helps)
@@ -300,6 +301,9 @@ and the stats pages are a large part of what someone else would actually come to
 what they show should be settled before anyone sees it. AD moves with them because it documents
 the pages F/G builds; written before F/G it would describe a site about to change. AB4 is now the
 last step before release.
+
+**AH sits between AD and AB4 — Finn's call, 2026-12-08.** Nobody outside Finn signs up before
+AB4, and nobody should be able to sign up without a privacy policy and terms to agree to.
 
 **AG sits after AA, some time after release — Finn's call, 2026-12-08.** Nothing about going public
 needs it; it needs AB1's email sender and F/G's stats to exist first.
@@ -1722,7 +1726,10 @@ access is AB3's.
   library. Signing up a second account before AB2 must not be possible, or must see nothing; which
   of the two is this step's call.
 - **Email needs a sender.** How Symr sends mail (whatever Switchyard uses, or its own) is decided
-  here, and is a new outbound dependency for a service that has none today.
+  here, and is a new outbound dependency for a service that has none today. **The sender is
+  `symr@fmje.dev`** (Finn, 2026-12-08), flow-auth's shape (SMTP2GO, a send-only key of Symr's own).
+  It moves to a `symr.ca` address at AB4, once that domain has a mailbox; keep the address one
+  setting, not a string in templates.
 - **The login guard changes meaning.** It currently means "a Spotify token exists"; it becomes "a
   signed-in account", and the Spotify sign-in becomes a property *of* that account (AB2). The
   `/login`/`/callback` Spotify OAuth round-trip keeps its canonical-host redirect and state check
@@ -1803,8 +1810,19 @@ account's library.
 
 What becomes reachable from outside the tailnet, and how — read against Q §3.3 and §12.
 
+- **The public domain is `symr.ca`** (Finn, 2026-12-08). Until AB4 Symr stays on `symr.fmje.dev`
+  and mails from `symr@fmje.dev`; the move is part of this step. It needs a mailbox on `symr.ca`
+  first: Finn's iCloud plan allows 5 custom email domains and all 5 are used, so separate
+  mailboxes are an open problem of Finn's, not this step's to solve. `https://symr.ca/callback` is
+  already registered in the Spotify app (2026-12-08). The move touches every place the origin
+  lives: `SPOTIFY_REDIRECT_URI` (and with it `config.SPOTIFY_CANONICAL_HOST`), the auth origin and
+  cookie settings, Caddy/Cloudflare, the mail sender, and the addresses in AH's legal pages.
+  `symr.fmje.dev` redirects to it afterwards, or is retired; decided here.
 - **Invite-only sign-up — Finn's call, 2026-12-08:** a simple code typed in at the bottom of the
-  sign-in screen. No open registration.
+  sign-in screen. No open registration. **Nothing is stored for anyone without a valid code**
+  (Finn, same day): the code is checked before an account, an email address or anything else about
+  the person is written, so an uninvited visitor leaves no account data at all. What the edge must
+  still count (failed-attempt throttling) keeps the least it can and says so in AH's privacy policy.
 - **Shape of the exposure:** Caddy on a public interface, Tailscale Funnel (which Q §3.1 rules out
   *today* precisely because nothing authenticates), or something else.
 - **Hardening that only matters once it's public:** limiting repeated login and 2FA attempts, and
@@ -1918,6 +1936,56 @@ Finn's call: weekly or monthly listening reports emailed to each person who opts
   second way of computing it.
 - **Needs AB1's email sender**, and is the first thing Symr would send on a schedule with nobody
   watching.
+
+---
+
+## AH — Legal pages: privacy policy, cookies, terms
+
+**Not specced.** Own `/flow plan` session, after **AD** and before **AB4**. Added 2026-12-08, Finn's
+call: the legal documents a public Symr needs, linked where they have to be seen.
+
+- **Start from satura's documents, don't write new ones.** Finn already has a privacy policy, a
+  cookie policy and terms of use made through a policy-generator site for satura
+  (`FinnE145/Satura`, `app/templates/privacy-policy.html`, `cookies.html`, `terms_of_use.html`, and
+  `settings_about_legal.html` linking them). This step adapts those to Symr, changing only what has
+  to change, rather than inventing legal text or going through the generator again. Which generator
+  made them, and whether its terms allow reuse for a second site, is the first thing to ask Finn.
+- **Spotify's Developer Terms set minimums** (Finn quoted them 2026-12-08; re-read the current terms
+  at plan time). **§11:** an end-user agreement users must agree to, which at least (a) makes no
+  warranties on Spotify's behalf and disclaims all implied warranties for the Spotify Platform,
+  Service and Content (merchantability, fitness for a purpose, non-infringement); (b) prohibits
+  modifying or making derivative works of them; (c) prohibits decompiling or reverse-engineering
+  them, to the extent the law allows; (d) says Symr is responsible for its own product and disclaims
+  liability on the part of third parties such as Spotify; (e) names Spotify as a third-party
+  beneficiary entitled to enforce it. **§12:** a privacy policy shown *before* sign-up, a complete
+  and accurate disclosure that tells users (a) their data is subject to it; (b) what is collected;
+  (c) how it is collected, used and shared; (d) how to contact Finn about their information;
+  (e) the use of cookies; (f) whether third parties may place cookies to track browsing; (g) their
+  options for managing cookies. Satura's documents won't carry §11's Spotify clauses; adding them is
+  this step's main change.
+- **Invite-only is the main risk control** (Finn, 2026-12-08): nobody uses Symr without a valid invite
+  code and Finn's permission, and **nothing is stored for anyone without a valid code** (AB4). The
+  terms say so outright: use of the site is permitted only to people holding a valid invite code
+  with Finn's express permission, and anyone else is not allowed to use it. That limits who may
+  use the site; it does not remove what the documents owe the people who *are* invited, or
+  disclosure of what is recorded about anyone who merely reaches the site (Caddy/Cloudflare
+  request logs, failed-attempt throttling).
+- **What they describe has to be true of the code.** The privacy policy lists what Symr actually
+  stores per account: Spotify library and profile data, uploaded streaming-history exports,
+  scrobbled plays, email address, credentials (in flow-auth's hashed forms), the API request log,
+  backups and how long they are kept. Check each claim against the schema, not from memory, and name
+  who data goes to (Spotify, the mail provider, Cloudflare at AB4).
+- **Cookies:** Symr sets only what sign-in needs, and no third party sets any. Whether that needs a
+  consent banner or only §12's disclosure is this step's call; an analytics cookie would change it.
+- **Also check:** Canadian privacy law (PIPEDA, and Ontario's), and the mail provider's sender rules.
+- **Linking:** a footer link on every page, including the public sign-in and sign-up pages; sign-up
+  shows the privacy policy and requires agreeing to the terms before an account exists (§11, §12);
+  the pages join flow-auth's short list of what answers without signing in, and the test that keeps
+  that list short gains them. Each carries a last-updated date, and a material change is mailed to
+  accounts (AB1's sender).
+- **Addresses in them** (contact email, site URL) are written for `symr.ca`, which AB4 moves to.
+- **Finn decides the content.** The step adapts and drafts, and lists anything Finn should have
+  checked by someone qualified.
 
 ---
 
