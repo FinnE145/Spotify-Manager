@@ -127,7 +127,7 @@ def dev_login(a, req):
     if not secret or not keys.same(secret, a.dev_secret):
         return page("auth/dev_login.html", 401, signed_in=False, problem="Wrong secret.")
     out = page("auth/dev_login.html", signed_in=True, problem="")
-    out.cookies.append((a.dev_cookie, a.dev_cookie_value(), gate.SIGN_IN_LIFETIME, flags_strict))
+    out.cookies.append((a.dev_cookie, a.dev_cookie_value(), settings.SIGN_IN_LIFETIME, flags_strict))
     return out
 
 
@@ -142,7 +142,7 @@ def _signup_link(a):
 def start_session(a, conn, req, out, account_id):
     """Sign in: a new cookie, the pending one dropped."""
     raw = accounts.start_sign_in(conn, account_id, req.headers.get("user-agent"))
-    out.cookies.append((a.session_cookie, raw, gate.SIGN_IN_LIFETIME))
+    out.cookies.append((a.session_cookie, raw, settings.SIGN_IN_LIFETIME))
     out.cookies.append((a.pending_cookie, "", 0))
 
 
@@ -448,7 +448,7 @@ def account_home(a, req):
         passkeys = [dict(p) for p in store.list_passkeys(conn, principal.account_id)]
         sign_ins = [dict(s, label=accounts.device_label(s["user_agent"]),
                          this=s["id"] == principal.sign_in_id)
-                    for s in store.list_sign_ins(conn, principal.account_id, gate.SIGN_IN_LIFETIME)]
+                    for s in store.list_sign_ins(conn, principal.account_id, settings.SIGN_IN_LIFETIME)]
         invites = ([dict(i) for i in store.list_invites(conn, principal.account_id)]
                    if a.settings.signup_mode == "invite" and can_invite(principal) else None)
         return page(

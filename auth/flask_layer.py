@@ -100,7 +100,7 @@ def init_app(app, cfg=None, mail_transport=None, extensions=()):
     tables, and wire the gate and the routes in. Each extension (a module like
     `auth.machine_tokens`) has `setup(auth)` and its own `ROUTES`, in
     `flows.ROUTES`'s shape."""
-    cfg = cfg or settings.Settings.from_env()
+    cfg = cfg or settings.Settings.from_config()
     cfg.check()
     dev_secret = keys.load_or_create_secret(cfg.dev_login_file) if cfg.dev else None
     key = keys.load_key(cfg.secret_key_file)
@@ -137,7 +137,7 @@ def init_app(app, cfg=None, mail_transport=None, extensions=()):
         raw = gate.renews_cookie(a, g.get("auth_principal"),
                                  response.headers.getlist("Set-Cookie"))
         if raw:
-            response.set_cookie(a.session_cookie, raw, **a.cookie_flags(gate.SIGN_IN_LIFETIME))
+            response.set_cookie(a.session_cookie, raw, **a.cookie_flags(settings.SIGN_IN_LIFETIME))
         for name, value in gate.SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         return response

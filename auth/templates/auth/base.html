@@ -1,16 +1,22 @@
-{#- The auth pages' frame. Bare on purpose: point it at the repo's own layout
-    (`{% extends "layout.html" %}` and fill its blocks) rather than styling it here. -#}
+{#- The auth pages' frame: Symr's look (Bootstrap, then style.css) with none of the
+    site's navbar, search or banner, none of which works without a sign-in. Paths are
+    literal, not url_for, so a test app with no `static` endpoint still renders it. -#}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}{% endblock %}</title>
+<title>{% block title %}{% endblock %} - Symr</title>
+{# The same script, from the same file, as templates/base.html; the CSP admits it by hash. #}
+<script>{% include "auth/theme_init.js" %}</script>
+<link rel="stylesheet" href="/static/css/vendor/bootstrap.min.css">
+<link rel="stylesheet" href="/static/css/vendor/bootstrap-icons.css">
+<link rel="stylesheet" href="/static/css/style.css">
 {% block head %}{% endblock %}
 </head>
-<body>
-<main>
-<h1>{{ self.title() }}</h1>
+<body class="auth-page">
+<main class="container py-4">
+<h1 class="h3 mb-3">{{ self.title() }}</h1>
 {% block content %}{% endblock %}
 </main>
 </body>

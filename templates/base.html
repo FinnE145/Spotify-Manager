@@ -8,16 +8,7 @@
      before anything paints. An external file -- even a synchronous one --
      leaves a flash of light on every load for anyone who chose dark. The
      absence of symr_theme means "follow the system"; see static/js/theme.js. #}
-  <script>
-    (function () {
-      var stored = null;
-      try { stored = localStorage.getItem("symr_theme"); } catch (e) {}
-      var dark = stored
-        ? stored === "dark"
-        : window.matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.setAttribute("data-bs-theme", dark ? "dark" : "light");
-    })();
-  </script>
+  <script>{% include "auth/theme_init.js" %}</script>
   {# Bootstrap first, style.css second: Symr's own rules win every tie. #}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap-icons.css') }}">
@@ -57,6 +48,23 @@
         </form>
         <button type="button" id="theme-toggle" class="nav-icon nav-icon-button"
                 aria-label="Toggle light and dark"><i id="theme-icon" class="bi bi-moon"></i></button>
+        {% if auth_principal %}
+        {# Click-to-open on purpose (unlike the hover gear beside it). The dev sign-in
+           (dev checkout only) has no account page, so it gets a plain label. #}
+        <div class="nav-account dropdown">
+          {% if auth_principal.kind == 'user' %}
+          <button type="button" class="nav-icon nav-icon-button" data-bs-toggle="dropdown"
+                  aria-expanded="false" aria-label="Account"><i class="bi bi-person-circle"></i></button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="/account">Account</a></li>
+            <li><form method="post" action="/account/sign-ins/{{ auth_principal.sign_in_id }}/revoke">
+              <button type="submit" class="dropdown-item">Sign out</button></form></li>
+          </ul>
+          {% else %}
+          <span class="nav-icon">dev</span>
+          {% endif %}
+        </div>
+        {% endif %}
         {# Click still goes to /dev; hover reveals the tools. Bootstrap's own
            dropdown JS cannot do this -- data-bs-toggle intercepts the click,
            which is exactly the click that must reach /dev. See style.css. #}

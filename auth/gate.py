@@ -8,15 +8,16 @@ is gated without anyone remembering to, and an unknown path answers exactly
 like a known one.
 """
 
+import base64
 import hashlib
 import hmac
 from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from auth import keys, settings, store
 
-SIGN_IN_LIFETIME = 7 * 24 * 3600
 PENDING_LIFETIME = 600
 #: Last-use times are written at most this often (seconds).
 TOUCH_GAP = 60
@@ -25,8 +26,11 @@ FRESH_SECONDS = 600
 # -- what answers without a principal (this repo edits these) -------------------
 
 #: Exact paths. Everything else, a path that doesn't exist included, is gated.
-ALLOWED_ALWAYS = frozenset({"/health", "/login", "/forgot"})
-ALLOWED_PREFIXES = ("/login/", "/reset/", "/auth/static/")
+ALLOWED_ALWAYS = frozenset({"/health", "/login", "/forgot", "/api/v1"})
+#: `/static/` is open because the sign-in pages need Bootstrap and everything
+#: under it is in the public repo. `/api/v1/` is open until AB3 gives desk-music
+#: a key (AB1 D2): TEMPORARY, and its writes still pass the origin check.
+ALLOWED_PREFIXES = ("/login/", "/reset/", "/auth/static/", "/static/", "/api/v1/")
 SIGNUP_PATH = "/signup"
 DEV_PATHS = frozenset({"/dev-login"})
 #: Only an account's own sign-in may reach these: no token, no dev sign-in.
@@ -44,12 +48,29 @@ _DEV_LABEL = b"auth-dev-cookie-v1"
 #: Every response, app-wide. Not `no-referrer`: a page served with it makes the
 #: browser send `Origin: null` on its own form posts, which the origin check refuses.
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
-#: The auth pages' own. The repo's pages choose their own policy.
+
+
+def _theme_script_hash():
+    """The CSP hash of the one inline script the auth pages carry: the site's
+    no-flash theme script, which `templates/base.html` and `auth/base.html` both
+    render from this one file. Computed once from the file itself, so editing the
+    script can't leave a stale hash behind. Jinja drops one trailing newline from
+    an included template, and the browser hashes the text between the tags."""
+    text = (Path(__file__).parent / "templates" / "auth" / "theme_init.js").read_text()
+    if text.endswith("\n"):
+        text = text[:-1]
+    return "sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
+
+
+#: The auth pages' own. The repo's pages choose their own policy. The inline
+#: theme script is admitted by its hash, never by `'unsafe-inline'`; `font-src`
+#: is Bootstrap Icons' font, which `default-src 'none'` would otherwise block.
 PAGE_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-        "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+        f"default-src 'none'; script-src 'self' '{_theme_script_hash()}'; style-src 'self'; "
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; "
+        "base-uri 'none'; frame-ancestors 'none'"),
 }
 
 
@@ -172,7 +193,7 @@ def origin_ok(auth, method, headers):
     return headers.get("sec-fetch-site") == "same-origin"
 
 
-def safe_next(value, fallback=ACCOUNT_PATH):
+def safe_next(value, fallback="/"):
     """Where to go after signing in: a local path, else the fallback. `//x` and
     `/\\x` are other hosts to a browser; control characters could split a header."""
     if (not isinstance(value, str) or not value.startswith("/")
@@ -214,7 +235,7 @@ def resolve_principal(auth, headers, cookies):
 
 def _user(auth, raw):
     with auth.conn() as conn:
-        row = store.get_sign_in(conn, keys.digest(raw), SIGN_IN_LIFETIME)
+        row = store.get_sign_in(conn, keys.digest(raw), settings.SIGN_IN_LIFETIME)
         if row is None:
             return None
         touched = store.touch_sign_in(conn, row["id"], TOUCH_GAP)

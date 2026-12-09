@@ -7,20 +7,24 @@ to start on a configuration that can't be right, naming the variable and never
 a value.
 """
 
-import os
 import re
 from dataclasses import dataclass, field
 
 # -- edited per repo ----------------------------------------------------------
 
 #: The name in mail subjects, the authenticator app's entry and the passkey prompt.
-APP_NAME = "Example"
-#: The environment variables are this prefix plus ORIGIN, DB, SECRET_KEY_FILE, ...
-ENV_PREFIX = "EXAMPLE_"
-#: The sign-in cookie's name; `__Host-` is added on HTTPS.
-COOKIE_BASE = "example"
+APP_NAME = "Symr"
+#: The environment variables are this prefix plus AUTH_DB, AUTH_KEY_FILE, MAIL_FROM, ...
+#: (read by config.py; this prefix names them in `check()`'s refusals).
+ENV_PREFIX = "SYMR_"
+#: The sign-in cookie's name; `__Host-` is added on HTTPS. Not `symr`'s own
+#: Flask `session`, which keeps carrying the Spotify OAuth state.
+COOKIE_BASE = "symr"
 #: The last line of every security email: what to do if it wasn't you.
-SECURITY_FOOTER = "If this wasn't you, reset your password and contact the site's owner."
+SECURITY_FOOTER = "If this wasn't you, reset your password from the sign-in page, then tell Finn."
+#: How long a sign-in lasts from its last use (seconds). 40 days (AB1 D4): Symr
+#: is lower-consequence than a deploy tool, and someone may open it once a month.
+SIGN_IN_LIFETIME = 40 * 24 * 3600
 #: Security emails say when, in this time zone (UTC when the box has no tz data).
 TIME_ZONE = "America/Toronto"
 #: Bound into the TOTP secret's encryption. Changing it makes every stored
@@ -32,6 +36,9 @@ TOTP_AAD = b"auth-totp"
 #: "invite": sign-up needs an invite link an account made.
 #: "open": anyone can sign up.
 SIGNUP_MODES = ("owner", "invite", "open")
+#: The modes `check()` accepts. AB1 allows only the owner's (one account until
+#: AB2 splits the data per account); AB2 lifts this and AB4 brings invites back.
+ALLOWED_SIGNUP_MODES = ("owner",)
 
 # -- configuration from the environment ---------------------------------------
 
@@ -42,6 +49,8 @@ _ORIGIN = re.compile(r"https?://[^/\s?#]+")
 class Settings:
     db_path: str
     #: The site's origin exactly as a browser sends it in `Origin`, e.g. https://x.fmje.dev.
+    #: Not its own variable: it is `config.SPOTIFY_CANONICAL_ORIGIN` (AB1 D9), so the
+    #: Spotify redirect URI is the one place a move of domain is made.
     origin: str | None = None
     #: 32 random bytes as hex; the TOTP secrets are encrypted with it. Made when missing.
     secret_key_file: str | None = None
@@ -59,28 +68,28 @@ class Settings:
         return self.dev_login_file is not None
 
     @classmethod
-    def from_env(cls, prefix=None):
-        prefix = ENV_PREFIX if prefix is None else prefix
-
-        def env(name):
-            return os.environ.get(prefix + name) or None
-
-        db_path = env("DB")
-        if not db_path:
-            raise RuntimeError(f"{prefix}DB is not set")
-        return cls(db_path, env("ORIGIN"), env("SECRET_KEY_FILE"), env("SMTP2GO_KEY"),
-                   env("MAIL_FROM"), env("MAIL_OUTBOX"), env("DEV_LOGIN_FILE"),
-                   env("SIGNUP_MODE") or "owner")
+    def from_config(cls):
+        """Symr's settings, as `config.py` read them from the environment (and
+        defaulted them for a dev checkout). Imported here: config reads the
+        Spotify credentials at import, which nothing but the running app has."""
+        import config
+        return cls(config.AUTH_DB, config.SPOTIFY_CANONICAL_ORIGIN, config.AUTH_KEY_FILE,
+                   config.SMTP2GO_KEY, config.MAIL_FROM, config.MAIL_OUTBOX,
+                   config.DEV_LOGIN_FILE, config.SIGNUP_MODE)
 
     def check(self, prefix=None):
         """Refuse to start on a configuration that can't be right."""
         p = ENV_PREFIX if prefix is None else prefix
         if not self.origin or not _ORIGIN.fullmatch(self.origin):
-            raise RuntimeError(f"{p}ORIGIN must be set, as scheme://host[:port] with no path")
+            raise RuntimeError("SPOTIFY_REDIRECT_URI must give the site's origin, as "
+                               "scheme://host[:port] (the sign-in's origin is derived from it)")
         if not self.secret_key_file:
-            raise RuntimeError(f"{p}SECRET_KEY_FILE is not set")
+            raise RuntimeError(f"{p}AUTH_KEY_FILE is not set")
         if self.signup_mode not in SIGNUP_MODES:
             raise RuntimeError(f"{p}SIGNUP_MODE must be one of {', '.join(SIGNUP_MODES)}")
+        if self.signup_mode not in ALLOWED_SIGNUP_MODES:
+            raise RuntimeError(f"{p}SIGNUP_MODE must be owner until AB2 gives each account its "
+                               "own library: a second account would see the first one's data")
         if not self.mail_from:
             raise RuntimeError(f"{p}MAIL_FROM is not set")
         if self.dev:

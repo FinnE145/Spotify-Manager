@@ -1,6 +1,6 @@
 import json
 import secrets
-from urllib.parse import urlsplit
+from urllib.parse import urlencode
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
@@ -22,6 +22,7 @@ import scoring
 import scrobble
 import search
 import snapshot
+from auth import flask_layer
 from config import (
     APP_DEBUG,
     APP_PORT,
@@ -74,88 +75,49 @@ def create_app():
     # app; every other route is registered below.
     app.register_blueprint(api.bp, url_prefix="/api/v1")
 
-    # -- Auth guard ---------------------------------------------------
+    # -- Accounts and the Spotify guard ---------------------------------
 
-    # Endpoints reachable without a Spotify login. Everything else is gated.
-    _PUBLIC_ENDPOINTS = {"login", "callback", "static"}
+    # The sign-in layer (docs/specs/accounts-AB1.md §4.1): registers the auth
+    # Blueprint and inserts the gate as the first before_request hook. The gate
+    # is one middleware over the whole app, so a route added later is gated
+    # without anyone remembering to, and it replaces the cross-site-writes hook
+    # (its origin check is the stricter one, §4.4).
+    flask_layer.init_app(app)
 
-    # First of app's four before_request hooks -- load-bearing order
-    # (docs/specs/partial-pulls-J.md §4.3): require_login below already calls
+    # Endpoints that exist to make the Spotify connection, plus the ones that
+    # need nothing from it. The v1 Blueprint is exempt from require_spotify only
+    # (below): its reads still need scores to be fresh.
+    _NO_SPOTIFY_NEEDED = {"spotify_login", "callback", "static", "health"}
+
+    def _spotify_not_needed():
+        return (
+            request.endpoint is None
+            or request.endpoint in _NO_SPOTIFY_NEEDED
+            or request.blueprint == "auth"
+        )
+
+    # First of the hooks Symr itself adds -- load-bearing order
+    # (docs/specs/partial-pulls-J.md §4.3): require_spotify below already calls
     # get_spotify_client(), which can itself trigger a token-refresh POST, so
-    # the context label has to be set before that happens. Unconditional,
-    # not gated on _PUBLIC_ENDPOINTS -- /callback's own token exchange is a
-    # logged request too.
+    # the context label has to be set before that happens. Unconditional --
+    # /callback's own token exchange is a logged request too.
     @app.before_request
     def set_api_context():
         api_log.api_context.set(request.endpoint)
 
-    # Second hook: refuses a state-changing request another site's page made
-    # Finn's browser send (docs/specs/cross-site-writes.md §2) -- Go 1.25's
-    # net/http.CrossOriginProtection algorithm. Nothing else stops one: the
-    # login guard checks for a cached Spotify token on the *server*, not for
-    # anything about the browser asking.
-    #
-    # Placed after set_api_context, which only labels a contextvar and does no
-    # work on the request's behalf -- so it stays first and unconditional, and
-    # anything on the rejection path is still logged under this request's
-    # label rather than one left on the thread by the last. Placed before
-    # require_login, whose get_spotify_client() can fire a token-refresh POST
-    # to Spotify, and before refresh_scores, which can enqueue a recompute: a
-    # forged request must be refused before either does anything for it
-    # (§4). Deliberately not exempting _PUBLIC_ENDPOINTS -- they are all GET
-    # today, so they pass anyway, and a future public write is covered.
+    # Runs only for a request the gate let through. Asks one thing: does Symr's
+    # Spotify connection exist? Only a signed-in account can make it
+    # (/spotify/login and /callback are gated like everything else), so this is
+    # not a sign-in check and 401 is never its answer.
     @app.before_request
-    def reject_cross_origin_writes():
-        # §2.1: safe methods always pass.
-        if request.method in ("GET", "HEAD", "OPTIONS"):
-            return None
-        # §2.2: when present, Sec-Fetch-Site decides alone. same-site is
-        # refused too -- another *.fmje.dev host is a different origin. An
-        # empty value counts as absent, as in Go.
-        fetch_site = request.headers.get("Sec-Fetch-Site")
-        if fetch_site:
-            if fetch_site in ("same-origin", "none"):
-                return None
-            return _cross_origin_rejection()
-        # §2.3: otherwise Origin's host:port must equal Host. Never the
-        # scheme -- behind Caddy the browser's Origin is https while this
-        # process sees http. `Origin: null` parses to an empty netloc, which is
-        # refused outright: Werkzeug reports a missing or invalid Host as "",
-        # so an equality test alone would pass `null` against one. One that
-        # will not parse at all is refused, not a 500 -- as in Go, only a
-        # parsed, matching Origin passes.
-        origin = request.headers.get("Origin")
-        if origin:
-            try:
-                origin_netloc = urlsplit(origin).netloc.lower()
-            except ValueError:
-                return _cross_origin_rejection()
-            if origin_netloc and origin_netloc == request.host.lower():
-                return None
-            return _cross_origin_rejection()
-        # §2.4: neither header -- not a browser acting for another page.
-        return None
-
-    def _cross_origin_rejection():
-        # §2.5: a 403 through the one error path -- JSON for /api/*,
-        # error.html for pages.
-        detail = (
-            f"Cross-origin {request.method} refused: this request did not come "
-            "from a Symr page."
-        )
-        if request.path.startswith("/api/"):
-            return api_error("cross_origin_request_rejected", 403, detail=detail)
-        return render_error(403, "Forbidden", detail=detail)
-
-    @app.before_request
-    def require_login():
-        if request.endpoint in _PUBLIC_ENDPOINTS:
+    def require_spotify():
+        if _spotify_not_needed():
             return None
         # docs/specs/api-Z1.md §4.1: the whole v1 Blueprint is exempt, reads
         # and writes alike -- nothing in it needs the token, and a dashboard or
-        # an MCP can't sign in again. Keyed on the Blueprint, not the /api/
-        # prefix: the 45 internal /api/* endpoints keep the guard. It has to
-        # return before get_spotify_client(), which can fire a token-refresh
+        # an MCP can't connect Spotify again. Keyed on the Blueprint, not the
+        # /api/ prefix: the 45 internal /api/* endpoints keep the guard. It has
+        # to return before get_spotify_client(), which can fire a token-refresh
         # POST that a v1 request must never cause (§4.3).
         if request.blueprint == "api":
             return None
@@ -163,8 +125,8 @@ def create_app():
             # An /api/* caller wants JSON like every other /api/* error
             # (P1-014) -- an HTML redirect here is invisible to fetch().
             if request.path.startswith("/api/"):
-                return api_error("not_authenticated", 401)
-            return redirect(url_for("login"))
+                return api_error("spotify_not_connected", 503)
+            return redirect(url_for("spotify_login"))
         return None
 
     # docs/specs/scoring-H.md §9.3's read-time backstop, run on every
@@ -174,10 +136,40 @@ def create_app():
     # for. Cheap on the common case (a 0.002ms PRAGMA); see scoring.ensure_fresh.
     @app.before_request
     def refresh_scores():
-        if request.endpoint in _PUBLIC_ENDPOINTS:
+        if _spotify_not_needed():
             return None
         scoring.ensure_fresh()
         return None
+
+    # docs/specs/accounts-AB1.md §4.2 (T §1's redirect, moved out of the Spotify
+    # route): the sign-in cookie is per host exactly as Flask's session is, and
+    # the gate's origin check compares against the canonical origin, so a sign-in
+    # started on `localhost` would fail its own POST -- and a Spotify sign-in
+    # there is guaranteed a 400 at /callback. Reveals nothing, so it runs before
+    # the gate (inserted at the front, after init_app put the gate there).
+    def canonical_host():
+        if (
+            SPOTIFY_CANONICAL_HOST
+            and request.method == "GET"
+            and request.path in ("/login", "/spotify/login")
+            and "canonical" not in request.args
+        ):
+            # Hostname only -- never scheme or port (T §1.3): behind Caddy the
+            # container sees http on 45660 while the browser is on https, and
+            # comparing either would loop forever.
+            host = request.host.split(":", 1)[0].lower()
+            if host != SPOTIFY_CANONICAL_HOST:
+                query = urlencode([*request.args.items(multi=True), ("canonical", "1")])
+                return redirect(f"{SPOTIFY_CANONICAL_ORIGIN}{request.path}?{query}")
+        return None
+
+    app.before_request_funcs.setdefault(None, []).insert(0, canonical_host)
+
+    @app.route("/health")
+    def health():
+        # Allowlisted by the gate and touching nothing: deploy.sh's health check,
+        # which `/login` can no longer be (it answers 200 to anyone).
+        return "ok"
 
     # docs/specs/async-recompute-N.md §7.1: a background recompute failure has
     # no request to 500 -- this is its visible signal. Reads an in-memory dict
@@ -213,6 +205,12 @@ def create_app():
     @app.context_processor
     def inject_dev_pages():
         return {"dev_pages": _DEV_PAGES}
+
+    # Who the gate let through, for base.html's account menu (AB1 D6): a
+    # `gate.Principal`, or None on a public path.
+    @app.context_processor
+    def inject_auth_principal():
+        return {"auth_principal": flask_layer.principal()}
 
 
     # -- Error handling -------------------------------------------------
@@ -889,12 +887,8 @@ def create_app():
 
     # -- OAuth ----------------------------------------------------------
 
-    @app.route("/login")
-    def login():
-        if SPOTIFY_CANONICAL_HOST and "canonical" not in request.args:
-            host = request.host.split(":", 1)[0].lower()
-            if host != SPOTIFY_CANONICAL_HOST:
-                return redirect(f"{SPOTIFY_CANONICAL_ORIGIN}/login?canonical=1")
+    @app.route("/spotify/login")
+    def spotify_login():
         state = secrets.token_urlsafe(32)
         session["oauth_state"] = state
         auth_manager = get_auth_manager()
@@ -925,7 +919,7 @@ def create_app():
     @app.route("/api/snapshot/pull", methods=["POST"])
     def pull_snapshot():
         if get_spotify_client() is None:
-            return api_error("not_authenticated", 401)
+            return api_error("spotify_not_connected", 503)
         if not snapshot.start_full_pull():
             return api_error("already_running", 409)
         return jsonify({"started": True})
@@ -933,7 +927,7 @@ def create_app():
     @app.route("/api/snapshot/refresh", methods=["POST"])
     def refresh_snapshot():
         if get_spotify_client() is None:
-            return api_error("not_authenticated", 401)
+            return api_error("spotify_not_connected", 503)
         if not snapshot.start_refresh():
             return api_error("already_running", 409)
         return jsonify({"started": True})
@@ -941,7 +935,7 @@ def create_app():
     @app.route("/api/snapshot/backfill", methods=["POST"])
     def backfill_snapshot():
         if get_spotify_client() is None:
-            return api_error("not_authenticated", 401)
+            return api_error("spotify_not_connected", 503)
         if not snapshot.start_backfill():
             return api_error("already_running", 409)
         return jsonify({"started": True})
@@ -1014,7 +1008,7 @@ def create_app():
     @app.route("/api/roundtrip/reconcile", methods=["POST"], defaults={"reconcile_only": True})
     def start_roundtrip(reconcile_only):
         if get_spotify_client() is None:
-            return api_error("not_authenticated", 401)
+            return api_error("spotify_not_connected", 503)
         if not roundtrip.start(reconcile_only=reconcile_only):
             return api_error("already_running", 409, detail=jobs.active())
         return jsonify({"started": True})
@@ -1101,7 +1095,7 @@ def create_app():
     @app.route("/api/backfill/start", methods=["POST"])
     def start_backfill_job():
         if get_spotify_client() is None:
-            return api_error("not_authenticated", 401)
+            return api_error("spotify_not_connected", 503)
         body = request.get_json()
         n = body.get("generations")
         if n not in _BACKFILL_GENERATION_COUNTS:

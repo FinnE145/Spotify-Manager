@@ -27,7 +27,6 @@ The core doesn't know the web framework:
 And one layer per framework: `flask_layer` (the gate as `before_request`, the
 flows as routes, the pages as Jinja templates under `templates/auth/`).
 
-`machine_tokens` is an example, not core: switchyard's tokens with its
-permission model. Copy it only if this repo wants tokens, and rewrite its
-permissions for what this repo has.
+flow's `machine_tokens` example was deleted for Symr (AB1); AB3 brings it back from
+flow, rewritten for v1 keys.
 """

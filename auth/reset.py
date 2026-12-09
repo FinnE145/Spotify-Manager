@@ -48,7 +48,7 @@ def main(argv=None):
     if len(argv) != 1:
         print("usage: python -m auth.reset <email>", file=sys.stderr)
         return 2
-    cfg = settings.Settings.from_env()
+    cfg = settings.Settings.from_config()
     return run(cfg, mail.make_mailer(cfg), argv[0])
 
 
