@@ -22,7 +22,7 @@ _counter = itertools.count()
 
 class OutboxMailer:
     """Dev mode: one file per message under `directory`, mode 600, so a
-    session reads a code without Finn. Dev never sends real mail."""
+    session reads a code without the owner. Dev never sends real mail."""
 
     def __init__(self, directory):
         self.directory = directory

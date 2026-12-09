@@ -8,12 +8,10 @@ is gated without anyone remembering to, and an unknown path answers exactly
 like a known one.
 """
 
-import base64
 import hashlib
 import hmac
 from contextlib import closing
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from auth import keys, settings, store
@@ -50,28 +48,22 @@ _DEV_LABEL = b"auth-dev-cookie-v1"
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
 
 
-def _theme_script_hash():
-    """The CSP hash of the one inline script the auth pages carry: the site's
-    no-flash theme script, which `templates/base.html` and `auth/base.html` both
-    render from this one file. Computed once from the file itself, so editing the
-    script can't leave a stale hash behind. Jinja drops one trailing newline from
-    an included template, and the browser hashes the text between the tags."""
-    text = (Path(__file__).parent / "templates" / "auth" / "theme_init.js").read_text()
-    if text.endswith("\n"):
-        text = text[:-1]
-    return "sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
-
-
 #: The auth pages' own. The repo's pages choose their own policy. The inline
-#: theme script is admitted by its hash, never by `'unsafe-inline'`; `font-src`
-#: is Bootstrap Icons' font, which `default-src 'none'` would otherwise block.
-PAGE_HEADERS = {
-    "Cache-Control": "no-store",
-    "Content-Security-Policy": (
-        f"default-src 'none'; script-src 'self' '{_theme_script_hash()}'; style-src 'self'; "
-        "img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; "
-        "base-uri 'none'; frame-ancestors 'none'"),
-}
+#: theme script is admitted by its hash (`settings.PAGE_SCRIPT_HASHES`), never by
+#: `'unsafe-inline'`; `font-src` is Bootstrap Icons' font, which `default-src 'none'`
+#: would otherwise block.
+def _page_headers():
+    script_src = " ".join(["'self'"] + [f"'{h}'" for h in settings.PAGE_SCRIPT_HASHES])
+    return {
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": (
+            f"default-src 'none'; script-src {script_src}; style-src 'self'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; "
+            "base-uri 'none'; frame-ancestors 'none'"),
+    }
+
+
+PAGE_HEADERS = _page_headers()
 
 
 @dataclass(frozen=True)

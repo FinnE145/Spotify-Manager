@@ -4,7 +4,7 @@ requests, `next`, the headers, and the settings refused at startup."""
 import pytest
 from flask import Flask
 
-from auth import flask_layer, gate
+from auth import flask_layer, gate, settings
 from auth.settings import Settings
 from auth_helpers import DEV_ORIGIN, PROD_ORIGIN, sign_in, sign_up
 from auth_fixtures import client_for, dev_settings, make_app, prod_settings
@@ -169,11 +169,20 @@ def test_the_headers(prod_client, mailbox):
     assert page.headers["Cache-Control"] == "no-store"
     assert "script-src 'self'" in page.headers["Content-Security-Policy"]
     assert "frame-ancestors 'none'" in page.headers["Content-Security-Policy"]
+    assert "font-src 'self'" in page.headers["Content-Security-Policy"]
     # The repo's own pages get the app-wide pair, and choose the rest themselves.
     sign_up(prod_client, mailbox)
     home = prod_client.get("/")
     assert home.headers["Referrer-Policy"] == "same-origin"
     assert "Content-Security-Policy" not in home.headers
+
+
+def test_an_inline_script_is_admitted_by_its_hash_only(monkeypatch):
+    # source: settings.PAGE_SCRIPT_HASHES -- "Never 'unsafe-inline'"
+    monkeypatch.setattr(gate.settings, "PAGE_SCRIPT_HASHES", ("sha256-abc=",))
+    csp = gate._page_headers()["Content-Security-Policy"]
+    assert "script-src 'self' 'sha256-abc='; style-src" in csp
+    assert "unsafe-inline" not in csp
 
 
 def test_the_gate_runs_before_the_repos_own_hooks(tmp_path):
@@ -205,6 +214,14 @@ def test_production_refuses_a_bad_configuration(tmp_path, change, variable):
     bad = Settings(**{**cfg.__dict__, **change})
     with pytest.raises(RuntimeError, match=variable):
         make_app(bad)
+
+
+def test_a_repo_can_narrow_the_signup_modes_it_accepts(tmp_path, monkeypatch):
+    # source: settings.ALLOWED_SIGNUP_MODES -- a mode the repo can't support yet is refused by this list, not by deleting its code
+    monkeypatch.setattr(settings, "ALLOWED_SIGNUP_MODES", ("owner",))
+    make_app(prod_settings(tmp_path, "owner"))
+    with pytest.raises(RuntimeError, match="SIGNUP_MODE"):
+        make_app(prod_settings(tmp_path, "invite"))
 
 
 def test_dev_mode_refuses_to_start_without_an_outbox(tmp_path):

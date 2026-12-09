@@ -56,7 +56,7 @@ def test_each_security_event_mails(prod_client, mailbox, clock):
     setup_totp(prod_client)
     body = mailbox.last_body()
     assert body.startswith("An authenticator app was set up at 2026-12-08 07:00 EST.")
-    assert body.endswith("If this wasn't you, reset your password from the sign-in page, then tell Finn.")
+    assert body.endswith("If this wasn't you, reset your password from the sign-in page, then tell the site's owner.")
     assert mailbox.subjects()[-1] == "Symr security"
 
 

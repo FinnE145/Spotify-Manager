@@ -7,8 +7,11 @@ to start on a configuration that can't be right, naming the variable and never
 a value.
 """
 
+import base64
+import hashlib
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # -- edited per repo ----------------------------------------------------------
 
@@ -21,10 +24,27 @@ ENV_PREFIX = "SYMR_"
 #: Flask `session`, which keeps carrying the Spotify OAuth state.
 COOKIE_BASE = "symr"
 #: The last line of every security email: what to do if it wasn't you.
-SECURITY_FOOTER = "If this wasn't you, reset your password from the sign-in page, then tell Finn."
+SECURITY_FOOTER = "If this wasn't you, reset your password from the sign-in page, then tell the site's owner."
 #: How long a sign-in lasts from its last use (seconds). 40 days (AB1 D4): Symr
 #: is lower-consequence than a deploy tool, and someone may open it once a month.
 SIGN_IN_LIFETIME = 40 * 24 * 3600
+
+
+def _theme_script_hash():
+    """The CSP hash of the one inline script the auth pages carry: the site's
+    no-flash theme script, which `templates/base.html` and `auth/base.html` both
+    render from this one file. Computed once from the file itself, so editing the
+    script can't leave a stale hash behind. Jinja drops one trailing newline from
+    an included template, and the browser hashes the text between the tags."""
+    text = (Path(__file__).parent / "templates" / "auth" / "theme_init.js").read_text()
+    if text.endswith("\n"):
+        text = text[:-1]
+    return "sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
+
+
+#: CSP hashes of the inline scripts the auth pages carry (gate's PAGE_HEADERS).
+#: Never `'unsafe-inline'`.
+PAGE_SCRIPT_HASHES = (_theme_script_hash(),)
 #: Security emails say when, in this time zone (UTC when the box has no tz data).
 TIME_ZONE = "America/Toronto"
 #: Bound into the TOTP secret's encryption. Changing it makes every stored
