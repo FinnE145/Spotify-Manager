@@ -1,0 +1,29 @@
+{#- machine_tokens's page (an example: rewrite with the repo's permission model). -#}
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Machine tokens{% endblock %}
+{% block content %}
+{{ p.problem(problem) }}
+{% if new_token %}
+{{ p.note("Copy it now. It is not shown again.") }}
+<p><code>{{ new_token }}</code></p>
+{% endif %}
+{% if tokens %}
+<table><tr><th>Name</th><th>Everything</th><th>Chosen</th><th>Own</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr>
+{% for t in tokens %}<tr><td>{{ t.name }}</td><td>{{ t.level_everything }}</td>
+<td>{{ t.level_chosen }}{% if t.chosen_ids %} ({{ t.chosen_ids|join(", ") }}){% endif %}</td><td>{{ t.level_own }}</td>
+<td>{{ p.when(t.created_at) }}</td><td>{{ p.when(t.expires_at) if t.expires_at else "never" }}</td><td>{{ p.when(t.last_used_at) }}</td>
+<td><form method="post" action="/account/tokens/{{ t.id }}/revoke"><button>Revoke</button></form></td></tr>{% endfor %}
+</table>
+{% else %}<p>No tokens.</p>{% endif %}
+<h2>Make a token</h2>
+<form method="post" action="/account/tokens">
+<label>Name <input type="text" name="name" maxlength="100" required></label>
+{% for area in ("everything", "chosen", "own") %}
+<label>{{ area|capitalize }} <select name="{{ area }}">{% for level in levels %}<option>{{ level }}</option>{% endfor %}</select></label>
+{% endfor %}
+{% for thing_id, label in choices %}<label><input type="checkbox" name="thing" value="{{ thing_id }}"> {{ label }}</label>{% endfor %}
+<label>Expires <select name="expiry">{% for e in expiries %}<option value="{{ e }}">{{ "never" if e == "never" else e ~ " days" }}</option>{% endfor %}</select></label>
+<button>Make token</button>
+</form>
+<p><a href="/account">Account</a></p>
+{% endblock %}

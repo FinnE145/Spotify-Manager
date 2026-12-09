@@ -1,0 +1,21 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Second step{% endblock %}
+{% block content %}
+{{ p.problem(problem) }}{{ p.note(notice) }}
+{% if recovery %}
+<form method="post" action="/login/second">{{ p.next_field(next) }}<input type="hidden" name="kind" value="recovery">
+<label>Recovery code <input type="text" name="code" autocomplete="off" required></label>
+<button>Sign in</button></form>
+{% else %}
+{% if totp %}
+<form method="post" action="/login/second">{{ p.next_field(next) }}<input type="hidden" name="kind" value="totp">
+{{ p.code_field("Authenticator code") }}<button>Sign in</button></form>
+{% endif %}
+{% if emailed %}
+<form method="post" action="/login/second">{{ p.next_field(next) }}<input type="hidden" name="kind" value="email">
+{{ p.code_field("Emailed code") }}<button>Sign in</button></form>
+<form method="post" action="/login/email">{{ p.next_field(next) }}<button>{% if totp %}Email me a code{% else %}Send a new code{% endif %}</button></form>
+{% endif %}
+<p><a href="/login/second?recovery=1&amp;next={{ next|urlencode }}">Use a recovery code</a></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Add a passkey{% endblock %}
+{% block head %}{{ p.passkey_script() }}{% endblock %}
+{% block content %}
+<label>Name <input type="text" id="passkey-name" maxlength="60" placeholder="Phone"></label>
+{{ p.passkey_button("Add passkey", "register") }}
+{% endblock %}

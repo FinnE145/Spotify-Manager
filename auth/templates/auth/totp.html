@@ -1,0 +1,9 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Authenticator app{% endblock %}
+{% block content %}
+{{ p.problem(problem) }}
+{#- segno's own SVG, made from the secret: no outside input reaches it. -#}
+<div>{{ svg|safe }}</div>
+<p>Secret: <code>{{ secret }}</code></p>
+<form method="post" action="/account/totp">{{ p.code_field("Code") }}<button>Confirm</button></form>
+{% endblock %}

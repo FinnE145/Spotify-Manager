@@ -1,0 +1,16 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Confirm it is you{% endblock %}
+{% block head %}{% if passkey %}{{ p.passkey_script() }}{% endif %}{% endblock %}
+{% block content %}
+{{ p.problem(problem) }}{{ p.note(notice) }}
+{% if totp %}
+<form method="post" action="/account/fresh">{{ p.next_field(next) }}<input type="hidden" name="kind" value="totp">
+{{ p.code_field("Authenticator code") }}<button>Confirm</button></form>
+{% endif %}
+{% if emailed %}
+<form method="post" action="/account/fresh">{{ p.next_field(next) }}<input type="hidden" name="kind" value="email">
+{{ p.code_field("Emailed code") }}<button>Confirm</button></form>
+<form method="post" action="/account/fresh/email">{{ p.next_field(next) }}<button>Email me a code</button></form>
+{% endif %}
+{% if passkey %}{{ p.passkey_button("Use a passkey", "fresh", next) }}{% endif %}
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Recovery codes{% endblock %}
+{% block content %}
+{{ p.problem(problem) }}{{ p.note("Each works once. They are not shown again.") }}
+<ol>{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ol>
+<p><a href="/account">Done</a></p>
+{% endblock %}

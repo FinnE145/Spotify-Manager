@@ -1,0 +1,15 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Sign in{% endblock %}
+{% block head %}{% if passkey %}{{ p.passkey_script() }}{% endif %}{% endblock %}
+{% block content %}
+{{ p.note(message) }}{{ p.problem(problem) }}
+<form method="post" action="/login">
+{{ p.next_field(next) }}
+<label>Email <input type="email" name="email" autocomplete="username" required></label>
+<label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+<button>Sign in</button>
+</form>
+{% if passkey %}{{ p.passkey_button("Sign in with a passkey", "login", next) }}{% endif %}
+<p><a href="/forgot">Forgot password</a></p>
+{% if signup %}<p><a href="/signup">Sign up</a></p>{% endif %}
+{% endblock %}

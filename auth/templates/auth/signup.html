@@ -1,0 +1,12 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Sign up{% endblock %}
+{% block content %}
+{{ p.problem(problem) }}
+<form method="post" action="/signup">
+{% if invite %}<input type="hidden" name="invite" value="{{ invite }}">{% endif %}
+<label>Email <input type="email" name="email" value="{{ email }}" autocomplete="username" required></label>
+<label>Password <input type="password" name="password" autocomplete="new-password" required minlength="12"></label>
+<label>Password again <input type="password" name="again" autocomplete="new-password" required></label>
+<button>Sign up</button>
+</form>
+{% endblock %}

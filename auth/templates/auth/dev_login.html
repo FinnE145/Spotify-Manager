@@ -1,0 +1,11 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Dev sign-in{% endblock %}
+{% block content %}
+{% if signed_in %}
+<p>Signed in (dev).</p>
+<form method="post" action="/dev-login"><button name="action" value="signout">Sign out</button></form>
+{% else %}
+{{ p.problem(problem) }}
+<form method="post" action="/dev-login"><label>Secret <input type="password" name="secret"></label> <button>Sign in</button></form>
+{% endif %}
+{% endblock %}

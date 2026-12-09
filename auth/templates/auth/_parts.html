@@ -1,0 +1,9 @@
+{#- Small pieces the pages share. Every error and status carries a word, never colour alone. -#}
+{% macro problem(text) %}{% if text %}<p class="error"><strong>Error:</strong> {{ text }}</p>{% endif %}{% endmacro %}
+{% macro note(text) %}{% if text %}<p class="note">{{ text }}</p>{% endif %}{% endmacro %}
+{% macro next_field(value) %}{% if value %}<input type="hidden" name="next" value="{{ value }}">{% endif %}{% endmacro %}
+{% macro code_field(label) %}<label>{{ label }} <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>{% endmacro %}
+{% macro passkey_script() %}<script src="{{ url_for('auth.static', filename='passkey.js') }}" defer></script>{% endmacro %}
+{% macro passkey_button(label, kind, next="") %}<button type="button" data-passkey="{{ kind }}" data-next="{{ next }}">{{ label }}</button>
+<p class="error" data-passkey-error hidden></p>{% endmacro %}
+{% macro when(stamp) %}{% if stamp %}{{ stamp[:16].replace("T", " ") }} UTC{% else %}never{% endif %}{% endmacro %}

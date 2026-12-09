@@ -1,0 +1,55 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}Account{% endblock %}
+{% block content %}
+{{ p.note(message) }}{{ p.problem(problem) }}
+<p>{{ email }}</p>
+{% if links %}<nav>{% for label, href in links %}<a href="{{ href }}">{{ label }}</a> {% endfor %}</nav>{% endif %}
+
+<section><h2>Password</h2><p><a href="/account/password">Change password</a></p></section>
+
+<section><h2>Two-factor</h2>
+<p>Authenticator app: {{ "on" if totp else "off" }}</p>
+{% if totp %}<form method="post" action="/account/totp/remove"><button>Remove authenticator app</button></form>
+{% else %}<p><a href="/account/totp">Set up authenticator app</a></p>{% endif %}
+<p>Emailed codes: {{ "on" if emailed else "off" }}</p>
+{% if emailed and totp %}<form method="post" action="/account/emailed-codes/off"><button>Turn emailed codes off</button></form>
+{% elif not emailed %}<form method="post" action="/account/emailed-codes/on"><button>Turn emailed codes on</button></form>{% endif %}
+</section>
+
+{% if passkey_enabled %}
+<section><h2>Passkeys</h2>
+{% if passkeys %}
+<table><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr>
+{% for k in passkeys %}<tr><td>{{ k.name }}</td><td>{{ p.when(k.created_at) }}</td><td>{{ p.when(k.last_used_at) }}</td>
+<td><form method="post" action="/account/passkeys/{{ k.id }}/remove"><button>Remove</button></form></td></tr>{% endfor %}
+</table>
+{% else %}<p>No passkeys.</p>{% endif %}
+<p><a href="/account/passkeys/add">Add a passkey</a></p>
+</section>
+{% endif %}
+
+<section><h2>Recovery codes</h2>
+<p>{{ recovery_left }} left</p>
+<form method="post" action="/account/recovery"><button>Make new recovery codes</button></form>
+</section>
+
+{% if invites is not none %}
+<section><h2>Invites</h2>
+{% if invites %}
+<table><tr><th>Made</th><th>Expires</th><th></th></tr>
+{% for i in invites %}<tr><td>{{ p.when(i.created_at) }}</td><td>{{ p.when(i.expires_at) }}</td>
+<td><form method="post" action="/account/invites/{{ i.id }}/revoke"><button>Revoke</button></form></td></tr>{% endfor %}
+</table>
+{% endif %}
+<form method="post" action="/account/invites"><button>Make an invite</button></form>
+</section>
+{% endif %}
+
+<section><h2>Sign-ins</h2>
+<table><tr><th>Device</th><th>Created</th><th>Last used</th><th></th></tr>
+{% for s in sign_ins %}<tr><td>{{ s.label }}{% if s.this %} (this one){% endif %}</td><td>{{ p.when(s.created_at) }}</td><td>{{ p.when(s.last_used_at) }}</td>
+<td><form method="post" action="/account/sign-ins/{{ s.id }}/revoke"><button>Sign out</button></form></td></tr>{% endfor %}
+</table>
+<form method="post" action="/account/sign-ins/revoke-all"><button>Sign out everywhere</button></form>
+</section>
+{% endblock %}
