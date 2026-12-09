@@ -57,7 +57,7 @@ def test_nothing_secret_is_stored_raw(prod_app, prod_client, mailbox):
     # source: CLAUDE.md Auth and public pages -- "Credentials are stored only in forms that are useless if read"
     sign_up(prod_client, mailbox)
     code = mailbox.sent[0]["json"]["text_body"].split()[3].rstrip(".")
-    cookie = prod_client.get_cookie("__Host-example").value
+    cookie = prod_client.get_cookie("__Host-symr").value
     with conn(prod_app) as c:
         dump = "\n".join(c.iterdump())
     for secret in (PASSWORD, code, cookie):

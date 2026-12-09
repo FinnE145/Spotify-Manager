@@ -4,7 +4,7 @@ import pytest
 
 from auth_helpers import (
     EMAIL, PROD_ORIGIN, SoftAuthenticator, account_id, add_passkey, conn, sign_up)
-from conftest import client_for, make_app, prod_settings
+from auth_fixtures import client_for, make_app, prod_settings
 
 
 @pytest.fixture

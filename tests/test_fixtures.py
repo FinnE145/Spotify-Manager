@@ -176,13 +176,12 @@ def test_app_does_not_set_testing_so_error_handlers_run(app, client):
     assert response.is_json
 
 
-def test_unauthenticated_app_redirects_to_login(monkeypatch):
-    # source: P1-014 -- the guard itself still works when nothing is patched
-    import app as app_module
-
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
-    unauthed = app_module.create_app().test_client()
-    assert unauthed.get("/").status_code == 302
+def test_an_app_with_no_sign_in_redirects_a_page_to_the_sign_in(anon_client):
+    # source: accounts-AB1.md §4.1 -- the gate itself still works when nothing is
+    # patched: a browser asking for a page is sent to /login, with where it was going
+    response = anon_client.get("/", headers={"Accept": "text/html"})
+    assert response.status_code == 303
+    assert response.headers["Location"] == "/login?next=/"
 
 
 def test_the_app_uses_the_test_database(client):

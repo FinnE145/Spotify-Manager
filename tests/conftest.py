@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import sqlite3.dbapi2
 import tempfile
+from contextlib import closing
 
 # ---------------------------------------------------------------- layer 1: redirect
 
@@ -64,6 +65,18 @@ os.environ["SYMR_SPOTIPY_CACHE"] = os.path.join(TMP_DIR, "spotipy-cache")
 # value rather than a random one so a test can construct two apps and have one
 # read the other's session.
 os.environ["SYMR_SECRET_KEY"] = "test-secret-key"
+
+# Accounts and sign-in (accounts-AB1.md §4.7): every auth file lives in the run's
+# temp directory, and the presence of a mail outbox and a dev-login file makes
+# the auth layer start in dev mode -- mail is written as files, never sent. Set
+# before any project import for the reason above: config.py binds them at import.
+os.environ["SYMR_AUTH_DB"] = os.path.join(TMP_DIR, "auth.db")
+os.environ["SYMR_AUTH_KEY_FILE"] = os.path.join(TMP_DIR, "auth-key")
+os.environ["SYMR_MAIL_FROM"] = "symr@example.test"
+os.environ["SYMR_MAIL_OUTBOX"] = os.path.join(TMP_DIR, "auth-outbox")
+os.environ["SYMR_DEV_LOGIN_FILE"] = os.path.join(TMP_DIR, "auth-dev-login")
+os.environ.pop("SYMR_SMTP2GO_KEY", None)
+os.environ.pop("SYMR_SIGNUP_MODE", None)
 
 # Only app.py's __main__ block reads APP_DEBUG today, so this is inert -- pinned
 # anyway so a test run can never inherit the developer's `.env` setting if a
@@ -201,6 +214,14 @@ import history_import  # noqa: E402  -- must follow the DB_PATH verification abo
 
 history_import.UPLOAD_ROOT = os.path.join(TMP_DIR, "streaming_history")
 
+# The same check for auth.db: it is a SQLite file the auth layer opens by its own
+# path, so a config that resolved anywhere else would write a real account.
+if os.path.realpath(config.AUTH_DB) != os.path.realpath(os.environ["SYMR_AUTH_DB"]):
+    raise RuntimeError(
+        "REFUSING TO RUN: config.AUTH_DB is not the test auth database.\n"
+        f"  resolved to: {os.path.realpath(config.AUTH_DB)}"
+    )
+
 
 def pytest_sessionfinish(session, exitstatus):
     shutil.rmtree(TMP_DIR, ignore_errors=True)
@@ -208,6 +229,7 @@ def pytest_sessionfinish(session, exitstatus):
 # ---------------------------------------------------------------- fixtures
 
 import time  # noqa: E402  -- everything below the guards is ordered by design
+from pathlib import Path  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
 import pytest  # noqa: E402
@@ -227,6 +249,23 @@ import scoring  # noqa: E402
 import scrobble  # noqa: E402
 import search  # noqa: E402
 import snapshot  # noqa: E402
+from auth import accounts, flask_layer, store  # noqa: E402
+
+# flow-auth's fixtures, as a plain module (see its docstring for why not a second
+# conftest). Imported for their names: a fixture in this namespace is a fixture.
+from auth_fixtures import (  # noqa: E402,F401
+    cheap_hashing,
+    clean_registries,
+    clock,
+    db_path,
+    dev_app,
+    dev_client,
+    every_signup_mode_is_allowed,
+    mailbox,
+    outbox,
+    prod_app,
+    prod_client,
+)
 
 # The instant every test runs at (P2_tests.md §4.3). Mid-month, mid-day, UTC --
 # nothing here should ever depend on a month or DST boundary, so the constant
@@ -361,6 +400,14 @@ def _clean_slate(_db_template, freezer):
         except FileNotFoundError:
             pass
     shutil.copyfile(_db_template, config.DB_PATH)
+    # auth.db is rebuilt by create_app() (store.migrate), so a test never sees
+    # another's account; the key file may stay, it holds no state.
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(config.AUTH_DB + suffix)
+        except FileNotFoundError:
+            pass
+    shutil.rmtree(config.MAIL_OUTBOX, ignore_errors=True)
 
     yield
 
@@ -380,6 +427,14 @@ def _clean_slate(_db_template, freezer):
             f"jobs.active()={leaked[0]!r}, scoring._worker_alive={leaked[1]!r}. "
             "Join the thread before asserting, or clear what you set by hand."
         )
+
+
+@pytest.fixture
+def tmp_path():
+    """Shadows pytest's own, so every scratch file -- the auth suite's databases
+    included -- sits under TMP_DIR, the only place the sqlite3 guard above lets a
+    database be opened. Removed with TMP_DIR at the end of the run."""
+    return Path(tempfile.mkdtemp(dir=TMP_DIR))
 
 
 @pytest.fixture
@@ -475,7 +530,7 @@ def fake_spotify(monkeypatch):
 
 @pytest.fixture
 def app(fake_spotify):
-    """A real create_app() with the login guard satisfied.
+    """A real create_app() with the sign-in layer on a scratch auth.db.
 
     Deliberately does **not** set TESTING=True. Flask would then propagate
     exceptions past the registered error handlers, and app.py's whole
@@ -485,9 +540,42 @@ def app(fake_spotify):
     return app_module.create_app()
 
 
+def _browser(app):
+    """A test client that sends the site's Origin the way a browser does on a
+    form post: the gate refuses a write with neither Origin nor Sec-Fetch-Site,
+    so a client without it could not post anything. Tests of that refusal
+    remove or change it explicitly."""
+    client = app.test_client()
+    client.environ_base["HTTP_ORIGIN"] = config.SPOTIFY_CANONICAL_ORIGIN
+    return client
+
+
+def _make_owner(app, browser):
+    """Creates the one account through the auth layer's own store and signs
+    `browser` in as it, with a real 40-day sign-in row."""
+    auth = app.extensions["auth"]
+    with closing(store.connect(auth.settings.db_path)) as c:
+        account_id = store.create_account(
+            c, "owner@example.test", "owner@example.test",
+            accounts.hash_password("correct horse battery staple"), accounts.new_passkey_handle(),
+        )
+        raw = accounts.start_sign_in(c, account_id, "pytest")
+    browser.set_cookie(auth.session_cookie, raw)
+    return browser
+
+
+@pytest.fixture
+def anon_client(app):
+    """Nobody signed in."""
+    return _browser(app)
+
+
 @pytest.fixture
 def client(app):
-    return app.test_client()
+    """Signed in as a real account (accounts-AB1.md §4.7): made through the auth
+    layer's own store and sign-in functions, so the gate sees a genuine 40-day
+    sign-in and not a bypass. Every route test that predates AB1 runs as this."""
+    return _make_owner(app, _browser(app))
 
 
 @pytest.fixture

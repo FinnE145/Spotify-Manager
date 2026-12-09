@@ -154,12 +154,14 @@ CASES = (
     # A redirect by design (302 to the viewer, deep-linked) -- a stable
     # document, so it snapshots fine.
     Case("canonical_group_deep_link", "GET", "/dev/canonical/group/{song}"),
-    # -- Auth -------------------------------------------------------------
-    # Both are public (no login guard) and neither renders a stable document:
-    # /login redirects into Spotify's authorize URL with a fresh random state
-    # per request, and /callback errors differently depending on the session.
-    Case("login", "GET", "/login", golden=False),
+    # -- Spotify's connection, and /health ---------------------------------
+    # Neither renders a stable document: /spotify/login redirects into Spotify's
+    # authorize URL with a fresh random state per request, and /callback errors
+    # differently depending on the session. Both are gated like every page
+    # (accounts-AB1.md §4.5). The sign-in layer's own routes are AUTH_CASES, last.
+    Case("spotify_login", "GET", "/spotify/login", golden=False),
     Case("callback", "GET", "/callback", golden=False),
+    Case("health", "GET", "/health"),
     # -- Canonical API ----------------------------------------------------
     Case("api_canonical_queue", "GET", "/api/canonical/queue"),
     Case("api_canonical_cross", "GET", "/api/canonical/cross"),
@@ -379,6 +381,54 @@ CASES = (
     Case("callback", "GET", "/callback?error=access_denied", golden=False, variant="error"),
     Case("callback", "GET", "/callback?state=mismatched", golden=False, variant="bad_state"),
 )
+
+# The sign-in layer's routes (accounts-AB1.md §4.7), registered by auth/flask_layer
+# and so all in `app.url_map`. Appended, never interleaved, and **the two sign-out
+# cases are last**: they end the sweeping client's own sign-in (its id is 1), so any
+# case after them would be swept as a stranger. None is a stable document -- tokens,
+# codes and times -- so none is golden. Placeholders are filled by hand here, not by
+# `discover()`: they name nothing in the library.
+_AUTH = (
+    ("auth.login_page", "GET", "/login"),
+    ("auth.login", "POST", "/login"),
+    ("auth.second_page", "GET", "/login/second"),
+    ("auth.second", "POST", "/login/second"),
+    ("auth.login_email", "POST", "/login/email"),
+    ("auth.login_passkey_options", "POST", "/login/passkey/options"),
+    ("auth.login_passkey_verify", "POST", "/login/passkey/verify"),
+    ("auth.forgot_page", "GET", "/forgot"),
+    ("auth.forgot", "POST", "/forgot"),
+    ("auth.reset_page", "GET", "/reset/x"),
+    ("auth.reset", "POST", "/reset/x"),
+    ("auth.signup_page", "GET", "/signup"),
+    ("auth.signup", "POST", "/signup"),
+    ("auth.signup_confirm", "POST", "/signup/confirm"),
+    ("auth.dev_login_page", "GET", "/dev-login"),
+    ("auth.dev_login", "POST", "/dev-login"),
+    ("auth.static", "GET", "/auth/static/passkey.js"),
+    ("auth.account_home", "GET", "/account"),
+    ("auth.fresh_page", "GET", "/account/fresh"),
+    ("auth.fresh", "POST", "/account/fresh"),
+    ("auth.fresh_email", "POST", "/account/fresh/email"),
+    ("auth.fresh_passkey_options", "POST", "/account/fresh/passkey/options"),
+    ("auth.fresh_passkey_verify", "POST", "/account/fresh/passkey/verify"),
+    ("auth.password_page", "GET", "/account/password"),
+    ("auth.change_password", "POST", "/account/password"),
+    ("auth.totp_page", "GET", "/account/totp"),
+    ("auth.totp_confirm", "POST", "/account/totp"),
+    ("auth.totp_remove", "POST", "/account/totp/remove"),
+    ("auth.emailed_codes", "POST", "/account/emailed-codes/on"),
+    ("auth.passkey_add_page", "GET", "/account/passkeys/add"),
+    ("auth.passkey_options", "POST", "/account/passkeys/options"),
+    ("auth.passkey_verify", "POST", "/account/passkeys/verify"),
+    ("auth.passkey_remove", "POST", "/account/passkeys/1/remove"),
+    ("auth.recovery", "POST", "/account/recovery"),
+    ("auth.make_invite", "POST", "/account/invites"),
+    ("auth.revoke_invite", "POST", "/account/invites/1/revoke"),
+    ("auth.sign_out_everywhere", "POST", "/account/sign-ins/revoke-all"),
+    ("auth.sign_out_one", "POST", "/account/sign-ins/1/revoke"),
+)
+CASES = CASES + tuple(Case(e, m, path, golden=False) for e, m, path in _AUTH)
 
 
 def _fill(value, ids):

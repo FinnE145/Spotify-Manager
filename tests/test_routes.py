@@ -998,7 +998,7 @@ def auth_spy(monkeypatch):
 
 
 def test_a_matching_state_completes_the_exchange(client, auth_spy):
-    # source: app.py's callback -- the state set by /login is compared, then
+    # source: app.py's callback -- the state set by /spotify/login is compared, then
     # `auth_manager.get_access_token(code)` and a redirect home. The positive
     # control: without it every assertion below is satisfied by a route that
     # refuses everything.
@@ -1503,8 +1503,8 @@ def test_the_scoring_backstop_runs_on_authenticated_requests_but_not_public_ones
     # canonical host conftest sets SPOTIFY_REDIRECT_URI to -- so this
     # deliberately exercises T1's pass-through path (small-fixes-T.md §5.1),
     # not the host-redirect branch, which is covered separately below.
-    client.get("/login")
-    assert calls == [], "the backstop must not run on a public endpoint"
+    client.get("/spotify/login")
+    assert calls == [], "the backstop must not run on the Spotify connection's own endpoints"
 
     client.get("/")
     assert calls == [True], "the backstop must run on an authenticated request"
@@ -1555,7 +1555,7 @@ def test_the_oauth_state_carries_at_least_the_entropy_login_asks_for(client):
     # Same host note as above: the client's default host is the canonical
     # one, so this is the pass-through path, deliberately (small-fixes-T.md
     # §5.1).
-    client.get("/login")
+    client.get("/spotify/login")
 
     with client.session_transaction() as sess:
         state = sess["oauth_state"]
@@ -1615,10 +1615,10 @@ def test_login_from_a_non_canonical_host_redirects_before_touching_the_session(
     # against an implementation that redirects after setting the cookie."
     import config
 
-    resp = client.get("/login", base_url="http://127.0.0.1:45660")
+    resp = client.get("/spotify/login", base_url="http://127.0.0.1:45660")
 
     assert resp.status_code == 302
-    assert resp.headers["Location"] == config.SPOTIFY_CANONICAL_ORIGIN + "/login?canonical=1"
+    assert resp.headers["Location"] == config.SPOTIFY_CANONICAL_ORIGIN + "/spotify/login?canonical=1"
     # Same host as the request above -- Werkzeug's test cookie jar, like a
     # real browser, keys cookies by hostname (see _update_cookies_from_response's
     # host.partition(":")[0]), so reading the session back needs the matching
@@ -1638,12 +1638,17 @@ def test_the_canonical_marker_suppresses_the_redirect(client):
     # oauth_state. Without this, §1.3's whole loop bound is untested."
     import config
 
-    resp = client.get("/login?canonical=1", base_url="http://127.0.0.1:45660")
+    # The sign-in cookie is per host exactly as the session is: the fixture's is
+    # for "localhost", so the other host needs its own, or the gate (rightly)
+    # answers a stranger and never reaches the redirect branch under test.
+    cookie = client.get_cookie("symr_session")
+    client.set_cookie("symr_session", cookie.value, domain="127.0.0.1")
+    resp = client.get("/spotify/login?canonical=1", base_url="http://127.0.0.1:45660")
 
     assert resp.status_code == 302
     # Proceeded past the redirect branch rather than looping back through it.
     assert not resp.headers["Location"].startswith(
-        config.SPOTIFY_CANONICAL_ORIGIN + "/login"
+        config.SPOTIFY_CANONICAL_ORIGIN + "/spotify/login"
     )
     with client.session_transaction(base_url="http://127.0.0.1:45660") as sess:
         assert "oauth_state" in sess
@@ -1661,7 +1666,7 @@ def test_the_comparison_is_hostname_only_not_full_origin(client):
     # source: small-fixes-T.md §1.2/§5.1 -- "The comparison is hostname-only.
     # A request from the canonical hostname on a different port does not
     # redirect."
-    resp = client.get("/login", base_url="http://localhost:9999")
+    resp = client.get("/spotify/login", base_url="http://localhost:9999")
 
     assert resp.status_code == 302
     with client.session_transaction(base_url="http://localhost:9999") as sess:
@@ -1808,4 +1813,6 @@ def test_the_dev_index_and_the_gear_menu_list_every_dev_page(client, app):
         ]
     for href in hrefs:
         assert body.count(f'href="{href}"') == 2, href
-    assert body.count('class="dropdown-item') == 8
+    # Only the gear's menu: the account menu beside it has dropdown items of its own.
+    gear = body.split('class="nav-dev dropdown"')[1]
+    assert gear.count('class="dropdown-item') == 8

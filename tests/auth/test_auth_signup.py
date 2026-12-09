@@ -4,7 +4,7 @@ import re
 
 from auth import keys, store
 from auth_helpers import EMAIL, PASSWORD, PROD_ORIGIN, code_in, conn, sign_up
-from conftest import client_for, make_app, prod_settings
+from auth_fixtures import client_for, make_app, prod_settings
 
 
 def _accounts(app):
@@ -220,7 +220,7 @@ def test_two_racing_owner_sign_ups_create_one_account(prod_app, mailbox, monkeyp
     # Both passed the "is sign-up open" check before either created the account.
     monkeypatch.setattr(gate, "signup_open", lambda a: True)
     req = flows.Req("POST", "/signup/confirm", form={"code": late_code},
-                    cookies={"__Host-example-signup": two.get_cookie("__Host-example-signup").value})
+                    cookies={"__Host-symr-signup": two.get_cookie("__Host-symr-signup").value})
     out = signup.signup_confirm(prod_app.extensions["auth"], req)
     assert out.status == 404
     assert _accounts(prod_app) == [EMAIL]

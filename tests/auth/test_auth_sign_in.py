@@ -6,7 +6,7 @@ import pytest
 from auth import keys
 from auth_helpers import (
     EMAIL, PASSWORD, PROD_ORIGIN, account_id, code_in, conn, password_step, sign_in, sign_up)
-from conftest import client_for, make_app, prod_settings
+from auth_fixtures import client_for, make_app, prod_settings
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def test_password_then_emailed_code_signs_in(owner, mailbox):
     assert owner.get("/account").status_code == 401
     done = owner.post("/login/second", data={"kind": "email",
                                              "code": code_in(mailbox.last_body())})
-    assert done.status_code == 303 and done.headers["location"] == "/account"
+    assert done.status_code == 303 and done.headers["location"] == "/"
     assert owner.get("/account").status_code == 200
 
 
@@ -67,7 +67,7 @@ def test_the_pending_sign_in_expires(owner, mailbox, clock):
 def test_the_pending_sign_in_is_used_once(prod_app, owner, mailbox):
     # source: CLAUDE.md Auth and public pages -- every use-once is one UPDATE whose row count says who won
     password_step(owner)
-    raw = owner.get_cookie("__Host-example-pending").value
+    raw = owner.get_cookie("__Host-symr-pending").value
     with conn(prod_app) as c:
         from auth import store
         assert store.consume_pending_login(c, keys.digest(raw))
@@ -77,8 +77,8 @@ def test_the_pending_sign_in_is_used_once(prod_app, owner, mailbox):
 def test_the_cookie_flags_on_https(owner, mailbox):
     # source: CLAUDE.md Auth and public pages -- "HttpOnly, SameSite=Lax, Path=/, and on HTTPS Secure with a __Host- name"
     done = sign_in(owner, mailbox)
-    cookie = next(c for c in _cookies(done) if c.startswith("__Host-example="))
-    for flag in ("HttpOnly", "SameSite=Lax", "Path=/", "Secure", "Max-Age=604800"):
+    cookie = next(c for c in _cookies(done) if c.startswith("__Host-symr="))
+    for flag in ("HttpOnly", "SameSite=Lax", "Path=/", "Secure", "Max-Age=3456000"):
         assert flag in cookie, flag
     assert "Domain" not in cookie
 
@@ -89,30 +89,31 @@ def test_the_cookie_over_plain_http(dev_client, tmp_path):
     dev_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     code = code_in(outbox_mails(tmp_path / "outbox")[-1][2])
     done = dev_client.post("/signup/confirm", data={"code": code})
-    cookie = next(c for c in _cookies(done) if c.startswith("example_session="))
+    cookie = next(c for c in _cookies(done) if c.startswith("symr_session="))
     assert "Secure" not in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
 
 
 def test_the_raw_sign_in_token_is_not_in_the_database(prod_app, prod_client, mailbox):
     # source: CLAUDE.md Auth and public pages -- "every random token, code and link as SHA-256"
     sign_up(prod_client, mailbox)
-    raw = prod_client.get_cookie("__Host-example").value
+    raw = prod_client.get_cookie("__Host-symr").value
     with conn(prod_app) as c:
         hashes = [r[0] for r in c.execute("SELECT token_hash FROM auth_sign_ins")]
     assert hashes == [keys.digest(raw)]
 
 
-def test_a_sign_in_lasts_seven_days_from_its_last_use(owner, mailbox, clock):
-    # source: login-O "Signing in" and departures -- 7 days from its last use, inclusively; use extends it
+def test_a_sign_in_lasts_forty_days_from_its_last_use(owner, mailbox, clock):
+    # source: accounts-AB1.md D4 -- 40 days from its last use, inclusively; use extends it (replaces flow-auth's 7)
     sign_in(owner, mailbox)
-    clock.advance(6 * 86400)
+    # 8 days idle: a 7-day lifetime would already have refused it, so this is what tells 40 from 7.
+    clock.advance(8 * 86400)
     used = owner.get("/api/things")
     assert used.status_code == 200
     # The use moved it, and the cookie's Max-Age was refreshed with it.
-    assert any(c.startswith("__Host-example=") for c in _cookies(used))
-    clock.advance(7 * 86400)
+    assert any(c.startswith("__Host-symr=") for c in _cookies(used))
+    clock.advance(39 * 86400)
     assert owner.get("/api/things").status_code == 200
-    clock.advance(7 * 86400 + 1)
+    clock.advance(40 * 86400 + 1)
     assert owner.get("/api/things").status_code == 401
 
 
@@ -120,9 +121,9 @@ def test_last_use_is_written_at_most_once_a_minute(owner, mailbox, clock):
     # source: login-O "Signing in" -- the stored last-use time is updated at most once a minute
     sign_in(owner, mailbox)
     clock.advance(30)
-    assert not any(c.startswith("__Host-example=") for c in _cookies(owner.get("/api/things")))
+    assert not any(c.startswith("__Host-symr=") for c in _cookies(owner.get("/api/things")))
     clock.advance(31)
-    assert any(c.startswith("__Host-example=") for c in _cookies(owner.get("/api/things")))
+    assert any(c.startswith("__Host-symr=") for c in _cookies(owner.get("/api/things")))
 
 
 def test_signing_out_isnt_undone_by_the_refresh(owner, mailbox, clock):
@@ -130,8 +131,8 @@ def test_signing_out_isnt_undone_by_the_refresh(owner, mailbox, clock):
     sign_in(owner, mailbox)
     clock.advance(120)
     out = owner.post("/account/sign-ins/revoke-all")
-    cookies = [c for c in _cookies(out) if c.startswith("__Host-example=")]
-    assert len(cookies) == 1 and cookies[0].startswith("__Host-example=;")
+    cookies = [c for c in _cookies(out) if c.startswith("__Host-symr=")]
+    assert len(cookies) == 1 and cookies[0].startswith("__Host-symr=;")
     assert owner.get("/api/things").status_code == 401
 
 
@@ -144,7 +145,7 @@ def test_signing_out_one_sign_in_leaves_the_others(prod_app, owner, mailbox):
     assert page.count("(this one)") == 1
     with conn(prod_app) as c:
         phone_id = c.execute("SELECT id FROM auth_sign_ins WHERE token_hash = ?", (
-            keys.digest(phone.get_cookie("__Host-example").value),)).fetchone()[0]
+            keys.digest(phone.get_cookie("__Host-symr").value),)).fetchone()[0]
     assert laptop.post(f"/account/sign-ins/{phone_id}/revoke").headers["location"] == "/account"
     assert phone.get("/api/things").status_code == 401
     assert laptop.get("/api/things").status_code == 200
@@ -272,12 +273,12 @@ def test_one_account_cant_sign_out_anothers_sign_in(tmp_path, mailbox):
 def test_a_pending_sign_in_completes_one_sign_in_only(prod_app, owner, mailbox):
     # source: login-O "Signing in" -- the pending sign-in is used up by the second factor that completes it
     password_step(owner)
-    raw = owner.get_cookie("__Host-example-pending").value
+    raw = owner.get_cookie("__Host-symr-pending").value
     owner.post("/login/second", data={"kind": "email", "code": code_in(mailbox.last_body())})
     codes = __import__("re").findall(r"<code>([A-Z2-7-]{19})</code>",
                                      owner.post("/account/recovery").text)
     replay = client_for(prod_app, PROD_ORIGIN)
-    replay.set_cookie("__Host-example-pending", raw)
+    replay.set_cookie("__Host-symr-pending", raw)
     again = replay.post("/login/second", data={"kind": "recovery", "code": codes[0]})
     assert again.headers["location"] == "/login"
     assert replay.get("/api/things").status_code == 401

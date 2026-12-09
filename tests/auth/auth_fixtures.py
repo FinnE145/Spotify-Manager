@@ -5,29 +5,24 @@ The clients send the configured Origin by default, as a browser does for a
 form post: the cross-site check refuses a state-changing request without one,
 and the tests of that refusal remove or change it explicitly.
 
-Run in place (the flow skill's `modules/flow-auth/files/`) with
-`python -m pytest tests/auth`; in a repo, it runs with the repo's suite.
+flow-auth's copy of this is `tests/auth/conftest.py`. Symr has a conftest of its
+own at `tests/conftest.py`, and two modules both named `conftest` cannot be
+imported side by side, so this is a plain module that the root conftest imports
+(its fixtures land in that namespace, which is where pytest looks). The root's
+socket block and `sqlite3.connect` guard stay in force over all of it, which is
+why `no_network` is gone and why every database here sits under the run's temp
+directory (the root conftest's `tmp_path`).
 """
 
-import socket
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from argon2 import PasswordHasher
 from flask import Flask
 
-from auth import accounts, flask_layer, flows, gate, machine_tokens, store
+from auth import accounts, flask_layer, flows, gate, settings, store
 from auth.settings import Settings
 from auth_helpers import DEV_ORIGIN, PROD_ORIGIN, MailBox
-
-
-@pytest.fixture(autouse=True)
-def no_network(monkeypatch):
-    # Nothing in the suite may reach a real host (SMTP2GO in particular): the
-    # app talks to the test client in-process, and mail goes to a fake transport.
-    def refuse(self, *args, **kwargs):
-        raise RuntimeError("the suite must not open a network connection")
-    monkeypatch.setattr(socket.socket, "connect", refuse)
 
 
 @pytest.fixture(autouse=True)
@@ -45,10 +40,20 @@ def cheap_hashing(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def clean_registries(monkeypatch):
     # An extension registers itself in module-level tables; each test starts
-    # from the core's own.
+    # from the core's own. (None ships in AB1; AB3's v1 keys are the next.)
     monkeypatch.setattr(gate, "BEARER_KINDS", {})
     monkeypatch.setattr(flows, "ACCOUNT_LINKS", [])
     monkeypatch.setattr(flows, "MESSAGES", dict(flows.MESSAGES))
+
+
+@pytest.fixture(autouse=True)
+def every_signup_mode_is_allowed(request, monkeypatch):
+    # Symr starts only in owner mode until AB2 (settings.ALLOWED_SIGNUP_MODES), but
+    # the invite and open code is still flow-auth's and still tested. A test of
+    # the refusal itself asks to keep the real list with the marker.
+    if request.node.get_closest_marker("signup_check"):
+        return
+    monkeypatch.setattr(settings, "ALLOWED_SIGNUP_MODES", settings.SIGNUP_MODES)
 
 
 class Clock:
@@ -148,13 +153,3 @@ def prod_app(tmp_path, mailbox):
 def prod_client(prod_app):
     # https, so the Secure cookies the app sets are sent back.
     return client_for(prod_app, PROD_ORIGIN)
-
-
-@pytest.fixture
-def tokens_app(tmp_path, mailbox):
-    return make_app(prod_settings(tmp_path), mailbox, [machine_tokens])
-
-
-@pytest.fixture
-def tokens_client(tokens_app):
-    return client_for(tokens_app, PROD_ORIGIN)

@@ -7,11 +7,13 @@ from flask import Flask
 from auth import flask_layer, gate
 from auth.settings import Settings
 from auth_helpers import DEV_ORIGIN, PROD_ORIGIN, sign_in, sign_up
-from conftest import client_for, dev_settings, make_app, prod_settings
+from auth_fixtures import client_for, dev_settings, make_app, prod_settings
 
 #: The rule's short list, exactly (CLAUDE.md, Auth and public pages: "a test keeps it that short").
-PUBLIC = {"/health", "/login", "/forgot"}
-PUBLIC_PREFIXES = ("/login/", "/reset/", "/auth/static/")
+#: Symr's additions (accounts-AB1.md §3.2): the static files the sign-in pages load, and
+#: v1 until AB3 gives desk-music a key (D2).
+PUBLIC = {"/health", "/login", "/forgot", "/api/v1"}
+PUBLIC_PREFIXES = ("/login/", "/reset/", "/auth/static/", "/static/", "/api/v1/")
 
 
 def _rules(app):
@@ -142,7 +144,8 @@ def test_a_bearer_post_is_exempt_from_the_origin_check(dev_client, tmp_path):
 ])
 def test_next_goes_only_to_a_local_path(value):
     # source: CLAUDE.md Auth and public pages -- "`next` is followed only if it's a local path: it starts with /, and not // or /\"
-    assert gate.safe_next(value) == "/account"
+    # source: accounts-AB1.md §3.2 -- the fallback is "/", not "/account" (replaces flow-auth's)
+    assert gate.safe_next(value) == "/"
 
 
 def test_next_keeps_a_local_path():
@@ -188,9 +191,9 @@ def test_the_gate_runs_before_the_repos_own_hooks(tmp_path):
 
 
 @pytest.mark.parametrize("change, variable", [
-    (dict(origin=None), "ORIGIN"),
-    (dict(origin="https://x.example/path"), "ORIGIN"),
-    (dict(secret_key_file=None), "SECRET_KEY_FILE"),
+    (dict(origin=None), "SPOTIFY_REDIRECT_URI"),
+    (dict(origin="https://x.example/path"), "SPOTIFY_REDIRECT_URI"),
+    (dict(secret_key_file=None), "AUTH_KEY_FILE"),
     (dict(smtp2go_key=None), "SMTP2GO_KEY"),
     (dict(mail_outbox="/tmp/outbox"), "MAIL_OUTBOX"),
     (dict(mail_from=None), "MAIL_FROM"),
@@ -222,4 +225,4 @@ def test_dev_origin_is_plain_http_and_its_cookie_is_not_secure(dev_client):
     response = dev_client.post("/signup", data={"email": "a@example.test",
                                                 "password": "x" * 12, "again": "x" * 12})
     cookie = response.headers["Set-Cookie"]
-    assert cookie.startswith("example_signup=") and "Secure" not in cookie
+    assert cookie.startswith("symr_signup=") and "Secure" not in cookie

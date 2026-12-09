@@ -351,12 +351,26 @@ def test_status_scrobble_flags_follow_the_meta_switch(client, conn):
 
 
 def test_a_cross_origin_v1_write_is_still_refused(client, conn):
-    # source: api-Z1.md §4.2 -- "the reject_cross_origin_writes hook already
-    # covers every non-safe method on every route, v1 included."
+    # source: api-Z1.md §4.2 -- "the origin check already covers every non-safe
+    # method on every route, v1 included" (the gate's, since accounts-AB1.md §4.4).
     make_playlist(conn, "pl-1", "One")
 
     resp = client.patch("/api/v1/playlists/pl-1", json={"excluded": True},
-                        headers={"Sec-Fetch-Site": "cross-site"})
+                        headers={"Origin": "https://evil.example"})
+
+    assert resp.status_code == 403
+    assert conn.execute("SELECT excluded FROM snapshot WHERE playlist_id = 'pl-1'").fetchone()[0] == 0
+
+
+def test_a_v1_write_with_neither_origin_nor_fetch_metadata_is_refused(anon_client, conn):
+    # source: accounts-AB1.md §4.3 -- "a v1 write with neither Origin nor
+    # Sec-Fetch-Site (curl, a script) is now refused 403" (replaces
+    # cross-site-writes §2.4, "neither header passes"). Anonymous on purpose: v1 is
+    # open until AB3, and this is the one thing that still stops a script's write.
+    make_playlist(conn, "pl-1", "One")
+    anon_client.environ_base.pop("HTTP_ORIGIN")
+
+    resp = anon_client.patch("/api/v1/playlists/pl-1", json={"excluded": True})
 
     assert resp.status_code == 403
     assert conn.execute("SELECT excluded FROM snapshot WHERE playlist_id = 'pl-1'").fetchone()[0] == 0

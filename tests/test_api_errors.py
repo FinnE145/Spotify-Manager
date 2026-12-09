@@ -55,19 +55,21 @@ def test_hand_written_already_running_has_exactly_error_and_detail_keys(client, 
     assert body["error"] == "already_running"
 
 
-def test_unauthenticated_api_request_gets_json_401_not_a_redirect(client, monkeypatch):
-    # source: P1-014's Test field -- "An unauthenticated /api/* request gets
-    # JSON 401, not a redirect." This is the P1-014 fix itself: require_login
-    # used to unconditionally redirect regardless of the /api/ prefix.
+def test_an_api_request_with_no_spotify_connection_gets_json_503_not_a_redirect(client, monkeypatch):
+    # source: P1-014's Test field -- "An /api/* request with no connection gets
+    # JSON, not a redirect" -- with accounts-AB1.md §4.5's change: 503
+    # `spotify_not_connected`, no longer 401 `not_authenticated`, since 401 now
+    # means only "not signed in" (the gate's). The client here IS signed in,
+    # which is what tells the two guards apart.
     import app as app_module
 
     monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
 
     resp = client.get("/api/canonical/queue")
 
-    assert resp.status_code == 401
+    assert resp.status_code == 503
     assert resp.content_type.startswith("application/json")
-    assert resp.get_json() == {"error": "not_authenticated", "detail": None}
+    assert resp.get_json() == {"error": "spotify_not_connected", "detail": None}
     assert "Location" not in resp.headers
 
 
@@ -82,7 +84,8 @@ def test_unauthenticated_page_request_still_redirects(client, monkeypatch):
     resp = client.get("/", follow_redirects=False)
 
     assert resp.status_code == 302
-    assert "/login" in resp.headers["Location"]
+    # accounts-AB1.md §4.5: the page redirect goes to the Spotify sign-in now, not /login
+    assert resp.headers["Location"].endswith("/spotify/login")
 
 
 def test_html_error_page_includes_the_query_string_in_the_request_line(client, fake_spotify):

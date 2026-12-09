@@ -8,7 +8,7 @@ import pytest
 from auth import accounts, keys, store
 from auth_helpers import (
     PROD_ORIGIN, code_in, conn, password_step, setup_totp, sign_up, totp_now)
-from conftest import client_for, make_app, prod_settings
+from auth_fixtures import client_for, make_app, prod_settings
 
 
 @pytest.fixture
@@ -301,7 +301,7 @@ def test_a_totp_code_makes_the_sign_in_fresh(signed_up, clock):
     wrong = signed_up.post("/account/fresh", data={"kind": "totp", "code": "000000"})
     assert wrong.status_code == 401
     done = signed_up.post("/account/fresh", data={"kind": "totp", "code": totp_now(secret)})
-    assert done.headers["location"] == "/account"
+    assert done.headers["location"] == "/"  # accounts-AB1.md §3.2: next falls back to "/"
     assert signed_up.get("/account/password").status_code == 200
 
 

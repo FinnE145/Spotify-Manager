@@ -60,11 +60,13 @@ def test_v1_skips_the_login_guard_and_nothing_else_does(client, conn, lapsed):
     assert conn.execute("SELECT excluded FROM snapshot WHERE playlist_id = ?", (pid,)).fetchone()[0] == 1
     assert lapsed == []
 
-    # Everything else is unchanged.
-    assert client.get("/api/snapshot/status").status_code == 401
-    assert client.post("/api/snapshot/stop").status_code == 401
+    # Everything else is unchanged -- except that "no Spotify token" is now a 503
+    # `spotify_not_connected` and a redirect to /spotify/login (accounts-AB1.md §4.5):
+    # 401 means only "not signed in" now.
+    assert client.get("/api/snapshot/status").status_code == 503
+    assert client.post("/api/snapshot/stop").status_code == 503
     page = client.get("/")
-    assert page.status_code == 302 and page.headers["Location"].endswith("/login")
+    assert page.status_code == 302 and page.headers["Location"].endswith("/spotify/login")
 
 
 def test_status_answers_when_the_token_has_lapsed(client, lapsed):

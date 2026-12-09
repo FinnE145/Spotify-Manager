@@ -1,24 +1,26 @@
-"""The cross-origin write check (docs/specs/cross-site-writes.md).
+"""The origin check on every state-changing request (docs/specs/accounts-AB1.md
+§4.4), which replaced docs/specs/cross-site-writes.md's hook.
 
 Every rejection asserts the side effect did not happen, and every pass asserts
 the handler actually ran -- a status code alone cannot tell a working check
-from a missing one (spec, ## Tests). The spy on `roundtrip.start` is the one
-that matters most: that endpoint starts the only job that writes to the real
-Spotify library.
+from a missing one. The spy on `roundtrip.start` is the one that matters most:
+that endpoint starts the only job that writes to the real Spotify library.
+
+The `client` fixture sends the canonical Origin by default, as a browser does
+on a form post, so a test of what happens *without* it removes it first.
 """
 
 import pytest
 
 import app as app_module
+import config
 import generations
 import roundtrip
 import scoring
 
 ROUNDTRIP_START = "/api/roundtrip/start"
-REFUSED_POST = {
-    "error": "cross_origin_request_rejected",
-    "detail": "Cross-origin POST refused: this request did not come from a Symr page.",
-}
+ORIGIN = config.SPOTIFY_CANONICAL_ORIGIN  # http://localhost:45660 under test
+REFUSED = {"error": "forbidden"}
 
 
 @pytest.fixture
@@ -46,245 +48,136 @@ def confirms(monkeypatch):
     return calls
 
 
-def _refused(resp, body=REFUSED_POST):
-    return resp.status_code == 403 and resp.get_json() == body
+def _refused(resp):
+    return resp.status_code == 403 and resp.get_json() == REFUSED
 
 
-# -- §2.2: Sec-Fetch-Site ---------------------------------------------------
+def _without_origin(client):
+    client.environ_base.pop("HTTP_ORIGIN")
+    return client
 
 
-def test_cross_site_post_is_refused_and_starts_nothing(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.2 + §2.5 -- cross-site is
-    # refused with the one JSON error shape, and the job is never started.
-    resp = client.post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": "cross-site"})
-
-    assert _refused(resp)
-    assert starts == []
+# -- Origin, when present, must equal the configured origin exactly --------------
 
 
-def test_same_site_post_is_refused_too(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.2 -- "and same-site": another
-    # *.fmje.dev host is a different origin. A "reject only cross-site"
-    # implementation passes this one.
-    resp = client.post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": "same-site"})
-
-    assert _refused(resp)
-    assert starts == []
-
-
-@pytest.mark.parametrize("value", ["same-origin", "none"])
-def test_same_origin_and_user_initiated_posts_pass(client, starts, value):
-    # source: docs/specs/cross-site-writes.md §2.2 -- only same-origin and none
-    # pass; the handler must actually run.
-    resp = client.post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": value})
+def test_the_configured_origin_passes_and_the_handler_runs(client, starts):
+    # source: accounts-AB1.md §4.4 -- "Origin, when present, must equal the
+    # configured origin exactly". The handler must actually run.
+    resp = client.post(ROUNDTRIP_START, headers={"Origin": ORIGIN})
 
     assert resp.get_json() == {"started": True}
     assert starts == [{"reconcile_only": False}]
 
 
-def test_sec_fetch_site_decides_alone_even_beside_a_foreign_origin(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.2 -- "when present, decides
-    # alone". An implementation that consults Origin whenever it is present
-    # refuses this.
+def test_the_right_host_with_the_wrong_scheme_is_refused(client, starts):
+    # source: accounts-AB1.md §4.4 / Tests -- "with the right host but the wrong
+    # scheme is refused" (replaces cross-site-writes §2.3's scheme-blind match,
+    # which passed this). Derived from the configured origin, so a change of
+    # SPOTIFY_REDIRECT_URI's scheme keeps this test meaning the same thing.
+    other_scheme = "https://" + ORIGIN.split("://")[1]
+    resp = client.post(ROUNDTRIP_START, headers={"Origin": other_scheme})
+
+    assert _refused(resp)
+    assert starts == []
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        # A sibling under the same registrable domain is still another origin.
+        "https://other.fmje.dev",
+        # The same host on another port.
+        "http://localhost:8080",
+        "null",
+        # Does not parse at all: a 403, never a 500.
+        "http://[::1",
+    ],
+)
+def test_any_other_origin_is_refused(client, starts, origin):
+    # source: accounts-AB1.md §4.4 -- anything but the configured origin
+    resp = client.post(ROUNDTRIP_START, headers={"Origin": origin})
+
+    assert _refused(resp)
+    assert starts == []
+
+
+def test_a_foreign_origin_is_refused_whatever_sec_fetch_site_says(client, starts):
+    # source: accounts-AB1.md §4.4 -- when Origin is present it decides alone
+    # (cross-site-writes §2.2's "Sec-Fetch-Site decides alone" is replaced). An
+    # implementation that lets same-origin Fetch Metadata win passes this.
     resp = client.post(
         ROUNDTRIP_START,
-        base_url="http://symr.fmje.dev",
         headers={"Sec-Fetch-Site": "same-origin", "Origin": "https://evil.example"},
     )
 
+    assert _refused(resp)
+    assert starts == []
+
+
+# -- With no Origin, only Sec-Fetch-Site: same-origin passes ----------------------
+
+
+def test_same_origin_fetch_metadata_passes_without_an_origin(client, starts):
+    # source: accounts-AB1.md §4.4 / Tests -- "same-origin passes"
+    resp = _without_origin(client).post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": "same-origin"})
+
     assert resp.get_json() == {"started": True}
     assert starts == [{"reconcile_only": False}]
+
+
+@pytest.mark.parametrize("value", ["none", "same-site", "cross-site", ""])
+def test_any_other_fetch_metadata_is_refused_without_an_origin(client, starts, value):
+    # source: accounts-AB1.md §4.4 / Tests -- "`Sec-Fetch-Site: none` is
+    # refused" (replaces cross-site-writes §2.2, which passed it); same-site and
+    # an empty header are refused too.
+    resp = _without_origin(client).post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": value})
+
+    assert _refused(resp)
+    assert starts == []
+
+
+def test_neither_header_is_refused(client, starts):
+    # source: accounts-AB1.md §4.3 / §4.4 -- "neither header no longer passes"
+    # (replaces cross-site-writes §2.4): curl or a script is not a browser page.
+    resp = _without_origin(client).post(ROUNDTRIP_START)
+
+    assert _refused(resp)
+    assert starts == []
 
 
 def test_a_cross_site_delete_leaves_the_row_in_place(client, conn):
-    # source: docs/specs/cross-site-writes.md §2.1 -- everything but GET/HEAD/
-    # OPTIONS is checked, not just POST. An implementation guarding only POST
-    # lets this DELETE through.
+    # source: accounts-AB1.md §4.4 -- everything but GET/HEAD/OPTIONS is
+    # checked, not just POST. An implementation guarding only POST lets this
+    # DELETE through.
     label_id = client.post("/api/label", json={"text": "keep me", "x": 1, "y": 2}).get_json()["id"]
 
-    resp = client.delete(f"/api/label/{label_id}", headers={"Sec-Fetch-Site": "cross-site"})
+    resp = client.delete(f"/api/label/{label_id}", headers={"Origin": "https://evil.example"})
 
-    assert _refused(resp, {
-        "error": "cross_origin_request_rejected",
-        "detail": "Cross-origin DELETE refused: this request did not come from a Symr page.",
-    })
+    assert _refused(resp)
     assert conn.execute("SELECT text FROM label WHERE id = ?", (label_id,)).fetchone()[0] == "keep me"
 
 
-# -- §2.3: the Origin fallback ------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "base_url, origin",
-    [
-        # Caddy terminates TLS: the browser says https, this process sees http.
-        ("http://symr.fmje.dev", "https://symr.fmje.dev"),
-        # The laptop dev loop.
-        ("http://127.0.0.1:45660", "http://127.0.0.1:45660"),
-    ],
-)
-def test_an_origin_matching_host_and_port_passes_whatever_its_scheme(
-    client, starts, base_url, origin
-):
-    # source: docs/specs/cross-site-writes.md §2.3 -- host-and-port against
-    # Host, "the scheme is never compared". A scheme-sensitive comparison
-    # refuses the first case, i.e. every write in production.
-    resp = client.post(ROUNDTRIP_START, base_url=base_url, headers={"Origin": origin})
-
-    assert resp.get_json() == {"started": True}
-    assert starts == [{"reconcile_only": False}]
-
-
-@pytest.mark.parametrize(
-    "base_url, origin",
-    [
-        ("http://symr.fmje.dev", "https://evil.example"),
-        # A sibling under the same registrable domain is still another origin.
-        ("http://symr.fmje.dev", "https://other.fmje.dev"),
-    ],
-)
-def test_an_origin_on_another_host_is_refused(client, starts, base_url, origin):
-    # source: docs/specs/cross-site-writes.md §2.3 -- "a different host" is
-    # refused.
-    resp = client.post(ROUNDTRIP_START, base_url=base_url, headers={"Origin": origin})
-
-    assert _refused(resp)
-    assert starts == []
-
-
-def test_an_origin_on_the_same_host_but_another_port_is_refused(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.3 -- "the same host on a
-    # different port". A hostname-only comparison passes this one.
-    resp = client.post(
-        ROUNDTRIP_START,
-        base_url="http://127.0.0.1:45660",
-        headers={"Origin": "http://127.0.0.1:8080"},
-    )
-
-    assert _refused(resp)
-    assert starts == []
-
-
-def test_a_null_origin_is_refused(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.3 -- `Origin: null` (a
-    # sandboxed iframe, a data: URL) is refused.
-    resp = client.post(ROUNDTRIP_START, headers={"Origin": "null"})
-
-    assert _refused(resp)
-    assert starts == []
-
-
-def test_a_null_origin_is_refused_even_when_werkzeug_reports_no_host(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.3 -- `Origin: null` is
-    # refused. Werkzeug reports a Host with invalid characters (or none at
-    # all) as "", and null's netloc is "" too, so a bare equality test passes
-    # this one.
-    resp = client.post(ROUNDTRIP_START, base_url="http://bad host", headers={"Origin": "null"})
-
-    assert _refused(resp)
-    assert starts == []
-
-
-def test_the_origin_host_comparison_ignores_case(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.3 -- netloc against Host,
-    # "compared case-insensitively". A case-sensitive comparison refuses this.
-    resp = client.post(
-        ROUNDTRIP_START,
-        base_url="http://symr.fmje.dev",
-        headers={"Origin": "https://SYMR.fmje.dev"},
-    )
-
-    assert resp.get_json() == {"started": True}
-    assert starts == [{"reconcile_only": False}]
-
-
-def test_an_empty_sec_fetch_site_falls_through_to_origin(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.2 -- "a present-but-empty
-    # header counts as absent and falls through to §2.3". Testing presence
-    # rather than emptiness refuses this matching-Origin request.
-    resp = client.post(
-        ROUNDTRIP_START,
-        base_url="http://symr.fmje.dev",
-        headers={"Sec-Fetch-Site": "", "Origin": "https://symr.fmje.dev"},
-    )
-
-    assert resp.get_json() == {"started": True}
-    assert starts == [{"reconcile_only": False}]
-
-
-def test_an_unparseable_origin_is_refused_not_a_500(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.3 -- "an Origin that does not
-    # parse at all (a 403, not a 500)". urlsplit raises on an unclosed IPv6
-    # bracket, which unguarded would reach the generic 500 handler.
-    resp = client.post(ROUNDTRIP_START, headers={"Origin": "http://[::1"})
-
-    assert _refused(resp)
-    assert starts == []
-
-
-# -- §2.4 / §2.1: what passes unchecked --------------------------------------
-
-
-def test_a_post_with_neither_header_passes(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.4 -- no Sec-Fetch-Site and no
-    # Origin is not a browser acting for another page. Also what keeps
-    # test_routes.py's sweep green, since the test client sends neither.
-    resp = client.post(ROUNDTRIP_START)
-
-    assert resp.get_json() == {"started": True}
-    assert starts == [{"reconcile_only": False}]
-
-
-def test_a_cross_site_get_passes(client):
-    # source: docs/specs/cross-site-writes.md §2.1 -- safe methods always pass.
-    # An implementation checking every method refuses this with the error body,
-    # which has no status fields in it.
-    resp = client.get("/api/roundtrip/status", headers={"Sec-Fetch-Site": "cross-site"})
-
-    assert resp.status_code == 200
-    assert resp.get_json()["active_job"] is None
-
-
-def test_cross_site_head_and_options_pass(client, starts):
-    # source: docs/specs/cross-site-writes.md §2.1 -- HEAD and OPTIONS are safe
-    # methods too. OPTIONS is Flask's automatic answer, whose Allow header an
-    # error response would not carry; neither may reach the handler.
-    head = client.head("/api/roundtrip/status", headers={"Sec-Fetch-Site": "cross-site"})
-    options = client.options(ROUNDTRIP_START, headers={"Sec-Fetch-Site": "cross-site"})
-
-    assert head.status_code == 200
-    assert options.status_code == 200
-    assert "POST" in options.headers["Allow"]
-    assert starts == []
-
-
-# -- §2.5: the page shape -----------------------------------------------------
-
-
-def test_a_cross_site_form_post_gets_the_html_error_page(client, confirms):
-    # source: docs/specs/cross-site-writes.md §2.5 -- a non-/api/ path gets
-    # error.html, not JSON, and the generation is never confirmed.
+def test_a_cross_site_form_post_is_refused_and_confirms_nothing(client, confirms):
+    # source: accounts-AB1.md §4.4 -- the gate answers 403 for a page's form
+    # post too (JSON: the gate has no error page), and the generation is never confirmed.
     resp = client.post(
         "/dev/generations/confirm",
         data={"playlist_id": "p1", "decision": "yes", "return_to": "dev_generations"},
-        headers={"Sec-Fetch-Site": "cross-site"},
+        headers={"Origin": "https://evil.example"},
     )
 
-    html = resp.get_data(as_text=True)
-    assert resp.status_code == 403
-    assert resp.mimetype == "text/html"
-    assert "403 Forbidden" in html
-    assert "Cross-origin POST refused: this request did not come from a Symr page." in html
+    assert _refused(resp)
     assert confirms == []
 
 
 def test_a_same_origin_form_post_still_confirms(client, confirms):
-    # source: docs/specs/cross-site-writes.md §2.2 -- the plain HTML form POST
-    # from Symr's own page must keep working.
+    # source: accounts-AB1.md §4.4 -- the plain HTML form POST from Symr's own
+    # page must keep working.
     resp = client.post(
         "/dev/generations/confirm",
         data={"playlist_id": "p1", "decision": "yes", "return_to": "dev_generations"},
-        headers={"Sec-Fetch-Site": "same-origin"},
+        headers={"Origin": ORIGIN},
     )
 
     assert resp.status_code == 302
@@ -292,17 +185,51 @@ def test_a_same_origin_form_post_still_confirms(client, confirms):
     assert confirms == ["p1"]
 
 
-# -- §4: where the hook sits --------------------------------------------------
+# -- What is not checked, and who is ----------------------------------------------
 
 
-def test_a_refused_request_never_reaches_the_login_guard_or_the_score_backstop(
+def test_cross_site_reads_pass(client, starts):
+    # source: accounts-AB1.md §4.4 -- GET, HEAD and OPTIONS are never refused.
+    # An implementation checking every method refuses these.
+    got = client.get("/api/roundtrip/status", headers={"Sec-Fetch-Site": "cross-site"})
+    head = client.head("/api/roundtrip/status", headers={"Origin": "https://evil.example"})
+    options = client.options(ROUNDTRIP_START, headers={"Origin": "https://evil.example"})
+
+    assert got.status_code == 200 and got.get_json()["active_job"] is None
+    assert head.status_code == 200
+    assert options.status_code == 200
+    assert "POST" in options.headers["Allow"]
+    assert starts == []
+
+
+def test_a_signed_out_browser_is_refused_too(anon_client):
+    # source: accounts-AB1.md §4.4 -- the check covers a write "signed in or not"
+    # (sign-in CSRF): a foreign page may not post a sign-in either.
+    resp = anon_client.post(
+        "/login", data={"email": "a@b.cd", "password": "x"}, headers={"Origin": "https://evil.example"}
+    )
+
+    assert _refused(resp)
+
+
+@pytest.mark.parametrize("path", ["/api/no-such-route", "/api/roundtrip/status"])
+def test_a_cross_site_write_to_no_route_or_a_get_only_route_is_403(client, path):
+    # source: accounts-AB1.md §4.1 -- the gate runs before routing raises its
+    # 404/405, so a cross-site write is a 403 whatever it targets. An
+    # implementation skipping requests with no matched endpoint answers 404 / 405.
+    resp = client.post(path, headers={"Origin": "https://evil.example"})
+
+    assert _refused(resp)
+
+
+def test_a_refused_request_never_reaches_the_spotify_guard_or_the_score_backstop(
     client, starts, monkeypatch
 ):
-    # source: docs/specs/cross-site-writes.md §4 -- the check runs before
-    # require_login (whose get_spotify_client() can fire a token-refresh POST)
-    # and before refresh_scores (ensure_fresh can enqueue a recompute). With
-    # the hook placed after either, the matching spy records a call -- and
-    # with no token, the login guard would answer 401 instead of 403.
+    # source: accounts-AB1.md §5 -- "Nothing reaches Spotify for a request nobody
+    # signed in for": the gate runs before require_spotify (whose
+    # get_spotify_client() can fire a token-refresh POST) and before
+    # refresh_scores (ensure_fresh can enqueue a recompute). With the gate placed
+    # after either, the matching spy records a call.
     client_calls, fresh_calls = [], []
 
     def _no_token():
@@ -312,7 +239,7 @@ def test_a_refused_request_never_reaches_the_login_guard_or_the_score_backstop(
     monkeypatch.setattr(app_module, "get_spotify_client", _no_token)
     monkeypatch.setattr(scoring, "ensure_fresh", lambda: fresh_calls.append(True))
 
-    resp = client.post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": "cross-site"})
+    resp = client.post(ROUNDTRIP_START, headers={"Origin": "https://evil.example"})
 
     assert _refused(resp)
     assert client_calls == []
@@ -320,12 +247,8 @@ def test_a_refused_request_never_reaches_the_login_guard_or_the_score_backstop(
     assert starts == []
 
 
-@pytest.mark.parametrize("path", ["/api/no-such-route", "/api/roundtrip/status"])
-def test_a_cross_site_write_to_no_route_or_a_get_only_route_is_403(client, path):
-    # source: docs/specs/cross-site-writes.md §4 -- the hook runs before URL
-    # dispatch raises its 404/405, so a cross-site write is a 403 whatever it
-    # targets. An implementation skipping requests with no matched endpoint
-    # answers 404 / 405 here.
-    resp = client.post(path, headers={"Sec-Fetch-Site": "cross-site"})
-
-    assert _refused(resp)
+def test_the_auth_origin_is_the_spotify_canonical_origin(app):
+    # source: accounts-AB1.md D9 -- the origin is derived from SPOTIFY_REDIRECT_URI,
+    # not a second setting, so changing one changes what the origin check accepts.
+    assert app.extensions["auth"].origin == config.SPOTIFY_CANONICAL_ORIGIN
+    assert config.SPOTIFY_CANONICAL_ORIGIN == "http://localhost:45660"

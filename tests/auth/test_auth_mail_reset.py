@@ -8,7 +8,7 @@ from auth import accounts, mail, reset, store
 from auth_helpers import (
     EMAIL, PASSWORD, PROD_ORIGIN, code_in, conn, link_token, outbox_mails, password_step,
     setup_totp, sign_up)
-from conftest import client_for, make_app, prod_settings
+from auth_fixtures import client_for, make_app, prod_settings
 
 
 def test_a_200_that_failed_is_a_failure_and_the_page_says_so(prod_client, mailbox, caplog):
@@ -45,7 +45,7 @@ def test_dev_writes_mail_to_the_outbox_and_sends_none(dev_client, tmp_path):
     # source: CLAUDE.md Auth and public pages -- "Dev writes mail as files to an outbox ... and never sends real mail"
     dev_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     [(to, subject, body)] = outbox_mails(tmp_path / "outbox")
-    assert (to, subject) == (EMAIL, "Example code") and code_in(body)
+    assert (to, subject) == (EMAIL, "Symr code") and code_in(body)
     [path] = list((tmp_path / "outbox").iterdir())
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
@@ -56,8 +56,8 @@ def test_each_security_event_mails(prod_client, mailbox, clock):
     setup_totp(prod_client)
     body = mailbox.last_body()
     assert body.startswith("An authenticator app was set up at 2026-12-08 07:00 EST.")
-    assert body.endswith("If this wasn't you, reset your password and contact the site's owner.")
-    assert mailbox.subjects()[-1] == "Example security"
+    assert body.endswith("If this wasn't you, reset your password from the sign-in page, then tell Finn.")
+    assert mailbox.subjects()[-1] == "Symr security"
 
 
 def test_a_failed_security_email_is_shown(prod_client, mailbox):
@@ -89,7 +89,7 @@ def test_forgot_answers_the_same_for_every_address(prod_app, prod_client, mailbo
     assert len(mailbox.sent) == before + 1
     a, b = _forgot(stranger), _forgot(stranger, "nobody@example.test")
     assert (a.status_code, a.text) == (b.status_code, b.text)
-    assert mailbox.subjects()[-1] == "Example password reset"
+    assert mailbox.subjects()[-1] == "Symr password reset"
     assert mailbox.to("nobody@example.test") == []
 
 
@@ -148,7 +148,7 @@ def test_forgot_links_count_against_the_mail_cap(prod_client, mailbox):
     sign_up(prod_client, mailbox)
     for _ in range(10):
         _forgot(prod_client)
-    links = [m for m in mailbox.to(EMAIL) if m["subject"] == "Example password reset"]
+    links = [m for m in mailbox.to(EMAIL) if m["subject"] == "Symr password reset"]
     assert len(links) == accounts.SENDS_PER_ADDRESS_HOUR - 1
 
 
