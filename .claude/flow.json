@@ -7,7 +7,8 @@
     "frontend",
     "protected-data",
     "fe-pro",
-    "docker-fe-pro"
+    "docker-fe-pro",
+    "flow-auth"
   ],
-  "updated": "2026-12-08"
+  "updated": "2026-12-09"
 }

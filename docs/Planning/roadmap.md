@@ -10,13 +10,13 @@
 
 ## Spec index
 
-What each of the 29 indexed specs in `docs/specs/` actually covers, and the code it's
+What each of the 30 indexed specs in `docs/specs/` actually covers, and the code it's
 authoritative for — built during P1 (`docs/codebase-health/P1_spec_audit.md`) after tracing a
 cross-module question (which spec introduced `jobs.py`'s single-lock design?) through four
 files before landing on the answer. This table exists so that question, and ones like it, are
 a lookup from now on rather than a re-derivation. `codebase-health-P.md` itself isn't in the
-29 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
-is why `docs/specs/` holds 30 files against 29 rows.
+30 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
+is why `docs/specs/` holds 31 files against 30 rows.
 
 **Every new spec gets a row here as it is written**, with `no` in the P1 column — that step
 postdates the audit. `mutation-sweep-S.md` was missed when it landed and is added back below;
@@ -57,6 +57,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
+| `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
 
 ---
 
@@ -189,7 +190,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
                            DONE            DONE       DONE
   ──► Q (host on fe-pro) ──► O (request budgets) ──► R (scrobbling) ──► S (mutation sweep) ──► T (small fixes)
       DONE                                           DONE               DONE                   DONE
-  ──► L (search) ──► L2 (search ranking, round two) ──► F/G
+  ──► L (search) ──► L2 (search ranking, round two) ──► F/G (now F, G and G2, below)
       DONE               DONE
 
   ──► W (UI clean-up: adopt a CSS framework — V's site writing clean-up folded in) ✅
@@ -200,7 +201,9 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens)
   ──► AE (Symr for everyone — settings, feature flags, automation)
   ──► AF (dev mode + the admin portal)
-  ──► F/G (listening stats + the visual stats pages — Wrapped-style, charts, covers)
+  ──► F (listening stats data — the totals, top lists and rollups G draws)
+  ──► G (the visual stats pages over F's data — Wrapped-style, charts, covers — plus the site-wide UI: navbar, shell)
+  ──► G2 (UI clean-up of what isn't stats — canvas, dev pages, … — setting the tone AD's walkthrough follows)
   ──► AD (onboarding — setup guides + a walkthrough of the site)
   ──► AH (legal pages — privacy policy, cookies, terms; written and linked)
   ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
@@ -302,11 +305,20 @@ what they show should be settled before anyone sees it. AD moves with them becau
 the pages F/G builds; written before F/G it would describe a site about to change. AB4 is now the
 last step before release.
 
+**F/G is three steps, F, G and G2 — Finn's call, 2026-12-09, during AB1's plan.** F/G had never
+said which half was which. **F** is the data: the totals, top lists, rollups and measures (such as
+"winning clearly") that the stats pages need. **G** is a blanket UI step: the stats pages and charts
+over F's data, and the site-wide UI around them (the navbar, the page shell), which most of the site
+will need redoing for anyway — AB1's account menu goes into today's navbar knowing G redoes it.
+**G2** is the UI clean-up of what isn't stats (the canvas page, the dev pages, and the like), and is
+where the site's tone for AD's walkthrough is set: G2 designs with that walkthrough in mind, and AD
+still writes it. The order is AF ──► F ──► G ──► G2 ──► AD.
+
 **AH sits between AD and AB4 — Finn's call, 2026-12-08.** Nobody outside Finn signs up before
 AB4, and nobody should be able to sign up without a privacy policy and terms to agree to.
 
 **AG sits after AA, some time after release — Finn's call, 2026-12-08.** Nothing about going public
-needs it; it needs AB1's email sender and F/G's stats to exist first.
+needs it; it needs AB1's email sender and F's stats to exist first.
 
 **Labels after Z are two letters: AA, AB, …** (Finn's call, 2026-09-29, when Z ran out). They are
 labels, not an order, like every letter above: AB, authentication, sits **before** AA, the MCP
@@ -593,11 +605,22 @@ an end-of-run line that says what the run captured rather than implying a total 
 has ever recorded, and it is deliberately kept for failed runs too — it is the only
 evidence of where the ceiling actually sits.
 
-## F / G — listening stats and the visual stats pages
+## F / G / G2 — listening stats, the stats pages, and the UI clean-up
 
-**Not specced.** Own `/flow plan` session, after **AF** and before **AD** and **AB4** — moved up
-2026-12-08, Finn's call, so the site is finished when it goes public and what it shows is decided
-before anyone else sees it. (Before that it was deferred: the full inventory is carried in
+**Not specced.** Three steps, each its own `/flow plan` session, in the order F ──► G ──► G2, after
+**AF** and before **AD** and **AB4** — moved up 2026-12-08, Finn's call, so the site is finished
+when it goes public and what it shows is decided before anyone else sees it. Split three ways
+2026-12-09, Finn's call (the ordering notes above say why):
+
+- **F — the data.** Everything below that is a number or a ranking: the period totals, the top
+  lists per period, the score rankings, "winning clearly", and whatever rollups G's charts draw.
+  No pages beyond what verifying it needs.
+- **G — the stats pages, and the site-wide UI.** The visual pages and charts over F's data, as the
+  brainstorm below describes, plus the site's shell around them: the navbar (AB1's account menu
+  included) and the page layout most of the site will need redoing for.
+- **G2 — the UI clean-up of what isn't stats.** The canvas page, the dev pages (whatever AF leaves
+  of them) and the like, brought into G's look. **G2 sets the tone AD's walkthrough follows**:
+  designed with that walkthrough in mind; AD still writes it. (Before that it was deferred: the full inventory is carried in
 `feature_ideas.md` under *Listening analytics*, and G waited on the Power BI prototype step and the
 still-open charting-library choice — whether either gate still stands is this step's to decide.)
 
@@ -635,8 +658,8 @@ still-open charting-library choice — whether either gate still stands is this 
 
 **For the plan session to settle:** the charting library (CLAUDE.md: never assume one); how a cover's
 accent colour is obtained (Spotify's image CDN and any outbound fetch — page renders must not depend
-on `fe-pro` reaching the internet, W §2); how "winning clearly" is measured; whether F and G are one
-step or two; and whether Y moves ahead of it.
+on `fe-pro` reaching the internet, W §2); how "winning clearly" is measured (F's); and whether Y
+moves ahead of them. Whether F and G are one step or two is settled: three, above.
 
 **Adoption stagger belongs here, not in scoring.** Moved out of B during B's planning. Distinct add-days ÷ tracks per artist — did an artist arrive gradually or as one discography dump? The original analysis found bulk-added artists survive slightly worse: real, but small. The reason it can't go anywhere near H is that it exists to **discover a mechanism** that drives liking and souring — so feeding it into a score would make the score predict itself. As a descriptive report about how listening actually works, it's interesting; as a scoring input, it's circular.
 
@@ -1669,7 +1692,7 @@ for the eventual `/flow plan` session, not decided here.
 
 ## AB — Accounts and real authentication (split into AB1–AB4)
 
-**Not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
+**AB1 specced (`docs/specs/accounts-AB1.md`); AB2–AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
 must be reachable from claude.ai, whose connectors call from Anthropic's servers. That means a URL
 reachable from outside the tailnet, which is exactly Q §12's tripwire: *"real authentication becomes
 a prerequisite, not a follow-up, and it becomes its own roadmap step."* This is that step.
@@ -1687,8 +1710,8 @@ time. That is four pieces of work of very different sizes, so it is four steps, 
 - **AB4** — go public: exposure, invite-only sign-up, hardening. **Last, by construction** — anything
   reachable from outside before AB2 has separated the data would show every account Finn's library.
 
-Between AB3 and AB4 come **AE** and **AF** (generalising Symr's Finn-specific setup), **F/G** (the
-stats pages) and **AD** (onboarding), which finish the "ready for someone who isn't Finn" work; see
+Between AB3 and AB4 come **AE** and **AF** (generalising Symr's Finn-specific setup), **F**, **G**
+and **G2** (the stats data, the stats pages and the site's UI) and **AD** (onboarding), which finish the "ready for someone who isn't Finn" work; see
 their sections.
 
 What all four inherit:
@@ -1706,6 +1729,8 @@ What all four inherit:
   reshaped as a framework-free core plus a Flask layer, with its tests. AB1's plan session adds the
   module (Finn's call, 2026-12-08: not before, since its CLAUDE.md section states rules that aren't
   true of Symr until AB1 lands) and copies `files/` in once; from then on it is Symr's own code.
+  **Done 2026-12-09** on `feat/accounts-AB`: `auth/` and `tests/auth/`, byte-identical to flow's
+  `files/` at `6c75f4e`, in their own commit.
   **Use it as a reference, not a drop-in:** change it to fit Symr rather than writing translation
   layers around it. Lessons learned about it go in `.claude/flow/for-harvest.md` for flow's copy,
   and anything Symr adds that other projects could use (a permission model, API keys for AB3, an
@@ -1717,6 +1742,12 @@ What all four inherit:
   laptop's). Back up first, per `SERVER.md`.
 
 ### AB1 — Accounts and login
+
+**Specced 2026-12-09 → `docs/specs/accounts-AB1.md`** (on `feat/accounts-AB`). Settled there:
+**a second account is impossible**, not merely empty — flow-auth's `owner` sign-up mode, which
+closes sign-up once Finn's account exists, and startup refuses any other mode until AB2; v1 stays
+open without a sign-in until AB3; sign-ins last 40 days; the auth tables live in their own
+`auth.db`.
 
 The Switchyard port: accounts, sign-up and sign-in, passkeys, email notifications, 2FA codes, and
 the fresh-auth gate ("sign in again before something sensitive"). Browser sessions only — machine
@@ -1798,7 +1829,8 @@ The Switchyard machine-token port, for v1: create a key from the UI, permission 
 revoking, and the fresh-auth gate on creating one. A key acts as its account and sees only that
 account's library.
 
-- **v1 stops being exempt from login.** Z1 §4.1 exempts the whole Blueprint from the login guard
+- **v1 stops being exempt from login.** AB1 left `/api/v1/` on the gate's allowlist in
+  `auth/gate.py` (AB1 D2, so desk-music kept working); removing it is this step. Z1 §4.1 exempts the whole Blueprint from the login guard
   (keyed on `request.blueprint == "api"`, before `get_spotify_client()` can spend a token refresh);
   that exemption becomes "requires a valid key", and the ordering reason still applies — an
   unauthenticated v1 request must be refused before anything can spend a Spotify request.
@@ -1825,6 +1857,9 @@ What becomes reachable from outside the tailnet, and how — read against Q §3.
   still count (failed-attempt throttling) keeps the least it can and says so in AH's privacy policy.
 - **Shape of the exposure:** Caddy on a public interface, Tailscale Funnel (which Q §3.1 rules out
   *today* precisely because nothing authenticates), or something else.
+- **Passkeys are bound to their domain.** Any added on `symr.fmje.dev` (from AB1 on) stop working
+  after the move to `symr.ca` and are added again; password plus a code keeps working through it.
+- **Invite codes replace AB1's `owner` sign-up mode**, which AB1 made the only mode startup accepts.
 - **Hardening that only matters once it's public:** limiting repeated login and 2FA attempts, and
   whatever else Switchyard does at its edge.
 - **Q §12's tripwire sentence** still names "a public hostname, a reverse proxy" as triggers, wording
@@ -1880,7 +1915,7 @@ obvious places to look.
 
 ## AD — Onboarding
 
-**Not specced.** Own `/flow plan` session, after **F/G** and before **AB4** (moved ahead of AB4
+**Not specced.** Own `/flow plan` session, after **G2** and before **AB4** (moved ahead of AB4
 2026-12-08, Finn's call). Added 2026-12-08, Finn's call: the guides
 that make Symr usable by someone who has never seen it.
 
@@ -1890,7 +1925,8 @@ that make Symr usable by someone who has never seen it.
   playlist and entering it; and whatever else AB2/AE leave as a per-account setting.
 - **A walkthrough of the site:** what each page does, what to click, and in what order on day one —
   including what dev mode (AF) shows.
-- **Placed after AF and F/G** because it documents the pages and settings AE, AF and F/G settle;
+- **Placed after AF, F, G and G2** because it documents the pages and settings AE, AF, F, G and G2
+  settle (G2 sets the tone the walkthrough follows);
   written before them it would describe a site that is about to change. It comes before AB4 so the
   site is documented on the day it goes public.
 
@@ -1932,7 +1968,7 @@ Finn's call: weekly or monthly listening reports emailed to each person who opts
 
 - **Opt-in, per account** — off unless the account turns it on; weekly vs monthly is the account's
   choice (or both — decided here).
-- **Builds on F/G's stats** — the report is a summary of what the stats pages already compute, not a
+- **Builds on F's stats** — the report is a summary of what the stats pages already compute, not a
   second way of computing it.
 - **Needs AB1's email sender**, and is the first thing Symr would send on a schedule with nobody
   watching.
