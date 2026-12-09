@@ -1,6 +1,13 @@
 {
-  "template": "1b7ece2",
+  "template": "6c75f4e",
   "mode": "full",
-  "modules": ["python", "dev-server", "frontend", "protected-data", "fe-pro", "docker-fe-pro"],
+  "modules": [
+    "python",
+    "dev-server",
+    "frontend",
+    "protected-data",
+    "fe-pro",
+    "docker-fe-pro"
+  ],
   "updated": "2026-12-08"
 }

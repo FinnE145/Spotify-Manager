@@ -10,13 +10,13 @@
 
 ## Spec index
 
-What each of the 27 indexed specs in `docs/specs/` actually covers, and the code it's
+What each of the 29 indexed specs in `docs/specs/` actually covers, and the code it's
 authoritative for — built during P1 (`docs/codebase-health/P1_spec_audit.md`) after tracing a
 cross-module question (which spec introduced `jobs.py`'s single-lock design?) through four
 files before landing on the answer. This table exists so that question, and ones like it, are
 a lookup from now on rather than a re-derivation. `codebase-health-P.md` itself isn't in the
-27 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
-is why `docs/specs/` holds 28 files against 27 rows.
+29 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
+is why `docs/specs/` holds 30 files against 29 rows.
 
 **Every new spec gets a row here as it is written**, with `no` in the P1 column — that step
 postdates the audit. `mutation-sweep-S.md` was missed when it landed and is added back below;
@@ -42,6 +42,8 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `generations-B.md` | The `generation` table, tenure derivation, confirm-on-pull for new versions | `generations.py` | B | no |
 | `entity-pages-K.md` | Unified song/version/recording/release/track/album/artist/playlist entity pages | `entities.py`, `app.py` entity routes, `templates/entity_*.html` | K | no |
 | `scoring-H.md` | The one materialized score (version tier), query-time aggregation for everything else | `scoring.py` | H | no |
+| `recent-horizon-scale.md` | Fix to H §7: the 90-day `recent` horizon's own half-values, and tenure as a share of the window's generations. **H stays authoritative** for everything else | `scoring.py` | H (fix) | no |
+| `artist-best-k.md` | Change to H §5: an artist is scored on its best `ARTIST_BEST_K` versions, zero-padded to K. **H stays authoritative** for everything else | `scoring.py` | H (change) | no |
 | `partial-pulls-J.md` | Resumable/partial playlist pulls (derived work list, no cursor); the API request log | `snapshot.py` (pull logic), `api_log.py` | J | partial — see P1-004, P1-005 |
 | `grouping-fixes-backfill-M.md` | Three review-UI bugs (M1/M1b/M1c) + the album-tracklist backfill job | `canonical.py`, `backfill.py`, `entities.py` | M | no |
 | `async-recompute-N.md` | Moves `scoring.recompute()` off the request path for queue-driven writes | `scoring.py` (worker/backstop) | N | no |
@@ -1694,10 +1696,16 @@ What all four inherit:
   with no fallback, and the cross-site write check (`docs/specs/cross-site-writes.md`).
 - **401 is reserved for this step.** Z1 deliberately answers a lapsed *server-side* Spotify sign-in
   with 503, not 401 (`api-Z1.md` §4.4), so that 401 can mean "your credentials are wrong" here.
-- **Switchyard is the reference implementation**, Finn's other project, where this auth is already
-  being tested: passkeys, logins, email notifications, 2FA codes, machine-token generation with
-  permission rules, revoking, and a fresh-auth gate. It runs on `fe-pro` as `/srv/stacks/switchyard`;
-  its source is **not** on the laptop, so AB1's plan session starts by finding it. Port, don't
+- **The flow skill's `flow-auth` module is the reference implementation** (`modules/flow-auth/` in
+  `~/.claude/skills/flow`): its `files/` is switchyard's step O auth (passkeys, logins, email
+  notifications, 2FA codes, machine tokens with permission rules, revoking, a fresh-auth gate)
+  reshaped as a framework-free core plus a Flask layer, with its tests. AB1's plan session adds the
+  module (Finn's call, 2026-12-08: not before, since its CLAUDE.md section states rules that aren't
+  true of Symr until AB1 lands) and copies `files/` in once; from then on it is Symr's own code.
+  **Use it as a reference, not a drop-in:** change it to fit Symr rather than writing translation
+  layers around it. Lessons learned about it go in `.claude/flow/for-harvest.md` for flow's copy,
+  and anything Symr adds that other projects could use (a permission model, API keys for AB3, an
+  OAuth client kind for AA) goes back as a contributed example. Don't
   reinvent — but security is the exception to KISS (`CLAUDE.md`), so whatever is ported is read
   and understood, not copied blind.
 - **Finn's existing library becomes Finn's account.** Nothing in `symr.db` may be lost or

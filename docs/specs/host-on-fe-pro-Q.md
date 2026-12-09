@@ -467,6 +467,8 @@ already there.
 
 ### 7.4 The off-machine copy
 
+**Retired 2026-12-08** (Finn's call, when the main checkout moved to fe-pro): `deploy.sh` now runs on the box and pulls no copy; the nightly backup on the other drive (§7.2) is the only one. Below is what shipped in Q.
+
 Both drives are in one box, so §7.2 covers drive failure but not fire, theft or total loss.
 
 `deploy/deploy.sh` therefore ends by pulling the newest backup down to `~/Symr-backups/` on the
@@ -579,7 +581,7 @@ session asked to "deploy" knows what that means without rediscovering it.
 confirmations, groupings — must be done on the server, not the dev copy.** Work done against the
 laptop database is scratch and will eventually be overwritten.
 
-§7.4's backup pull is the sanctioned way to refresh the laptop copy: replace `symr.db` with the
+(Since 2026-12-08 the dev checkout is on fe-pro and its copy comes from `/var/backups/symr/` through a `run-reviewed` script; the rest of this paragraph is Q's laptop-era text.) §7.4's backup pull is the sanctioned way to refresh the laptop copy: replace `symr.db` with the
 newest file from `~/Symr-backups/` when the dev copy has drifted far enough to stop being a
 useful test bed. There is no sync, no merge, and no way back — laptop → server is never a
 supported direction.
