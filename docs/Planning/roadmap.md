@@ -1860,8 +1860,8 @@ them behind an admin check on Finn's account; **AF** gives them a proper place.
 **✅ DONE → `docs/specs/accounts-AB3.md`**, which is authoritative for what shipped (its departures list is the
 record of where it differs from the plan). Verified and merged 2026-12-10 (local); the owner deploys and makes
 desk-music's key after (the spec's §10). **Took**, from commit times, all on fe-pro the same day: plan to 21:35
-UTC (its start is not in the history), implement ~10m to 21:44 UTC, verify ~30m to the merge (~21:55 to
-~22:25 UTC), against an estimate of ~45m and ~1h30m. Hands-on before the merge was one decision. Verify's
+UTC (its start is not in the history), implement ~10m to 21:44 UTC, verify ~25m to the merge (~21:55 to
+~22:18 UTC), against an estimate of ~45m and ~1h30m. Hands-on before the merge was one decision. Verify's
 mutation pass killed 56 of 60; the four survivors were all on the keys page, one of them real (nothing checked
 that the Spotify checkbox's own value is one the server accepts, since every test posted `spend=1` by hand);
 three tests later, 7 of 7. One thing accepted rather than changed: `GET /api/v1/status` may refresh the token
