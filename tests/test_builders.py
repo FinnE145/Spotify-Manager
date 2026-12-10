@@ -7,6 +7,7 @@ on top of it prove nothing.
 """
 
 import pytest
+import conftest
 
 import canonical
 import entities
@@ -281,7 +282,7 @@ def test_builders_commit_so_another_connection_sees_the_rows(conn):
     import db
 
     make_track(conn, "t1")
-    other = db.connect()
+    other = db.connect(conftest.TEST_ACCOUNT_ID)
     try:
         assert other.execute("SELECT COUNT(*) FROM track").fetchone()[0] == 1
     finally:

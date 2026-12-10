@@ -42,9 +42,9 @@ ACCOUNT_LINKS = []
 
 
 def can_invite(principal):
-    """Who may make invites in invite mode. This repo's rule: every account,
-    until the repo has an admin check of its own."""
-    return principal is not None and principal.kind == "user"
+    """Who may make invites in invite mode. This repo's rule (accounts-AB2.md D11):
+    the admin account only."""
+    return principal is not None and principal.kind == "user" and principal.is_admin
 
 
 @dataclass

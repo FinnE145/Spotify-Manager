@@ -40,7 +40,7 @@ def loader(fake_spotify):
     round-trip asks for it explicitly, and the guard tests below ask for the
     broken variants instead.
     """
-    fake_spotify.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
     return fake_spotify
 
 
@@ -74,7 +74,7 @@ def test_the_guard_passes_on_the_right_playlist_and_records_it_excluded(conn, lo
 
     assert leftovers == 0
     row = conn.execute(
-        "SELECT name, excluded FROM snapshot WHERE playlist_id = ?", (roundtrip.LOADER_ID,)
+        "SELECT name, excluded FROM snapshot WHERE playlist_id = ?", (fakes.LOADER_ID,)
     ).fetchone()
     assert row["name"] == roundtrip.LOADER_NAME
     assert row["excluded"] == 1
@@ -86,7 +86,7 @@ def test_the_guard_refuses_a_playlist_with_the_wrong_name(conn, fake_spotify):
     happen: a bug pointing the clear-playlist call at a real playlist."""
     # source: foreign-roundtrip-D.md §4.1 -- name and owner are both verified
     # live, and zero writes happen if either is wrong.
-    fake_spotify.add_playlist(roundtrip.LOADER_ID, name="Finn All")
+    fake_spotify.add_playlist(fakes.LOADER_ID, name="Finn All")
 
     with pytest.raises(RuntimeError, match="guard failed"):
         roundtrip._guard(conn, fake_spotify)
@@ -97,7 +97,7 @@ def test_the_guard_refuses_a_playlist_with_the_wrong_name(conn, fake_spotify):
 def test_the_guard_refuses_a_playlist_owned_by_someone_else(conn, fake_spotify):
     # source: foreign-roundtrip-D.md §4.1 -- the owner arm of the same guard.
     fake_spotify.add_playlist(
-        roundtrip.LOADER_ID, roundtrip.LOADER_NAME, owner_id="someone-else"
+        fakes.LOADER_ID, roundtrip.LOADER_NAME, owner_id="someone-else"
     )
 
     with pytest.raises(RuntimeError, match="guard failed"):
@@ -118,11 +118,11 @@ def test_the_loader_is_replaced_not_appended(conn, loader):
     roundtrip._load_and_read(conn, loader, "batch 2/2", [uri("c")])
 
     assert loader.replacements == [
-        (roundtrip.LOADER_ID, [uri("a"), uri("b")]),
-        (roundtrip.LOADER_ID, [uri("c")]),
+        (fakes.LOADER_ID, [uri("a"), uri("b")]),
+        (fakes.LOADER_ID, [uri("c")]),
     ]
     # The second call replaced the first batch rather than adding to it.
-    assert [entry["item"]["id"] for entry in loader.items[roundtrip.LOADER_ID]] == ["c"]
+    assert [entry["item"]["id"] for entry in loader.items[fakes.LOADER_ID]] == ["c"]
 
 
 def test_a_returned_track_is_stored_through_the_shared_ingest_path(conn, loader):
@@ -260,7 +260,7 @@ def test_a_400_is_narrowed_off_quota_and_the_survivors_retried(conn, loader, mon
 
     assert loaded == [uri("good")]
     assert failed_state(conn, uri("bad")) == roundtrip.STATE_DEAD
-    assert loader.replacements[-1] == (roundtrip.LOADER_ID, [uri("good")])
+    assert loader.replacements[-1] == (fakes.LOADER_ID, [uri("good")])
 
 
 def test_a_retry_that_fails_too_records_the_survivors_as_load_failed(conn, loader, monkeypatch):
@@ -372,7 +372,7 @@ def test_an_uninterrupted_reconcile_only_run_completes_and_clears(conn, loader):
         "SELECT outcome FROM roundtrip_run ORDER BY id DESC LIMIT 1"
     ).fetchone()["outcome"]
     assert outcome == "completed"
-    assert loader.replacements == [(roundtrip.LOADER_ID, [])]
+    assert loader.replacements == [(fakes.LOADER_ID, [])]
 
 
 # -- The work list and the queue partition (P1-017) -------------------------
@@ -1002,7 +1002,7 @@ def test_a_run_with_no_client_is_an_error_not_a_crash(conn, monkeypatch):
     must cost nothing and record itself honestly."""
     # source: roundtrip._run -- `if sp is None: raise
     # RuntimeError("not_authenticated")`, before _guard and before any write.
-    monkeypatch.setattr(roundtrip, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(roundtrip, "get_spotify_client", lambda account_id=None: None)
 
     roundtrip._run()
 
@@ -1045,7 +1045,7 @@ def test_the_start_route_runs_the_main_pass_over_the_work_list(
     assert resp.status_code == 200
     assert resp.get_json() == {"started": True}
     assert run_jobs_inline == ["roundtrip"]
-    assert (roundtrip.LOADER_ID, [uri("queued")]) in loader.replacements
+    assert (fakes.LOADER_ID, [uri("queued")]) in loader.replacements
     assert conn.execute(
         "SELECT 1 FROM track WHERE track_id = 'queued'"
     ).fetchone() is not None
@@ -1071,7 +1071,7 @@ def test_the_reconcile_route_skips_the_main_pass(client, conn, loader, run_jobs_
     assert resp.get_json() == {"started": True}
     assert run_jobs_inline == ["roundtrip"]
     # Only the tidying clear at the end of the run -- the batch pass never ran.
-    assert loader.replacements == [(roundtrip.LOADER_ID, [])]
+    assert loader.replacements == [(fakes.LOADER_ID, [])]
     assert conn.execute(
         "SELECT 1 FROM track WHERE track_id = 'queued'"
     ).fetchone() is None

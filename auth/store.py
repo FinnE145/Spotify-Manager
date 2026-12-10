@@ -141,6 +141,14 @@ MIGRATIONS = [
         used_by INTEGER REFERENCES auth_accounts(id) ON DELETE SET NULL
     );
     """,
+    # 2 (Symr, AB2): who may invite, and later what the admin portal is for. Set
+    # only by a command on the box (set_admin, called by migrate_accounts), never
+    # through the web: an account that could make itself admin would make the flag
+    # worth nothing.
+    """
+    ALTER TABLE auth_accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0
+        CHECK (is_admin IN (0, 1));
+    """,
 ]
 
 
@@ -254,6 +262,19 @@ def get_account(conn, account_id):
 def find_account(conn, email_key):
     return conn.execute("SELECT * FROM auth_accounts WHERE email_key = ?",
                         (email_key,)).fetchone()
+
+
+def admin_account_id(conn):
+    """The one admin account's id, or None. The v1 API acts as it until each
+    account has its own keys (accounts-AB2.md D9)."""
+    row = conn.execute("SELECT id FROM auth_accounts WHERE is_admin = 1 ORDER BY id LIMIT 1").fetchone()
+    return row["id"] if row else None
+
+
+def set_admin(conn, account_id):
+    """Marks an account admin. Reachable from nothing in the web UI: only
+    migrate_accounts.py (and a test) calls it."""
+    conn.execute("UPDATE auth_accounts SET is_admin = 1 WHERE id = ?", (account_id,))
 
 
 def account_exists(conn):

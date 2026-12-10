@@ -57,6 +57,7 @@
                   aria-expanded="false" aria-label="Account"><i class="bi bi-person-circle"></i></button>
           <ul class="dropdown-menu dropdown-menu-end">
             <li><a class="dropdown-item" href="/account">Account</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('settings') }}">Settings</a></li>
             <li><form method="post" action="/account/sign-ins/{{ auth_principal.sign_in_id }}/revoke">
               <button type="submit" class="dropdown-item">Sign out</button></form></li>
           </ul>

@@ -7,6 +7,7 @@ details are pinned whole, with expected values written from the fixture and the
 spec's tables, not read back out of the response.
 """
 
+import conftest
 import json
 
 import jobs
@@ -237,11 +238,11 @@ def test_status_reports_a_running_job_a_recompute_and_a_pending_generation(clien
     # shape.
     make_generation(conn, 37)
     make_playlist(conn, "pl-new", "v38.0.0")
-    monkeypatch.setattr(jobs, "_active", "snapshot")
-    monkeypatch.setattr(scoring, "_recompute_status", {
+    monkeypatch.setattr(jobs, "_active", {conftest.TEST_ACCOUNT_ID: "snapshot"})
+    scoring._state(conftest.TEST_ACCOUNT_ID).recompute_status = {
         "started_at": "2026-06-15T11:59:00Z", "finished_at": "2026-06-15T11:59:02Z", "duration_seconds": 2.0,
         "outcome": "error", "error": "Traceback: secret detail", "counts": None,
-    })
+    }
 
     status = get(client, "/api/v1/status")
 

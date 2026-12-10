@@ -951,7 +951,7 @@ def test_the_upload_route_refuses_a_taken_slot_before_it_saves_the_body(
     # saved anything.
     import history_import
 
-    monkeypatch.setattr(jobs, "active", lambda: "snapshot")
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: "snapshot")
     saves = []
     monkeypatch.setattr(
         history_import, "save_upload", lambda upload: saves.append(upload.filename)
@@ -993,7 +993,7 @@ def auth_spy(monkeypatch):
 
     import app as app_module
 
-    monkeypatch.setattr(app_module, "get_auth_manager", lambda: _AuthManager())
+    monkeypatch.setattr(app_module, "get_auth_manager", lambda account_id=None: _AuthManager())
     return exchanges
 
 
@@ -1542,7 +1542,7 @@ def test_the_scoring_banner_shows_only_when_the_last_recompute_failed(
     assert "Background score recompute is failing" not in body
 
 
-def test_the_oauth_state_carries_at_least_the_entropy_login_asks_for(client):
+def test_the_oauth_state_carries_at_least_the_entropy_login_asks_for(client, spotify_app):
     """The `num` mutant at app.py:741 -- `token_urlsafe(32)` to `(33)` -- is
     **equivalent**: a longer state is strictly more entropy and nothing
     observes its length. This test does not kill that mutant and is not
@@ -1582,7 +1582,7 @@ def test_the_token_exchange_uses_spotipys_non_deprecated_form(client, monkeypatc
 
     import app as app_module
 
-    monkeypatch.setattr(app_module, "get_auth_manager", lambda: _AuthManager())
+    monkeypatch.setattr(app_module, "get_auth_manager", lambda account_id=None: _AuthManager())
 
     with client.session_transaction() as sess:
         sess["oauth_state"] = "the-real-state"
@@ -1627,7 +1627,7 @@ def test_login_from_a_non_canonical_host_redirects_before_touching_the_session(
         assert "oauth_state" not in sess
 
 
-def test_the_canonical_marker_suppresses_the_redirect(client):
+def test_the_canonical_marker_suppresses_the_redirect(client, spotify_app):
     """§1.3's loop bound: the redirect is one-shot. The second request --
     the one carrying ?canonical=1 -- must proceed and actually set the
     session state, even from the very same non-canonical host, or the marker
@@ -1654,7 +1654,7 @@ def test_the_canonical_marker_suppresses_the_redirect(client):
         assert "oauth_state" in sess
 
 
-def test_the_comparison_is_hostname_only_not_full_origin(client):
+def test_the_comparison_is_hostname_only_not_full_origin(client, spotify_app):
     """§1.2's load-bearing clause: comparing scheme or port instead of just
     hostname would guarantee a redirect loop on fe-pro, where tailscale
     serve terminates TLS on the host and the container sees a different

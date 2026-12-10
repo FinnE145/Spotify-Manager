@@ -95,6 +95,10 @@ def _invite_app(tmp_path, mailbox):
     with conn(app) as c:
         store.insert_invite(c, None, keys.digest("first-invite"), 3600)
     sign_up(owner, mailbox, invite="first-invite")
+    # Symr's rule (accounts-AB2.md D11): only the admin invites, and the admin is
+    # set by a command on the box, never by signing up.
+    with conn(app) as c:
+        store.set_admin(c, store.find_account(c, EMAIL)["id"])
     return app, owner
 
 

@@ -18,6 +18,51 @@ copy of flow-auth, and this is custom work across ~15 modules. Guesses, to be co
   the owner's — one `run-reviewed` script, reading the migration's diff with the agent, the settings
   page, an invite and a second test account, sign-in on the phone (§12).
 
+## Where the implementation departed (AB2 implement, 2026-12-10)
+
+AB2b has not started; each entry is a place the code differs from what §1–§8 say, and why.
+
+1. **`auto_group_run` and the three `auto_group_snapshot_*` tables stay in the account schema** (§3.2
+   says they are dropped). The auto-group code still writes them until AB2b replaces them with the run
+   log in the catalog; dropping them now would break it. The migration copies them like any table.
+2. **The search index is per account, keyed on both files' `data_version`** (§3.1's measurement used one
+   shared index). What an account may see differs (§8), so a shared index would either leak or need a
+   per-query filter over every candidate.
+3. **Visibility is filtered TEMP views that shadow the catalog's tables** (`track`, `album`, `artist`,
+   `track_artist`, `album_artist`), backed by SQL functions over id sets from `visibility.py`, plus a
+   module flag `db.ENFORCE_VISIBILITY` that only the test fixtures turn off (the pre-AB2 tests build
+   one library and read it back). A writer into those tables must say `catalog.<table>`, and a job
+   that reads back what it just wrote registers the ids with `db.note_ingested`.
+4. **A second contextvar, `api_log.account_context`,** carries the account beside the existing label
+   (`jobs.try_start` and the scoring worker set it in their threads); `db.connect` itself always takes
+   an explicit id, so §3.3's "no current-account global" still holds for connections.
+5. **`auth.keys.encrypt` / `decrypt` take an optional `aad`.** The Spotify secret and token are sealed
+   with an AAD naming the account and the field, so a ciphertext copied into another row does not open.
+6. **The pre-AB2 migration tests in `tests/test_db_schema.py` were deleted**, not ported: they tested
+   `_migrate` and `_ensure_views` against `symr.db`, which only `migrate_accounts.py` reads now. The
+   view-body tests stayed; one new test checks the temp views exist on a connection.
+7. **`/callback` redirects to `/settings` or to the page that started the login** (stored as
+   `oauth_return`), not always to `/`.
+8. **v1 acts as the admin even for a signed-in non-admin** (D9, as written): the isolation sweep
+   therefore exempts `/api/v1`, and a test says so.
+9. **`roundtrip.counts()["resolved_tracks"]` counts the tracks the account can see**, which includes
+   visible ones it does not own.
+10. **Saving a round-trip playlist on `/settings` compares the playlist's owner to the stored
+    `spotify_user_id`** (one request, §6.2), which is stored when `/callback` completes. A migrated
+    account has none until its owner reconnects once, so saving a *new* playlist id is refused until
+    then ("Connect to Spotify first"); the migrated playlist itself is set and its guard still checks
+    the owner live before every run.
+11. **`ENFORCE_VISIBILITY`'s per-connection id sets are cleared on commit or rollback, not on refresh.**
+    The first version cleared them on refresh, which hid an ingest's own uncommitted rows from the read
+    that follows it whenever that read came first after a commit; `test_a_job_reads_back_a_track_it_has_ingested_before_it_commits` found it.
+12. **`migrate_accounts.py` builds under staging names and renames into place** (catalog last), where §5
+    says only "deletes what it made": an interrupted run then never leaves a `catalog.db` that startup
+    would read as migrated. It refuses any table or column it does not know rather than dropping it.
+13. **`tests/conftest.py`'s sqlite guard understands `file:` URIs** (`uri=True`), because the migration
+    opens `symr.db` as `file:...?mode=ro`; the guard still judges the path inside.
+14. **`tests/golden.py` is left inert and marked pre-AB2**; the one-off `scripts/` still open the old
+    `symr.db` and are records, not tools (the Codebase Map says so).
+
 ## 1. What this step is
 
 Today every table in `symr.db` is one person's library. After AB2 each account has its own library,

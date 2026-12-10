@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import sqlite3.dbapi2
 import tempfile
+import urllib.parse
 from contextlib import closing
 
 # ---------------------------------------------------------------- layer 1: redirect
@@ -41,23 +42,23 @@ TMP_DIR = tempfile.mkdtemp(prefix="symr-tests-")
 
 DB_PATH = os.path.join(TMP_DIR, "test.db")
 
+# Since AB2 this is the *pre-split* database, which only migrate_accounts.py reads
+# and which the app refuses to start beside a missing catalog. It never exists in
+# a test run unless a migration test builds one at this path.
 os.environ["SYMR_DB_PATH"] = DB_PATH
 
-# config.py:8-10 reads all three of these at import and raises KeyError without
-# them (verified 2026-08-19) -- missing the third fails exactly as hard as
-# missing the first. Dummies additionally make it structurally impossible for a
-# test to build a real authed client, and python-dotenv's load_dotenv() does not
-# override an already-set variable, so these shadow the real credentials in
-# `.env` rather than being overwritten by them.
-os.environ["SPOTIFY_CLIENT_ID"] = "test-client-id"
-os.environ["SPOTIFY_CLIENT_SECRET"] = "test-client-secret"
-os.environ["SPOTIFY_REDIRECT_URI"] = "http://localhost:45660/callback"
+# The shared catalog and the per-account files (accounts-AB2.md §3.2), under the
+# run's temp directory: config.py defaults both beside auth.db, but naming them is
+# what makes layer 2 below able to hard-check them.
+os.environ["SYMR_CATALOG_DB"] = os.path.join(TMP_DIR, "catalog.db")
+os.environ["SYMR_ACCOUNTS_DIR"] = os.path.join(TMP_DIR, "accounts")
 
-# Not on §4.1's list, added here for the same reason as the three above: the
-# repo's real `.spotipy_cache` holds a live token, and get_spotify_client()
-# reads it through this path before deciding whether to refresh. Pointed at a
-# file that does not exist, it returns None with no network call at all.
-os.environ["SYMR_SPOTIPY_CACHE"] = os.path.join(TMP_DIR, "spotipy-cache")
+# config.py still requires the redirect URI. The two Spotify app variables are no
+# longer read by the app at all (each account holds its own app, AB2 D5), so a
+# test cannot build a real authed client for lack of anything to build it from;
+# python-dotenv's load_dotenv() does not override an already-set variable, so this
+# shadows the real value in `.env` rather than being overwritten by it.
+os.environ["SPOTIFY_REDIRECT_URI"] = "http://localhost:45660/callback"
 
 # Required, not optional: config.py has no fallback for this and raises KeyError
 # without it (host-on-fe-pro-Q.md §5.1), so missing it fails collection of the
@@ -119,7 +120,12 @@ def _guarded_connect(*args, **kwargs):
     """
     database = args[0] if args else kwargs.get("database")
     if database != ":memory:":
-        resolved = os.path.realpath(os.fspath(database))
+        database = os.fspath(database)
+        if kwargs.get("uri") and database.startswith("file:"):
+            # The migration opens symr.db as `file:...?mode=ro`: judge the path it
+            # names, not the URI text (which would resolve under the cwd).
+            database = urllib.parse.unquote(urllib.parse.urlsplit(database).path)
+        resolved = os.path.realpath(database)
         if not resolved.startswith(os.path.realpath(TMP_DIR) + os.sep) and not _is_coverage_db(
             resolved
         ):
@@ -222,6 +228,16 @@ if os.path.realpath(config.AUTH_DB) != os.path.realpath(os.environ["SYMR_AUTH_DB
         f"  resolved to: {os.path.realpath(config.AUTH_DB)}"
     )
 
+# And for the two files AB2 added, the real library's new home. The sqlite3 guard
+# above would refuse them anyway; naming them here is for the day that guard is
+# loosened, the same reasoning as layer 2 against layer 1.
+for _name, _path in (("CATALOG_DB", config.CATALOG_DB), ("ACCOUNTS_DIR", config.ACCOUNTS_DIR)):
+    if not os.path.realpath(_path).startswith(os.path.realpath(TMP_DIR) + os.sep):
+        raise RuntimeError(
+            f"REFUSING TO RUN: config.{_name} is not under the test temp directory.\n"
+            f"  resolved to: {os.path.realpath(_path)}"
+        )
+
 
 def pytest_sessionfinish(session, exitstatus):
     shutil.rmtree(TMP_DIR, ignore_errors=True)
@@ -249,6 +265,8 @@ import scoring  # noqa: E402
 import scrobble  # noqa: E402
 import search  # noqa: E402
 import snapshot  # noqa: E402
+import spotify_client  # noqa: E402
+import visibility  # noqa: E402
 from auth import accounts, flask_layer, store  # noqa: E402
 
 # flow-auth's fixtures, as a plain module (see its docstring for why not a second
@@ -277,9 +295,9 @@ FROZEN_NOW = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
 # the genuine coalescing worker (session 3) can put it back.
 REAL_REQUEST_RECOMPUTE = scoring.request_recompute
 
-# scoring's own initial value, captured rather than re-declared here: a copy of
-# that dict in this file would drift the first time a field is added to it.
-_PRISTINE_RECOMPUTE_STATUS = dict(scoring._recompute_status)
+# The one account every test that predates AB2 runs as. The auth store's first
+# account is id 1 on an empty auth.db, which is what the `client` fixture makes.
+TEST_ACCOUNT_ID = 1
 
 _JOB_STATUSES = (
     snapshot._status,
@@ -288,7 +306,8 @@ _JOB_STATUSES = (
     backfill._status,
 )
 
-_TEMPLATE_DB = os.path.join(TMP_DIR, "template.db")
+_TEMPLATE_CATALOG = os.path.join(TMP_DIR, "template-catalog.db")
+_TEMPLATE_ACCOUNT = os.path.join(TMP_DIR, "template-account.db")
 
 
 # -- The database ---------------------------------------------------------
@@ -296,70 +315,63 @@ _TEMPLATE_DB = os.path.join(TMP_DIR, "template.db")
 
 @pytest.fixture(scope="session")
 def _db_template():
-    """Builds the schema once and keeps a pristine copy to stamp per test.
+    """Builds both schemas once and keeps a pristine copy of each to stamp per test.
 
-    init_db() is 13.5ms and a file copy is ~0.5ms; across a suite that
+    Creating a file is ~13ms and a file copy ~0.5ms; across a suite that
     difference is the whole point. It also means a test can never see a
-    half-migrated schema -- every test starts from bytes that init_db()
-    produced exactly once.
-    """
-    db.init_db()
-    # WAL is a persistent database-level setting (db.py:644), so the template
-    # inherits it. Checkpoint into the main file first, or the template is
-    # copied without whatever is still sitting in the -wal.
-    conn = sqlite3.connect(config.DB_PATH)
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    conn.close()
-    shutil.copyfile(config.DB_PATH, _TEMPLATE_DB)
-    return _TEMPLATE_DB
+    half-migrated schema -- every test starts from bytes the real code produced
+    exactly once. Returns (catalog template, account template)."""
+    db.init_catalog()
+    db.connect(TEST_ACCOUNT_ID).close()
+    # WAL is a persistent database-level setting, so the templates inherit it.
+    # Checkpoint into the main files first, or they are copied without whatever
+    # is still sitting in the -wal.
+    for path in (config.CATALOG_DB, db.account_path(TEST_ACCOUNT_ID)):
+        conn = sqlite3.connect(path)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.close()
+    shutil.copyfile(config.CATALOG_DB, _TEMPLATE_CATALOG)
+    shutil.copyfile(db.account_path(TEST_ACCOUNT_ID), _TEMPLATE_ACCOUNT)
+    return _TEMPLATE_CATALOG, _TEMPLATE_ACCOUNT
 
 
 def _reset_module_state():
     """Returns every module-level global to its start-of-process value.
 
     Wiping the database is not enough on its own: this project keeps real
-    state outside it -- the job slot, four JobStatus singletons, seven
-    scoring globals (one of which, `_checker_conn`, is an *open handle* to the
-    database file) and the scrobble poller's next-wake time. Left alone, that
-    handle would survive the wipe and keep reading the unlinked inode, so the
+    state outside it -- the job slots, the JobStatus singletons, the scoring
+    state (one of whose parts is an *open handle* to the database file), the
+    visibility checkers and the scrobble poller's next-wake times. Left alone,
+    that handle would survive the wipe and keep reading the unlinked inode, so the
     backstop would compare the new database against the old one's
     data_version and quietly do nothing.
     """
-    jobs._active = None
-    jobs._stop_requested = False
+    jobs.reset_slots()
 
     # scrobbling-R.md §7: deliberately in-process rather than in the DB, so
     # the wipe above does not touch it. A test that sets it would otherwise
     # leave the next test's /dev/scrobble claiming a poller is scheduled.
-    scrobble._next_wake_at = None
+    scrobble._next_wake_at = {}
 
     for status in _JOB_STATUSES:
-        status.reset()
+        status.reset_all()
 
     # A contextvar set in one test is still set in the next -- pytest runs
     # them all in one context.
     api_log.api_context.set(None)
+    api_log.account_context.set(None)
 
-    if scoring._checker_conn is not None:
-        scoring._checker_conn.close()
-    scoring._checker_conn = None
-    scoring._last_data_version = None
-    scoring._last_fingerprint = None
-    scoring._failed_fingerprint = None
-    scoring._worker_pending = False
-    scoring._worker_alive = False
-    scoring._recompute_status = dict(_PRISTINE_RECOMPUTE_STATUS)
+    scoring.reset_state()
 
-    # search.py's own name-index cache carries exactly scoring._checker_conn's
-    # problem (better-search-L.md §4.2): an open handle to the wiped file, plus
-    # a cached index built from the previous test's rows. Both must go, or a
-    # test asserting a newly-inserted name is findable would pass by accident
+    # search.py's own name-index cache carries exactly scoring's checker problem
+    # (better-search-L.md §4.2): an open handle to the wiped file, plus a cached
+    # index built from the previous test's rows. Both must go, or a test
+    # asserting a newly-inserted name is findable would pass by accident
     # against a cache that never noticed the database moved at all.
-    if search._checker_conn is not None:
-        search._checker_conn.close()
-    search._checker_conn = None
-    search._cache = None
-    search._cached_version = None
+    search.reset_state()
+
+    visibility.reset()
+    spotify_client.reset_key()
 
 
 # Iterations of the settle spin below. A module constant so a test of the
@@ -378,7 +390,7 @@ def _background_threads_settled():
     time.sleep is not frozen, so the waiting is real.
     """
     for _ in range(_SETTLE_ATTEMPTS):  # ~2s of real time at 10ms each
-        if jobs.active() is None and not scoring._worker_alive:
+        if not jobs.active_accounts() and not scoring.any_worker_alive():
             return True
         time.sleep(0.01)
     return False
@@ -394,12 +406,32 @@ def _clean_slate(_db_template, freezer):
     """
     _reset_module_state()
     builders.reset_ids()
-    for suffix in ("", "-wal", "-shm"):
-        try:
-            os.remove(config.DB_PATH + suffix)
-        except FileNotFoundError:
-            pass
-    shutil.copyfile(_db_template, config.DB_PATH)
+    catalog_template, account_template = _db_template
+    for path in (config.DB_PATH, config.CATALOG_DB):
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.remove(path + suffix)
+            except FileNotFoundError:
+                pass
+    shutil.rmtree(config.ACCOUNTS_DIR, ignore_errors=True)
+    os.makedirs(config.ACCOUNTS_DIR)
+    shutil.copyfile(catalog_template, config.CATALOG_DB)
+    shutil.copyfile(account_template, db.account_path(TEST_ACCOUNT_ID))
+    # The round-trip playlist is the account's own setting (§6.4): every test
+    # account has one, so a test about a missing setting deletes it.
+    _raw = sqlite3.connect(db.account_path(TEST_ACCOUNT_ID))
+    _raw.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                 (roundtrip.LOADER_META_KEY, fakes.LOADER_ID))
+    _raw.commit()
+    _raw.close()
+    shutil.rmtree(os.path.join(TMP_DIR, "streaming_history"), ignore_errors=True)
+    # Every test that predates AB2 builds one library and reads it back, which is
+    # the world before the split (a single account that can see the whole
+    # catalog); the tests that are about visibility say so with `enforcing`.
+    db.ENFORCE_VISIBILITY = False
+    # The thread's account, for everything that reads it from the context rather
+    # than being handed it (jobs, scoring). A request sets and then resets its own.
+    api_log.account_context.set(TEST_ACCOUNT_ID)
     # auth.db is rebuilt by create_app() (store.migrate), so a test never sees
     # another's account; the key file may stay, it holds no state.
     for suffix in ("", "-wal", "-shm"):
@@ -419,12 +451,13 @@ def _clean_slate(_db_template, freezer):
     # Captured before the reset, not after: _reset_module_state() clears both,
     # so a message built afterwards always reads "jobs.active()=None" and names
     # nothing at all.
-    leaked = (jobs.active(), scoring._worker_alive)
+    leaked = (jobs.active_accounts(), scoring.any_worker_alive())
     _reset_module_state()
+    db.ENFORCE_VISIBILITY = True
     if not settled:
         pytest.fail(
             "A background thread was still running when the test ended: "
-            f"jobs.active()={leaked[0]!r}, scoring._worker_alive={leaked[1]!r}. "
+            f"jobs.active_accounts()={leaked[0]!r}, scoring.any_worker_alive()={leaked[1]!r}. "
             "Join the thread before asserting, or clear what you set by hand."
         )
 
@@ -438,13 +471,21 @@ def tmp_path():
 
 
 @pytest.fixture
+def enforcing():
+    """Turns visibility on for a test (accounts-AB2.md §8): the catalog is then
+    filtered through the account's own tracks, as in production. Reset by
+    _clean_slate before the next test."""
+    db.ENFORCE_VISIBILITY = True
+
+
+@pytest.fixture
 def conn():
     """A standalone connection, the same one a job or a script would use.
 
     Not db.get_db(), which needs a Flask application context -- tests of
     module functions should not have to stand up an app to get a cursor.
     """
-    connection = db.connect()
+    connection = db.connect(TEST_ACCOUNT_ID)
     yield connection
     connection.close()
 
@@ -524,7 +565,7 @@ def fake_spotify(monkeypatch):
     """
     sp = fakes.FakeSpotify()
     for module in _SPOTIFY_CLIENT_IMPORTERS:
-        monkeypatch.setattr(module, "get_spotify_client", lambda: sp)
+        monkeypatch.setattr(module, "get_spotify_client", lambda account_id=None: sp)
     return sp
 
 
@@ -550,18 +591,47 @@ def _browser(app):
     return client
 
 
-def _make_owner(app, browser):
-    """Creates the one account through the auth layer's own store and signs
-    `browser` in as it, with a real 40-day sign-in row."""
+def _create_owner(app):
+    """Creates the one account through the auth layer's own store, as the admin
+    (accounts-AB2.md D12: v1 and the dev sign-in act as it). Its id is 1 on an
+    empty auth.db, which is what conftest.TEST_ACCOUNT_ID names."""
     auth = app.extensions["auth"]
     with closing(store.connect(auth.settings.db_path)) as c:
         account_id = store.create_account(
             c, "owner@example.test", "owner@example.test",
             accounts.hash_password("correct horse battery staple"), accounts.new_passkey_handle(),
         )
+        store.set_admin(c, account_id)
+    assert account_id == TEST_ACCOUNT_ID
+    return account_id
+
+
+def _make_owner(app, browser):
+    """Creates the one account and signs `browser` in as it, with a real 40-day
+    sign-in row."""
+    auth = app.extensions["auth"]
+    account_id = _create_owner(app)
+    with closing(store.connect(auth.settings.db_path)) as c:
         raw = accounts.start_sign_in(c, account_id, "pytest")
     browser.set_cookie(auth.session_cookie, raw)
     return browser
+
+
+@pytest.fixture
+def spotify_app(client):
+    """The test account has a Spotify app of its own (accounts-AB2.md D5): an id
+    and a sealed secret, and no token yet -- the state where /spotify/login can
+    send the browser to Spotify."""
+    conn = db.connect(TEST_ACCOUNT_ID)
+    spotify_client.set_app(conn, "test-client-id", "test-client-secret")
+    conn.close()
+
+
+@pytest.fixture
+def admin_account(app):
+    """The admin account exists and nobody is signed in as it: what production
+    always has, and what the v1 API (which acts as it) needs."""
+    return _create_owner(app)
 
 
 @pytest.fixture
@@ -605,11 +675,12 @@ def run_jobs_inline(monkeypatch):
     started = []
 
     def _inline_try_start(name, target, *args):
+        account_id = api_log.current_account()
         with jobs._lock:
-            if jobs._active is not None:
+            if account_id in jobs._active:
                 return False
-            jobs._active = name
-            jobs._stop_requested = False
+            jobs._active[account_id] = name
+            jobs._stop_requested.discard(account_id)
         started.append(name)
         token = api_log.api_context.set(name)
         try:
@@ -617,7 +688,7 @@ def run_jobs_inline(monkeypatch):
         finally:
             api_log.api_context.reset(token)
             with jobs._lock:
-                jobs._active = None
+                jobs._active.pop(account_id, None)
         return True
 
     monkeypatch.setattr(jobs, "try_start", _inline_try_start)

@@ -5,6 +5,7 @@ Spotify; nothing here ever writes to the user's library."""
 import json
 from collections import defaultdict
 
+import api_log
 import canonical
 import db
 import jobs
@@ -14,7 +15,7 @@ from spotify_client import get_spotify_client
 
 LIKED_PLAYLIST_ID = "__liked__"
 
-_status = jobs.JobStatus(
+_status = jobs.AccountStatus(
     "snapshot",
     phase=None,
     # Progress within the current run's track-pull loop, i.e. how many of
@@ -200,8 +201,9 @@ def _reset_status(phase, action):
 
 
 def _run_pull(force_all):
-    conn = db.connect()
-    sp = get_spotify_client()
+    account_id = api_log.current_account()
+    conn = db.connect(account_id)
+    sp = get_spotify_client(account_id)
     try:
         _reset_status("playlists", "pull" if force_all else "refresh")
         if sp is None:
@@ -280,8 +282,9 @@ def _run_backfill():
     """Refills tracks stuck without raw_json, one GET /v1/tracks/{id} each --
     the batch ?ids= endpoint 403s for this app, so requests really do equal
     tracks. Touches no membership rows: this is metadata only."""
-    conn = db.connect()
-    sp = get_spotify_client()
+    account_id = api_log.current_account()
+    conn = db.connect(account_id)
+    sp = get_spotify_client(account_id)
     try:
         _reset_status("backfill", "backfill")
         if sp is None:
@@ -700,7 +703,7 @@ def _upsert_artist(conn, artist):
     external_urls = artist.get("external_urls") or {}
     conn.execute(
         """
-        INSERT INTO artist (artist_id, name, external_url, raw_json)
+        INSERT INTO catalog.artist (artist_id, name, external_url, raw_json)
         VALUES (?, ?, ?, ?)
         ON CONFLICT(artist_id) DO UPDATE SET
             name=excluded.name,
@@ -719,7 +722,7 @@ def _upsert_artist(conn, artist):
 def _upsert_album(conn, album):
     conn.execute(
         """
-        INSERT INTO album (album_id, name, album_type, release_date, release_date_precision,
+        INSERT INTO catalog.album (album_id, name, album_type, release_date, release_date_precision,
                             release_year, release_date_sortable, total_tracks, image_url,
                             external_url, raw_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -755,23 +758,23 @@ def _upsert_album(conn, album):
 
 
 def _replace_track_artists(conn, track_id, artists):
-    conn.execute("DELETE FROM track_artist WHERE track_id = ?", (track_id,))
+    conn.execute("DELETE FROM catalog.track_artist WHERE track_id = ?", (track_id,))
     for position, artist in enumerate(artists):
         if not artist.get("id"):
             continue
         conn.execute(
-            "INSERT INTO track_artist (track_id, artist_id, position) VALUES (?, ?, ?)",
+            "INSERT INTO catalog.track_artist (track_id, artist_id, position) VALUES (?, ?, ?)",
             (track_id, artist["id"], position),
         )
 
 
 def _replace_album_artists(conn, album_id, artists):
-    conn.execute("DELETE FROM album_artist WHERE album_id = ?", (album_id,))
+    conn.execute("DELETE FROM catalog.album_artist WHERE album_id = ?", (album_id,))
     for position, artist in enumerate(artists):
         if not artist.get("id"):
             continue
         conn.execute(
-            "INSERT INTO album_artist (album_id, artist_id, position) VALUES (?, ?, ?)",
+            "INSERT INTO catalog.album_artist (album_id, artist_id, position) VALUES (?, ?, ?)",
             (album_id, artist["id"], position),
         )
 
@@ -779,7 +782,7 @@ def _replace_album_artists(conn, album_id, artists):
 def _upsert_track(conn, it):
     conn.execute(
         """
-        INSERT INTO track (track_id, name, artists, album_id, duration_ms, explicit,
+        INSERT INTO catalog.track (track_id, name, artists, album_id, duration_ms, explicit,
                             external_url, uri, isrc, track_number, disc_number, is_playable,
                             linked_from, linked_from_id, raw_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -837,6 +840,15 @@ def _upsert_track_full(conn, it):
     _replace_track_artists(conn, it["track_id"], it["track_artists"])
     if it["album"]:
         _replace_album_artists(conn, it["album"]["album_id"], it["album_artists"])
+    # What this connection just wrote is the account's own from this moment, before
+    # it commits: a connection filters the catalog through the account's visible
+    # set, which is read from committed data (db.py, visibility.py).
+    db.note_ingested(
+        conn,
+        track_ids=[it["track_id"]],
+        album_ids=[it["album"]["album_id"]] if it["album"] else [],
+        artist_ids=[a["id"] for a in it["track_artists"] + it["album_artists"] if a.get("id")],
+    )
 
 
 def _diff_playlist_tracks(conn, playlist_id, current_items):

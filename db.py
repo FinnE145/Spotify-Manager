@@ -1,48 +1,36 @@
-import hashlib
-import json
+"""The two kinds of SQLite file Symr keeps its library in (docs/specs/accounts-AB2.md §3).
+
+**One catalog and one file per account.** `catalog.db` holds what Spotify itself says
+and is fetched once for everyone: tracks, albums, artists and the facts about
+Spotify's ids (CATALOG_SCHEMA). `accounts/<account id>.db` holds everything that is
+one person's: their playlists and memberships, plays, groupings, scores, request
+log and Spotify app (ACCOUNT_SCHEMA). A connection is the account's file with the
+catalog ATTACHed, so a request can only ever open its own account's data and a
+forgotten filter cannot show someone else's.
+
+A table name lives in exactly one of the two, because queries stay unqualified and
+SQLite resolves `temp -> main (the account) -> attached (the catalog)`; a test
+asserts the two share no name. Foreign keys cannot cross files, so no account table
+REFERENCES a catalog one. `symr.db` is the pre-AB2 single file: read by
+migrate_accounts.py and by nothing else.
+"""
+
+import os
 import re
 import sqlite3
 
 from flask import g
 
-from config import DB_PATH
+import config
+import visibility
 
 DEFAULT_BOARD_ID = 1
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS board (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+# -- The catalog ---------------------------------------------------------------
+# Append-and-refresh only, as it was in symr.db: nothing an account does may shrink
+# it or rewrite a fact in it wrongly (accounts-AB2.md §10).
 
-CREATE TABLE IF NOT EXISTS snapshot (
-    playlist_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    image_url TEXT,
-    owner TEXT,
-    track_count INTEGER,
-    pulled_at TEXT NOT NULL DEFAULT (datetime('now')),
-    snapshot_id TEXT,
-    last_changed_at TEXT,
-    tracks_pulled_at TEXT,
-    -- The snapshot_id in effect when this playlist's item read last
-    -- succeeded (docs/specs/partial-pulls-J.md §2.1). snapshot_id itself is
-    -- Spotify's change token, refreshed every run whether or not the item
-    -- read happens -- this is the only column that means "the stored items
-    -- are current".
-    tracks_pulled_snapshot_id TEXT,
-    unfollowed_at TEXT,
-    description TEXT,
-    last_pull_error TEXT,
-    excluded INTEGER NOT NULL DEFAULT 0,
-    -- Set when Finn answers "no" to the new-generation prompt (see
-    -- generations.pending_new_generation), so it stops asking on every
-    -- subsequent pull.
-    generation_declined INTEGER NOT NULL DEFAULT 0
-);
-
+CATALOG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS artist (
     artist_id    TEXT PRIMARY KEY,
     name         TEXT,
@@ -115,10 +103,98 @@ CREATE TABLE IF NOT EXISTS album_artist (
 CREATE INDEX IF NOT EXISTS idx_track_artist_artist ON track_artist(artist_id);
 CREATE INDEX IF NOT EXISTS idx_album_artist_artist ON album_artist(artist_id);
 
+-- A played uri that Spotify relinked onto a different track. We ask for X and
+-- get back track Y with linked_from.id = X; Y's object is complete, X's is a
+-- stub carrying only id/uri/type/href/external_urls -- no name, artists, album
+-- or duration -- so X can never become a track row of its own. Many requested
+-- uris can collapse onto one track, which is why this is a table and not a
+-- column on track. track.linked_from / linked_from_id still record what the
+-- returned track itself was linked from.
+CREATE TABLE IF NOT EXISTS track_uri_alias (
+    requested_uri TEXT PRIMARY KEY,
+    track_id      TEXT NOT NULL REFERENCES track(track_id),
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_uri_alias_track ON track_uri_alias(track_id);
+
+-- Uris a round-trip run could not resolve, so a later run doesn't retry them
+-- forever and stall on the same batch. Clearable from /dev/roundtrip when a
+-- failure looks transient.
+-- `state` is control flow, not display copy: roundtrip.py equality-matches it
+-- to decide what a later run may re-request. Slugs with a CHECK, mirroring
+-- roundtrip_run.outcome below, so editing the wording shown on the page can
+-- never change behaviour. Free text belongs in `detail`.
+CREATE TABLE IF NOT EXISTS roundtrip_failed_uri (
+    requested_uri TEXT PRIMARY KEY,
+    state         TEXT NOT NULL CHECK (state IN
+                      ('not_returned', 'dead', 'needs_review', 'load_failed')),
+    detail        TEXT,
+    failed_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- track.uri had no index; every play-resolution query probes it now.
+CREATE INDEX IF NOT EXISTS idx_track_uri ON track(uri);
+
+-- A track that resolved perfectly but Spotify gave no external_ids.isrc for
+-- -- settled the same way as reviewed_pair: a track_id that's been asked
+-- about and answered "no ISRC to give", so roundtrip.py's arm 3 stops
+-- re-requesting it. Not roundtrip_failed_uri: that table's key is a *uri
+-- that failed to resolve*, the opposite of this case, and its `state` CHECK
+-- can't be widened without a table rebuild.
+CREATE TABLE IF NOT EXISTS track_isrc_absent (
+    track_id     TEXT PRIMARY KEY REFERENCES track(track_id),
+    confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- Key/value for the catalog as a whole (accounts-AB2.md §3.2). Named so it can
+-- never collide with an account's own `meta`, which SQLite would resolve first.
+CREATE TABLE IF NOT EXISTS catalog_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+# -- One account's file --------------------------------------------------------
+
+ACCOUNT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS board (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS snapshot (
+    playlist_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    image_url TEXT,
+    owner TEXT,
+    track_count INTEGER,
+    pulled_at TEXT NOT NULL DEFAULT (datetime('now')),
+    snapshot_id TEXT,
+    last_changed_at TEXT,
+    tracks_pulled_at TEXT,
+    -- The snapshot_id in effect when this playlist's item read last
+    -- succeeded (docs/specs/partial-pulls-J.md §2.1). snapshot_id itself is
+    -- Spotify's change token, refreshed every run whether or not the item
+    -- read happens -- this is the only column that means "the stored items
+    -- are current".
+    tracks_pulled_snapshot_id TEXT,
+    unfollowed_at TEXT,
+    description TEXT,
+    last_pull_error TEXT,
+    excluded INTEGER NOT NULL DEFAULT 0,
+    -- Set when Finn answers "no" to the new-generation prompt (see
+    -- generations.pending_new_generation), so it stops asking on every
+    -- subsequent pull.
+    generation_declined INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS membership (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     playlist_id TEXT NOT NULL REFERENCES snapshot(playlist_id),
-    track_id TEXT NOT NULL REFERENCES track(track_id),
+    track_id TEXT NOT NULL,
     position INTEGER,
     added_at TEXT,
     removed_at TEXT
@@ -157,7 +233,7 @@ CREATE TABLE IF NOT EXISTS label (
 CREATE TABLE IF NOT EXISTS canonical_group (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tier TEXT NOT NULL CHECK (tier IN ('song', 'version', 'recording', 'release')),
-    representative_track_id TEXT REFERENCES track(track_id),
+    representative_track_id TEXT,
     -- ISO-8601 with an explicit Z, matching jobs.now_iso() and what
     -- static/js/format.js parses. Plain datetime('now') is naive UTC and
     -- renders as a local time, i.e. hours off.
@@ -170,7 +246,7 @@ CREATE TABLE IF NOT EXISTS canonical_group (
 );
 
 CREATE TABLE IF NOT EXISTS track_group (
-    track_id TEXT PRIMARY KEY REFERENCES track(track_id),
+    track_id TEXT PRIMARY KEY,
     song_id INTEGER NOT NULL REFERENCES canonical_group(id),
     version_id INTEGER NOT NULL REFERENCES canonical_group(id),
     recording_id INTEGER NOT NULL REFERENCES canonical_group(id),
@@ -183,8 +259,8 @@ CREATE INDEX IF NOT EXISTS idx_track_group_recording ON track_group(recording_id
 CREATE INDEX IF NOT EXISTS idx_track_group_release ON track_group(release_id);
 
 CREATE TABLE IF NOT EXISTS reviewed_pair (
-    track_id_a TEXT NOT NULL REFERENCES track(track_id),
-    track_id_b TEXT NOT NULL REFERENCES track(track_id),
+    track_id_a TEXT NOT NULL,
+    track_id_b TEXT NOT NULL,
     decided_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     PRIMARY KEY (track_id_a, track_id_b)
 );
@@ -199,7 +275,7 @@ CREATE TABLE IF NOT EXISTS reviewed_pair (
 -- ids never move. Each row reads as "review whichever song group this track is
 -- in right now", so two newcomers landing in one group dedupe at read time.
 CREATE TABLE IF NOT EXISTS pending_tier_review (
-    track_id TEXT PRIMARY KEY REFERENCES track(track_id)
+    track_id TEXT PRIMARY KEY
 );
 
 -- One row per deterministic auto-group run (docs/specs/grouping-catch-up-E.md
@@ -251,8 +327,8 @@ CREATE TABLE IF NOT EXISTS auto_group_snapshot_reviewed_pair (
 -- merged artists get a row, pointing at the canonical id. Resolution is
 -- always COALESCE(artist_alias.canonical_artist_id, <raw id>).
 CREATE TABLE IF NOT EXISTS artist_alias (
-    artist_id           TEXT PRIMARY KEY REFERENCES artist(artist_id),
-    canonical_artist_id TEXT NOT NULL REFERENCES artist(artist_id),
+    artist_id           TEXT PRIMARY KEY,
+    canonical_artist_id TEXT NOT NULL,
     decided_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
@@ -261,8 +337,8 @@ CREATE INDEX IF NOT EXISTS idx_artist_alias_canonical ON artist_alias(canonical_
 -- Mirrors reviewed_pair: records that a pair was judged, whatever the
 -- verdict, so a decided pair stops resurfacing in the /dev/artists queue.
 CREATE TABLE IF NOT EXISTS reviewed_artist_pair (
-    artist_id_a TEXT NOT NULL REFERENCES artist(artist_id),
-    artist_id_b TEXT NOT NULL REFERENCES artist(artist_id),
+    artist_id_a TEXT NOT NULL,
+    artist_id_b TEXT NOT NULL,
     decided_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     PRIMARY KEY (artist_id_a, artist_id_b)
 );
@@ -284,7 +360,11 @@ CREATE TABLE IF NOT EXISTS play_import (
     rows_inserted INTEGER,
     range_start   TEXT,
     range_end     TEXT,
-    error         TEXT
+    error         TEXT,
+    -- NULL when an import superseded nothing, so a 0 here is always a real zero
+    -- (docs/specs/play-context-AC.md §3).
+    contexts_carried   INTEGER,
+    contexts_unmatched INTEGER
 );
 
 -- One row per play. No FK to track and no denormalized track_id: two thirds
@@ -315,7 +395,12 @@ CREATE TABLE IF NOT EXISTS play (
     ip_addr           TEXT,
     offline           INTEGER,
     offline_ts        TEXT,
-    incognito_mode    INTEGER
+    incognito_mode    INTEGER,
+    -- NULL for every exported play: scrobbled ones point at the poll that
+    -- fetched them, exactly as import_id is NULL for every scrobbled one.
+    poll_id           INTEGER REFERENCES scrobble_poll(id),
+    -- docs/specs/play-context-AC.md §2.1. Verbatim context uri; NULL = none known.
+    context_uri       TEXT
 );
 
 -- One row per distinct play context ever seen (docs/specs/play-context-AC.md
@@ -338,39 +423,7 @@ CREATE TABLE IF NOT EXISTS play_context (
 CREATE INDEX IF NOT EXISTS idx_play_uri ON play(spotify_track_uri);
 CREATE INDEX IF NOT EXISTS idx_play_ts ON play(ts);
 CREATE INDEX IF NOT EXISTS idx_play_import ON play(import_id);
-
--- A played uri that Spotify relinked onto a different track. We ask for X and
--- get back track Y with linked_from.id = X; Y's object is complete, X's is a
--- stub carrying only id/uri/type/href/external_urls -- no name, artists, album
--- or duration -- so X can never become a track row of its own. Many requested
--- uris can collapse onto one track, which is why this is a table and not a
--- column on track. track.linked_from / linked_from_id still record what the
--- returned track itself was linked from.
-CREATE TABLE IF NOT EXISTS track_uri_alias (
-    requested_uri TEXT PRIMARY KEY,
-    track_id      TEXT NOT NULL REFERENCES track(track_id),
-    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_track_uri_alias_track ON track_uri_alias(track_id);
-
--- Uris a round-trip run could not resolve, so a later run doesn't retry them
--- forever and stall on the same batch. Clearable from /dev/roundtrip when a
--- failure looks transient.
--- `state` is control flow, not display copy: roundtrip.py equality-matches it
--- to decide what a later run may re-request. Slugs with a CHECK, mirroring
--- roundtrip_run.outcome below, so editing the wording shown on the page can
--- never change behaviour. Free text belongs in `detail`.
-CREATE TABLE IF NOT EXISTS roundtrip_failed_uri (
-    requested_uri TEXT PRIMARY KEY,
-    state         TEXT NOT NULL CHECK (state IN
-                      ('not_returned', 'dead', 'needs_review', 'load_failed')),
-    detail        TEXT,
-    failed_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-);
-
--- track.uri had no index; every play-resolution query probes it now.
-CREATE INDEX IF NOT EXISTS idx_track_uri ON track(uri);
+CREATE INDEX IF NOT EXISTS idx_play_context ON play(context_uri);
 
 -- One row per round-trip run (see docs/specs/foreign-roundtrip-D.md), kept
 -- even when the run failed: the request count is the only way we learn where
@@ -479,43 +532,31 @@ CREATE TABLE IF NOT EXISTS scrobble_poll (
     error         TEXT
 );
 
--- A track that resolved perfectly but Spotify gave no external_ids.isrc for
--- -- settled the same way as reviewed_pair: a track_id that's been asked
--- about and answered "no ISRC to give", so roundtrip.py's arm 3 stops
--- re-requesting it. Not roundtrip_failed_uri: that table's key is a *uri
--- that failed to resolve*, the opposite of this case, and its `state` CHECK
--- can't be widened without a table rebuild.
-CREATE TABLE IF NOT EXISTS track_isrc_absent (
-    track_id     TEXT PRIMARY KEY REFERENCES track(track_id),
-    confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+-- This account's own Spotify developer app and its connection (accounts-AB2.md
+-- §6.1): one row, id = 1. The secret and the token are encrypted with the key in
+-- SYMR_AUTH_KEY_FILE (auth/keys.py), which is never in a database or a backup;
+-- the client id is not a secret and is shown. Nothing here is ever read back into
+-- a page or a log in the clear.
+CREATE TABLE IF NOT EXISTS spotify_app (
+    id                INTEGER PRIMARY KEY CHECK (id = 1),
+    client_id         TEXT,
+    client_secret_enc TEXT,
+    token_enc         TEXT,
+    spotify_user_id   TEXT,
+    spotify_user_name TEXT
 );
 """
 
-# Rebuilt whenever the definition here changes (see _ensure_views) rather than
-# CREATE ... IF NOT EXISTS, so an edit always takes effect instead of silently
-# keeping the old definition.
-#
-# Wrapped in an explicit transaction: executescript() commits between
-# statements, so an unwrapped DROP ... CREATE leaves a window where a
-# concurrent reader sees no views at all and fails with "no such table".
-# Under SYMR_DEBUG=1 the reloader re-runs init_db on every file save, so
-# that window lands on live page loads and on the background pull thread.
+# Created as TEMP views on every connection, fresh each time (so there is no
+# definition hash to keep), and over unqualified names so they follow the
+# resolution order described above -- including the filtered TEMP views
+# that shadow the catalog (see _views_into).
 VIEWS = """
-BEGIN;
-
-DROP VIEW IF EXISTS track_artists;
-DROP VIEW IF EXISTS track_artist_role;
-DROP VIEW IF EXISTS track_artist_credit;
-DROP VIEW IF EXISTS resolved_album_artist;
-DROP VIEW IF EXISTS resolved_track_artist;
-DROP VIEW IF EXISTS played_uri_track;
-DROP VIEW IF EXISTS generation_presence;
-
 -- Every play -> track resolution goes through here, so no read path ever
 -- hand-rolls the relink-alias union: a played uri resolves either because it
 -- is a track's own uri or because a round-trip recorded it as relinked onto
 -- one.
-CREATE VIEW played_uri_track AS
+CREATE TEMP VIEW played_uri_track AS
 SELECT uri, track_id FROM track WHERE uri IS NOT NULL
 UNION ALL
 SELECT requested_uri, track_id FROM track_uri_alias;
@@ -523,13 +564,13 @@ SELECT requested_uri, track_id FROM track_uri_alias;
 -- Alias resolution, applied once per join table. Kept as its own view so
 -- every downstream join is a plain equi-join: expressing the resolution
 -- inline as a correlated subquery instead made a full scan take 17s.
-CREATE VIEW resolved_track_artist AS
+CREATE TEMP VIEW resolved_track_artist AS
 SELECT ta.track_id, ta.position,
        COALESCE(aa.canonical_artist_id, ta.artist_id) AS artist_id
 FROM track_artist ta
 LEFT JOIN artist_alias aa ON aa.artist_id = ta.artist_id;
 
-CREATE VIEW resolved_album_artist AS
+CREATE TEMP VIEW resolved_album_artist AS
 SELECT ab.album_id,
        COALESCE(aa.canonical_artist_id, ab.artist_id) AS artist_id
 FROM album_artist ab
@@ -537,7 +578,7 @@ LEFT JOIN artist_alias aa ON aa.artist_id = ab.artist_id;
 
 -- One row per track credit, resolved, with whether that artist also holds
 -- an album credit on the track's own album.
-CREATE VIEW track_artist_credit AS
+CREATE TEMP VIEW track_artist_credit AS
 SELECT rta.track_id,
        MIN(rta.position) AS position,
        rta.artist_id,
@@ -558,7 +599,7 @@ GROUP BY rta.track_id, rta.artist_id;
 -- The fallback is a join against a per-track aggregate, not a correlated
 -- NOT EXISTS: as a subquery it re-materialised the whole credit view once
 -- per credit row, turning a 0.1s scan into 19s.
-CREATE VIEW track_artist_role AS
+CREATE TEMP VIEW track_artist_role AS
 SELECT c.track_id, c.position, c.artist_id, c.name,
        CASE WHEN c.is_album_artist = 1 OR h.any_album_artist = 0
             THEN 'primary' ELSE 'featured' END AS role
@@ -578,7 +619,7 @@ JOIN (
 -- ungrouped aggregate over the whole credit table, which a WHERE track_id=?
 -- can't filter into -- that made every single-row lookup 44ms and took
 -- /dev/canonical (hundreds of such lookups) past 20s to render.
-CREATE VIEW track_artists AS
+CREATE TEMP VIEW track_artists AS
 SELECT track_id,
        COALESCE(primary_names, '')
        || CASE WHEN featured_names IS NOT NULL
@@ -605,50 +646,105 @@ FROM (
 -- playlist. The join to track_group silently drops any track without a
 -- track_group row -- every reader must call canonical.ensure_track_groups(conn)
 -- first, exactly as the canonical pages do.
-CREATE VIEW generation_presence AS
+CREATE TEMP VIEW generation_presence AS
 SELECT DISTINCT g.ordinal, m.track_id, tg.version_id, tg.song_id
 FROM generation g
 JOIN membership m ON m.playlist_id = g.playlist_id AND m.removed_at IS NULL
 JOIN track_group tg ON tg.track_id = m.track_id;
 
-COMMIT;
 """
 
 
-_VIEW_NAMES = frozenset(re.findall(r"CREATE VIEW (\w+)", VIEWS))
+_VIEW_NAMES = frozenset(re.findall(r"CREATE TEMP VIEW (\w+)", VIEWS))
+
+# The shared tables, shadowed by filtered TEMP views on a connection that enforces
+# visibility. Writers into them say `catalog.<table>` outright (an INSERT through a
+# view fails, and a read-before-write through one would call a track the account
+# cannot see "missing" and then collide with it on the primary key).
+_VISIBLE_TABLES = {
+    "track": "symr_track_visible(track_id)",
+    "track_artist": "symr_track_visible(track_id)",
+    "album": "symr_album_visible(album_id)",
+    "album_artist": "symr_album_visible(album_id)",
+    "artist": "symr_artist_visible(artist_id)",
+}
+
+# Tests that predate AB2 build one library and read it back, which is the world
+# before the split; conftest turns this off for them and the isolation and
+# visibility tests turn it on. Production never touches it.
+ENFORCE_VISIBILITY = True
+
+# Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
+# it is created or migrated on its next connection, a file at it costs one pragma.
+ACCOUNT_SCHEMA_VERSION = 1
+CATALOG_SCHEMA_VERSION = 1
 
 
-def _ensure_views(conn):
-    """Rebuilds the views only when their definition actually changed.
+class _Visible:
+    """The three id sets one connection filters through, refreshed after the
+    connection commits. Holds no reference to the connection: it is captured by the
+    functions registered on it, and a cycle would keep a closed connection alive."""
 
-    The rebuild is the one thing at startup that needs a write lock, and it
-    can't take one while the pull thread holds a write transaction: it waits
-    out sqlite3's 5s default and then raises "database is locked", which
-    under SYMR_DEBUG=1 means a .py save mid-pull fails the reload. Hashing
-    VIEWS makes the ordinary restart a pure read, so only a real edit to the
-    definitions needs the lock.
+    def __init__(self, account_id):
+        self.account_id = account_id
+        self.sets = None
+        # Ids this connection has written but not committed yet. The checker reads
+        # committed data only, so without these an ingest could not read back what
+        # it had just written.
+        self.extra_tracks = set()
+        self.extra_albums = set()
+        self.extra_artists = set()
 
-    The presence check covers a DB whose hash is current but whose views were
-    dropped out from under it -- the hash alone would skip the rebuild.
-    """
-    digest = hashlib.sha256(VIEWS.encode()).hexdigest()
-    row = conn.execute("SELECT value FROM meta WHERE key = 'views_hash'").fetchone()
-    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'view'")}
-    if row and row[0] == digest and _VIEW_NAMES <= have:
-        return
-    conn.executescript(VIEWS)
-    # Only after a successful rebuild -- a failed one must not record its hash.
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('views_hash', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (digest,),
-    )
+    def refresh(self):
+        # The extras are *not* cleared here: a refresh happens on the first read
+        # after a commit, which can come after an ingest has already noted rows
+        # that this transaction has not committed. Only commit and rollback end
+        # their usefulness (forget()).
+        self.sets = visibility.get(self.account_id, account_path(self.account_id), config.CATALOG_DB)
+
+    def forget(self):
+        """The transaction ended: what it wrote is either committed (and in the
+        next refresh) or gone."""
+        self.sets = None
+        self.extra_tracks.clear()
+        self.extra_albums.clear()
+        self.extra_artists.clear()
+
+    def current(self):
+        if self.sets is None:
+            self.refresh()
+        return self.sets
 
 
 class Connection(sqlite3.Connection):
-    """Plain subclass purely so callers can hang per-connection caches on it
-    -- sqlite3.Connection has no __dict__ and rejects attribute assignment.
-    See canonical._artist_display."""
+    """A subclass so callers can hang per-connection caches on it --
+    sqlite3.Connection has no __dict__ and rejects attribute assignment. See
+    canonical._artist_display. Also carries the account it was opened for."""
+
+    account_id = None
+    _visible = None
+
+    def commit(self):
+        super().commit()
+        # Its own commit is what makes this connection's writes reach its own
+        # visible set (the checker sees committed data only).
+        if self._visible is not None:
+            self._visible.forget()
+
+    def rollback(self):
+        super().rollback()
+        if self._visible is not None:
+            self._visible.forget()
+
+
+def note_ingested(conn, track_ids=(), album_ids=(), artist_ids=()):
+    """Tells a connection that enforces visibility about rows it just wrote into the
+    catalog, before they are committed. A no-op on one that does not."""
+    visible = conn._visible
+    if visible is not None:
+        visible.extra_tracks.update(track_ids)
+        visible.extra_albums.update(album_ids)
+        visible.extra_artists.update(artist_ids)
 
 
 # WAL means readers never block, but it still serializes *writers*: a
@@ -659,21 +755,79 @@ class Connection(sqlite3.Connection):
 _BUSY_TIMEOUT_SECONDS = 30
 
 
+def account_path(account_id):
+    return os.path.join(config.ACCOUNTS_DIR, f"{int(account_id)}.db")
+
+
+def _open(path):
+    # IMMEDIATE, so the implicit BEGIN before a write locks the account's file and
+    # the attached catalog together and in the same order every time (main first,
+    # then the attachment). Two connections can then never each hold one file and
+    # wait on the other's: the second one waits at the first lock it asks for.
+    # Reads are untouched, since Python begins a transaction only before DML.
+    conn = sqlite3.connect(path, factory=Connection, timeout=_BUSY_TIMEOUT_SECONDS,
+                           isolation_level="IMMEDIATE")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _views_into(conn, account_id):
+    conn.executescript(VIEWS)
+    if not ENFORCE_VISIBILITY:
+        return
+    visible = _Visible(account_id)
+    conn._visible = visible
+
+    def seen(extra_name, sets_index):
+        def check(item_id):
+            return int(item_id in getattr(visible.current(), sets_index)
+                       or item_id in getattr(visible, extra_name))
+        return check
+
+    conn.create_function("symr_track_visible", 1, seen("extra_tracks", "tracks"))
+    conn.create_function("symr_album_visible", 1, seen("extra_albums", "albums"))
+    conn.create_function("symr_artist_visible", 1, seen("extra_artists", "artists"))
+    for table, predicate in _VISIBLE_TABLES.items():
+        conn.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM catalog.{table} WHERE {predicate}")
+
+
+def connect(account_id):
+    """The signed-in account's file with the shared catalog attached as `catalog`
+    and `VIEWS` created as TEMP views (docs/specs/accounts-AB2.md §3.3). A request
+    gets one through get_db(); a background thread always passes the account it was
+    started for. There is no "current account" here: a connection is for one."""
+    if account_id is None:
+        raise ValueError("db.connect needs an account")
+    path = account_path(account_id)
+    os.makedirs(config.ACCOUNTS_DIR, exist_ok=True)
+    conn = _open(path)
+    conn.account_id = account_id
+    if conn.execute("PRAGMA user_version").fetchone()[0] < ACCOUNT_SCHEMA_VERSION:
+        _create_account_file(conn)
+    conn.execute("PRAGMA foreign_keys = ON")
+    # An absent catalog is created empty by ATTACH, silently: refused at startup
+    # (check_layout) for the real files, and brought up to schema here for any other.
+    conn.execute("ATTACH DATABASE ? AS catalog", (config.CATALOG_DB,))
+    if conn.execute("PRAGMA catalog.user_version").fetchone()[0] < CATALOG_SCHEMA_VERSION:
+        init_catalog()
+    _views_into(conn, account_id)
+    return conn
+
+
+def connect_catalog():
+    """The catalog alone, for work that belongs to no account."""
+    init_catalog()
+    return _open(config.CATALOG_DB)
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH, factory=Connection, timeout=_BUSY_TIMEOUT_SECONDS)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        if g.get("account_id") is None:
+            # A route that reaches the library without an account is a bug in the
+            # gate or the hook behind it, never a case to answer with someone's data.
+            raise RuntimeError("no account is bound to this request")
+        g.db = connect(g.account_id)
     return g.db
-
-
-def connect():
-    """A standalone connection for use outside a Flask request context
-    (e.g. the snapshot pull's background thread)."""
-    conn = sqlite3.connect(DB_PATH, factory=Connection, timeout=_BUSY_TIMEOUT_SECONDS)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
 
 
 def close_db(e=None):
@@ -682,146 +836,73 @@ def close_db(e=None):
         conn.close()
 
 
-def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    # WAL lets the snapshot pull's background-thread writes and page-load
-    # reads run concurrently instead of blocking each other (a long pull
-    # would otherwise risk "database is locked" on a page load). This is a
-    # persistent, database-level setting — applied once here is enough.
+# -- Creating and checking the files ------------------------------------------
+
+
+def init_catalog():
+    """Creates or brings up to date catalog.db. Idempotent, and cheap when current."""
+    os.makedirs(os.path.dirname(os.path.abspath(config.CATALOG_DB)), exist_ok=True)
+    conn = sqlite3.connect(config.CATALOG_DB, timeout=_BUSY_TIMEOUT_SECONDS)
+    try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] >= CATALOG_SCHEMA_VERSION:
+            return
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(CATALOG_SCHEMA)
+        _migrate_catalog(conn)
+        conn.execute(f"PRAGMA user_version = {CATALOG_SCHEMA_VERSION}")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _create_account_file(conn):
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    _migrate(conn)
-    _ensure_views(conn)
+    conn.executescript(ACCOUNT_SCHEMA)
+    _migrate_account(conn)
     conn.execute(
         "INSERT INTO board (id, name) SELECT 1, 'Default' "
         "WHERE NOT EXISTS (SELECT 1 FROM board WHERE id = 1)"
     )
+    conn.execute(f"PRAGMA user_version = {ACCOUNT_SCHEMA_VERSION}")
     conn.commit()
-    conn.close()
 
 
-def _migrate(conn):
-    """Additive migrations for DBs created before a column existed."""
-    card_columns = {row[1] for row in conn.execute("PRAGMA table_info(card)")}
-    if "note" not in card_columns:
-        conn.execute("ALTER TABLE card ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+def _migrate_catalog(conn):
+    """Additive migrations for a catalog older than CATALOG_SCHEMA_VERSION. None
+    yet: the files are born at the current schema, and the pre-AB2 migrations
+    belonged to symr.db, which only migrate_accounts.py reads now."""
 
-    snapshot_columns = {row[1] for row in conn.execute("PRAGMA table_info(snapshot)")}
-    for column, ddl in (
-        ("snapshot_id", "ALTER TABLE snapshot ADD COLUMN snapshot_id TEXT"),
-        ("last_changed_at", "ALTER TABLE snapshot ADD COLUMN last_changed_at TEXT"),
-        ("tracks_pulled_at", "ALTER TABLE snapshot ADD COLUMN tracks_pulled_at TEXT"),
-        ("unfollowed_at", "ALTER TABLE snapshot ADD COLUMN unfollowed_at TEXT"),
-        ("description", "ALTER TABLE snapshot ADD COLUMN description TEXT"),
-        ("last_pull_error", "ALTER TABLE snapshot ADD COLUMN last_pull_error TEXT"),
-        ("generation_declined",
-         "ALTER TABLE snapshot ADD COLUMN generation_declined INTEGER NOT NULL DEFAULT 0"),
-        ("tracks_pulled_snapshot_id", "ALTER TABLE snapshot ADD COLUMN tracks_pulled_snapshot_id TEXT"),
-    ):
-        if column not in snapshot_columns:
-            conn.execute(ddl)
 
-    # Asserts exactly what today's refresh logic already believes -- that a
-    # stored snapshot_id matching Spotify's means the stored items are
-    # current (docs/specs/partial-pulls-J.md §2.9). Without this, the first
-    # refresh after J ships would treat all playlists as stale.
-    conn.execute(
-        "UPDATE snapshot SET tracks_pulled_snapshot_id = snapshot_id "
-        "WHERE tracks_pulled_at IS NOT NULL AND tracks_pulled_snapshot_id IS NULL"
-    )
+def _migrate_account(conn):
+    """The same, for an account file."""
 
-    # roundtrip_failed_uri briefly stored a free-text `reason` that was also
-    # matched on as control flow. Recreate it with the slug enum -- only ever
-    # while empty, which it is in every DB that has the old shape.
-    failed_uri_columns = {row[1] for row in conn.execute("PRAGMA table_info(roundtrip_failed_uri)")}
-    if "reason" in failed_uri_columns:
-        if conn.execute("SELECT COUNT(*) FROM roundtrip_failed_uri").fetchone()[0] == 0:
-            conn.execute("DROP TABLE roundtrip_failed_uri")
-            conn.executescript(SCHEMA)
-        else:
-            raise RuntimeError(
-                "roundtrip_failed_uri still has the old `reason` column and is not empty; "
-                "migrate it by hand rather than losing rows"
-            )
 
-    canonical_group_columns = {row[1] for row in conn.execute("PRAGMA table_info(canonical_group)")}
-    if "auto_run_id" not in canonical_group_columns:
-        conn.execute("ALTER TABLE canonical_group ADD COLUMN auto_run_id INTEGER")
-
-    track_columns = {row[1] for row in conn.execute("PRAGMA table_info(track)")}
-    for column, ddl in (
-        ("isrc", "ALTER TABLE track ADD COLUMN isrc TEXT"),
-    ):
-        if column not in track_columns:
-            conn.execute(ddl)
-
-    album_columns = {row[1] for row in conn.execute("PRAGMA table_info(album)")}
-    for column, ddl in (
-        ("tracklist_json", "ALTER TABLE album ADD COLUMN tracklist_json TEXT"),
-        ("tracklist_pulled_at", "ALTER TABLE album ADD COLUMN tracklist_pulled_at TEXT"),
-    ):
-        if column not in album_columns:
-            conn.execute(ddl)
-
-    artist_columns = {row[1] for row in conn.execute("PRAGMA table_info(artist)")}
-    for column, ddl in (
-        ("image_url", "ALTER TABLE artist ADD COLUMN image_url TEXT"),
-        ("detail_pulled_at", "ALTER TABLE artist ADD COLUMN detail_pulled_at TEXT"),
-    ):
-        if column not in artist_columns:
-            conn.execute(ddl)
-
-    play_columns = {row[1] for row in conn.execute("PRAGMA table_info(play)")}
-    if "poll_id" not in play_columns:
-        conn.execute("ALTER TABLE play ADD COLUMN poll_id INTEGER REFERENCES scrobble_poll(id)")
-    # docs/specs/play-context-AC.md §2.1. Verbatim context uri; NULL = none known.
-    if "context_uri" not in play_columns:
-        conn.execute("ALTER TABLE play ADD COLUMN context_uri TEXT")
-    # Here rather than in SCHEMA: on a DB that predates the column, SCHEMA runs
-    # first and an index on a column that does not exist yet would fail.
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_play_context ON play(context_uri)")
-
-    import_columns = {row[1] for row in conn.execute("PRAGMA table_info(play_import)")}
-    for column in ("contexts_carried", "contexts_unmatched"):
-        if column not in import_columns:
-            conn.execute(f"ALTER TABLE play_import ADD COLUMN {column} INTEGER")
-
-    wanted_uri_columns = {row[1] for row in conn.execute("PRAGMA table_info(wanted_uri)")}
-    if "album_id" not in wanted_uri_columns:
-        conn.execute("ALTER TABLE wanted_uri ADD COLUMN album_id TEXT")
-        # One-time backfill from the tracklists already stored (9 albums, 37
-        # wanted_uri rows when this migration was written) -- matched by uri,
-        # the only thing both sides share. This connection has no row_factory
-        # (see init_db()), so rows are plain tuples here, not sqlite3.Row.
-        for album_id, tracklist_json in conn.execute(
-            "SELECT album_id, tracklist_json FROM album WHERE tracklist_json IS NOT NULL"
-        ):
-            for item in json.loads(tracklist_json):
-                uri = item.get("uri")
-                if uri:
-                    conn.execute(
-                        "UPDATE wanted_uri SET album_id = ? WHERE uri = ? AND album_id IS NULL",
-                        (album_id, uri),
-                    )
-
-    # These two were briefly written as naive UTC ("2026-07-30 13:34:51"),
-    # which the front-end parsed as local time and rendered hours off. Rewrite
-    # them in the ISO-8601-with-Z form everything else uses. Idempotent: rows
-    # already carrying a Z are skipped.
-    for table, column in (("reviewed_pair", "decided_at"), ("canonical_group", "created_at")):
-        conn.execute(
-            f"UPDATE {table} SET {column} = replace({column}, ' ', 'T') || 'Z' "
-            f"WHERE {column} IS NOT NULL AND {column} NOT LIKE '%Z'"
+def check_layout():
+    """Refuses to start on the old single-file layout (§3.2): a quiet empty start
+    beside a library the owner has not migrated yet would look like data loss."""
+    if os.path.exists(config.DB_PATH) and not os.path.exists(config.CATALOG_DB):
+        raise RuntimeError(
+            f"{config.DB_PATH} exists and {config.CATALOG_DB} does not: this is the "
+            "pre-AB2 layout. Run `python -m migrate_accounts` first (it never writes "
+            f"{config.DB_PATH}), or move that file away to start an empty library."
         )
 
 
-# -- Meta key/value store -------------------------------------------------
+def init_db():
+    """What startup runs: the layout check and the catalog. An account's file is
+    made by its first connection."""
+    check_layout()
+    init_catalog()
+
+
+def table_names(schema):
+    return frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", schema))
+
+
+# -- Meta key/value stores ------------------------------------------------
 #
 # For app/job connections only -- get_meta() indexes by column name, so it
-# needs the sqlite3.Row factory that get_db()/connect() set and init_db()
-# deliberately does not. That is why _ensure_views() above still reads
-# `views_hash` with its own query rather than calling get_meta(): it runs on
-# the init_db() connection, where a row is a plain tuple.
+# needs the sqlite3.Row factory that connect() sets.
 
 
 def set_meta(conn, key, value):
@@ -834,4 +915,17 @@ def set_meta(conn, key, value):
 
 def get_meta(conn, key):
     row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_catalog_meta(conn, key, value):
+    conn.execute(
+        "INSERT INTO catalog_meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def get_catalog_meta(conn, key):
+    row = conn.execute("SELECT value FROM catalog_meta WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else None

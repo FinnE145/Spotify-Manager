@@ -12,6 +12,7 @@ partial run simply picks up wherever it left off."""
 import json
 from collections import defaultdict
 
+import api_log
 import canonical
 import db
 import entities
@@ -21,7 +22,7 @@ import roundtrip
 from jobs import RateLimited
 from spotify_client import get_spotify_client
 
-_status = jobs.JobStatus(
+_status = jobs.AccountStatus(
     "backfill",
     phase=None,  # "working" | "done" | "stopped" | "error"
     generations=None,  # which button was clicked (2 or 7); survives into the terminal state
@@ -82,6 +83,19 @@ def _settled_map(conn):
             row["album_id"], 0
         ) - queued.get(row["album_id"], 0)
     return missing_map
+
+
+def _album_missing(conn, album_id):
+    """_settled_map's number for one album, for the recheck in _run."""
+    row = conn.execute("SELECT total_tracks FROM album WHERE album_id = ?", (album_id,)).fetchone()
+    if row is None:
+        return 0
+    owned = conn.execute("SELECT COUNT(*) FROM track WHERE album_id = ?", (album_id,)).fetchone()[0]
+    queued = conn.execute(
+        "SELECT COUNT(*) FROM wanted_uri w LEFT JOIN played_uri_track x ON x.uri = w.uri "
+        "WHERE w.album_id = ? AND x.track_id IS NULL", (album_id,)
+    ).fetchone()[0]
+    return (row["total_tracks"] or 0) - owned - queued
 
 
 def _unhandled_ordinals_desc(conn, settled):
@@ -233,14 +247,15 @@ def _fetch_full_tracklist(conn, sp, album_id):
         page = jobs.call(_status, sp.next, page)
         items.extend(page.get("items") or [])
     conn.execute(
-        "UPDATE album SET tracklist_json = ?, tracklist_pulled_at = ? WHERE album_id = ?",
+        "UPDATE catalog.album SET tracklist_json = ?, tracklist_pulled_at = ? WHERE album_id = ?",
         (json.dumps(items, separators=(",", ":")), jobs.now_iso(), album_id),
     )
 
 
 def _run(n_generations):
-    conn = db.connect()
-    sp = get_spotify_client()
+    account_id = api_log.current_account()
+    conn = db.connect(account_id)
+    sp = get_spotify_client(account_id)
     try:
         _status.reset(phase="working", started_at=jobs.now_iso(), generations=n_generations)
         if sp is None:
@@ -262,10 +277,14 @@ def _run(n_generations):
                 break
             _status.set(current_album=album_id)
             try:
+                # Rechecked just before the fetch (accounts-AB2.md §6.5): the
+                # catalog is shared, so another account may have stored this
+                # album's tracklist, or its missing tracks, since the work list
+                # was derived. Either way the fetch is skipped at zero requests.
                 row = conn.execute(
                     "SELECT tracklist_pulled_at FROM album WHERE album_id = ?", (album_id,)
                 ).fetchone()
-                if row and row["tracklist_pulled_at"] is None:
+                if row and row["tracklist_pulled_at"] is None and _album_missing(conn, album_id) > 0:
                     _fetch_full_tracklist(conn, sp, album_id)
                 queued = entities.queue_wanted_uris(conn, album_id, source="backfill")
                 _status.add(uris_queued=queued)

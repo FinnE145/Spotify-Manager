@@ -63,13 +63,18 @@ def load_key(path):
     return key
 
 
-def encrypt(key, text):
+def encrypt(key, text, aad=None):
+    """`aad` binds the ciphertext to what it is for (the default is the TOTP
+    secret's): a value sealed for one purpose, or for one account's row, fails to
+    open when copied into another."""
     nonce = secrets.token_bytes(12)
-    sealed = AESGCM(key).encrypt(nonce, text.encode("utf-8"), settings.TOTP_AAD)
+    sealed = AESGCM(key).encrypt(nonce, text.encode("utf-8"),
+                                 settings.TOTP_AAD if aad is None else aad)
     return base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
 
 
-def decrypt(key, token):
-    """Raises cryptography's InvalidTag when this key didn't seal it."""
+def decrypt(key, token, aad=None):
+    """Raises cryptography's InvalidTag when this key (or this `aad`) didn't seal it."""
     raw = base64.urlsafe_b64decode(token.encode("ascii"))
-    return AESGCM(key).decrypt(raw[:12], raw[12:], settings.TOTP_AAD).decode("utf-8")
+    return AESGCM(key).decrypt(raw[:12], raw[12:],
+                               settings.TOTP_AAD if aad is None else aad).decode("utf-8")

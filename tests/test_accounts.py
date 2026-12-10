@@ -145,7 +145,7 @@ def test_callback_is_refused_anonymously_and_never_reaches_the_token_exchange(
         def get_access_token(self, code, as_dict=False):
             exchanges.append(code)
 
-    monkeypatch.setattr(app_module, "get_auth_manager", lambda: _Manager())
+    monkeypatch.setattr(app_module, "get_auth_manager", lambda account_id=None: _Manager())
     with anon_client.session_transaction() as sess:
         sess["oauth_state"] = "the-real-state"
 
@@ -168,8 +168,8 @@ def test_a_signed_in_account_can_still_complete_the_spotify_exchange(client, mon
         def get_access_token(self, code, as_dict=False):
             exchanges.append(code)
 
-    monkeypatch.setattr(app_module, "get_auth_manager", lambda: _Manager())
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(app_module, "get_auth_manager", lambda account_id=None: _Manager())
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
     with client.session_transaction() as sess:
         sess["oauth_state"] = "the-real-state"
 
@@ -188,7 +188,7 @@ def test_internal_api_refuses_a_stranger_even_with_a_live_spotify_token(
     # could not be told apart. The spy proves nothing reached Spotify's client.
     asked = []
     real = app_module.get_spotify_client
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: asked.append(True) or real())
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: asked.append(True) or real(account_id))
 
     resp = anon_client.get("/api/snapshot/status")
 
@@ -197,12 +197,13 @@ def test_internal_api_refuses_a_stranger_even_with_a_live_spotify_token(
 
 
 def test_signed_in_without_a_spotify_token_a_page_goes_to_spotify_and_an_api_call_gets_503(
-    client, monkeypatch
+    client, spotify_app, monkeypatch
 ):
     # source: accounts-AB1.md §4.5 / Tests 3 -- "a page redirects to /spotify/login;
     # an internal /api/* call answers 503 spotify_not_connected (replaces 401
-    # not_authenticated)". 401 is the gate's alone now.
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    # not_authenticated)". 401 is the gate's alone now. With an app set up (the
+    # `spotify_app` fixture), the page goes to Spotify to connect it.
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
     page = client.get("/dev/snapshot")
     api = client.get("/api/snapshot/status")
@@ -214,11 +215,24 @@ def test_signed_in_without_a_spotify_token_a_page_goes_to_spotify_and_an_api_cal
         assert resp.get_json() == {"error": "spotify_not_connected", "detail": None}
 
 
-def test_the_spotify_connection_endpoints_need_no_token_to_be_reached(client, monkeypatch):
+def test_with_no_spotify_app_a_page_goes_to_settings_and_an_api_call_still_gets_503(client, monkeypatch):
+    # source: accounts-AB2.md §6.3 / D10 -- "no app -> pages redirect to /settings;
+    # the internal /api/* still answers 503 spotify_not_connected in both cases"
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
+
+    page = client.get("/dev/snapshot")
+    api = client.get("/api/snapshot/status")
+
+    assert page.status_code == 302 and page.headers["Location"].endswith("/settings")
+    assert api.status_code == 503
+    assert api.get_json() == {"error": "spotify_not_connected", "detail": None}
+
+
+def test_the_spotify_connection_endpoints_need_no_token_to_be_reached(client, spotify_app, monkeypatch):
     # source: accounts-AB1.md §4.5 -- the guard "skips exactly the endpoints that
     # exist to make the connection": signed in with no token, /spotify/login must
     # still redirect into Spotify and not loop back to itself.
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
     resp = client.get("/spotify/login")
 
@@ -230,7 +244,7 @@ def test_health_and_the_account_pages_need_no_spotify_connection(client, monkeyp
     # source: accounts-AB1.md §4.5 -- the guard "skips ... `health`, the auth
     # Blueprint": signed in with no token, the account page and /health still
     # answer, and an unknown path is a plain 404, not a redirect to Spotify.
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
     assert client.get("/health").status_code == 200
     account = client.get("/account")
@@ -238,7 +252,7 @@ def test_health_and_the_account_pages_need_no_spotify_connection(client, monkeyp
     assert client.get("/no/such/page").status_code == 404
 
 
-def test_v1_reads_still_get_the_score_backstop(anon_client, monkeypatch):
+def test_v1_reads_still_get_the_score_backstop(anon_client, admin_account, monkeypatch):
     # source: accounts-AB1.md §4.1 -- refresh_scores is unchanged: it runs for v1,
     # whose reads need fresh scores, even though require_spotify skips v1. (An
     # exemption "following require_spotify's" would leave v1 serving stale ones.)
@@ -252,11 +266,13 @@ def test_v1_reads_still_get_the_score_backstop(anon_client, monkeypatch):
     assert calls == [True]
 
 
-def test_v1_answers_anonymously_and_does_not_ask_for_the_spotify_client(anon_client, monkeypatch):
+def test_v1_answers_anonymously_and_does_not_ask_for_the_spotify_client(
+    anon_client, admin_account, monkeypatch
+):
     # source: accounts-AB1.md D2 / §4.3 / Tests 4 -- "v1 answers anonymously", and
     # still before get_spotify_client(), which a v1 request must never cause.
     asked = []
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: asked.append(True))
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: asked.append(True))
 
     assert anon_client.get("/api/v1/tracks").status_code == 200
     assert anon_client.get("/api/v1/").status_code == 200
@@ -284,15 +300,22 @@ def test_signup_exists_only_until_the_first_account_does(app):
 
 
 @pytest.mark.signup_check
-@pytest.mark.parametrize("mode", ["invite", "open"])
-def test_startup_refuses_any_signup_mode_but_owner(monkeypatch, mode):
-    # source: accounts-AB1.md §3.1 / D1 / Tests 5 -- "check() refuses invite and
-    # open", naming the variable and never a value. Through create_app(): a check
-    # that exists but is never reached would pass a direct call to it.
-    monkeypatch.setattr(config, "SIGNUP_MODE", mode)
+def test_startup_refuses_open_signup(monkeypatch):
+    # source: accounts-AB2.md §7 / Tests "Invites" -- "startup accepts `invite` and
+    # still refuses `open`" (replaces AB1's "only `owner`"). Through create_app():
+    # a check that exists but is never reached would pass a direct call to it.
+    monkeypatch.setattr(config, "SIGNUP_MODE", "open")
 
-    with pytest.raises(RuntimeError, match="SYMR_SIGNUP_MODE must be owner"):
+    with pytest.raises(RuntimeError, match="SYMR_SIGNUP_MODE must be owner or invite"):
         app_module.create_app()
+
+
+@pytest.mark.signup_check
+def test_startup_accepts_invite_signup(monkeypatch):
+    # source: accounts-AB2.md §7 / D11 -- invite mode is switched on
+    monkeypatch.setattr(config, "SIGNUP_MODE", "invite")
+
+    assert app_module.create_app() is not None
 
 
 @pytest.mark.signup_check

@@ -68,10 +68,11 @@ def test_the_coverage_exemption_does_not_open_a_door_to_the_library():
         sqlite3.connect("/tmp/coverage-but-not-really/symr.db")
 
 
-def test_credentials_are_dummies_not_the_real_ones():
-    # source: P2_tests.md §4.1 step 2 -- load_dotenv() must not have overridden these
-    assert config.SPOTIFY_CLIENT_ID == "test-client-id"
-    assert config.SPOTIFY_CLIENT_SECRET == "test-client-secret"
+def test_the_spotify_app_credentials_are_not_in_the_environment_config():
+    # source: accounts-AB2.md §3.4 -- the app no longer reads SPOTIFY_CLIENT_ID /
+    # SPOTIFY_CLIENT_SECRET at all (each account holds its own, D5)
+    assert not hasattr(config, "SPOTIFY_CLIENT_ID")
+    assert not hasattr(config, "SPOTIFY_CLIENT_SECRET")
 
 
 # -- No network, ever -------------------------------------------------------
@@ -92,12 +93,12 @@ def test_outbound_sockets_are_blocked():
 
 
 def test_spotify_client_is_unauthenticated_and_makes_no_request():
-    # source: P2_tests.md §4.1 -- dummy credentials plus an empty token cache
-    # make a real authed client structurally impossible. No network guard is
-    # doing the work here: with no cached token there is nothing to refresh.
+    # source: P2_tests.md §4.1 -- an account with no Spotify app of its own makes a
+    # real authed client structurally impossible. No network guard is doing the
+    # work here: with no app there is nothing to refresh.
     from spotify_client import get_spotify_client
 
-    assert get_spotify_client() is None
+    assert get_spotify_client(conftest.TEST_ACCOUNT_ID) is None
 
 
 def test_sqlite_dbapi2_connect_is_guarded_too():
@@ -192,3 +193,13 @@ def test_the_source_convention_check_can_actually_fail():
                for _, _, func, _ in found)
     # And a body with no marker is genuinely detected as missing.
     assert not any(marker in "def test_x():\n    assert True" for marker in _SOURCE_MARKERS)
+
+
+def test_the_guard_judges_the_path_inside_a_file_uri_not_the_uri_text():
+    # source: accounts-AB2.md §5 step 2 -- the migration opens symr.db as a
+    # `file:` URI; the guard must still refuse one outside the temp dir
+    with pytest.raises(RuntimeError, match="Refusing to open a database"):
+        sqlite3.connect("file:///etc/symr.db?mode=ro", uri=True)
+    inside = os.path.join(conftest.TMP_DIR, "uri-probe.db")
+    sqlite3.connect(inside).close()
+    sqlite3.connect("file://" + inside + "?mode=ro", uri=True).close()

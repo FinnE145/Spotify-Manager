@@ -1,4 +1,8 @@
-"""Byte-exact HTML golden snapshot capture/compare (P2_tests.md §4.6).
+"""
+PRE-AB2: this tooling restores and opens a single database file, which no longer
+exists (docs/specs/accounts-AB2.md §3). It is inert and stays so until it is re-based
+on `catalog.db` plus an account file; `db.connect()` below now needs an account id.
+Byte-exact HTML golden snapshot capture/compare (P2_tests.md §4.6).
 
 **The tooling is committed here; the snapshots are never committed.** A
 permanently-maintained byte-exact suite fails on nearly every feature branch

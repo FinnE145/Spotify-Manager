@@ -5,6 +5,8 @@ ordering.
 
 import pytest
 
+import conftest
+
 import builders
 import scoring
 
@@ -193,7 +195,7 @@ def test_the_backstop_pair_is_captured_before_the_recompute_reads_its_inputs(
     def _mid_run_write(*args, **kwargs):
         if not called:
             called.append(True)
-            side_conn = db.connect()
+            side_conn = db.connect(conftest.TEST_ACCOUNT_ID)
             builders.make_play(side_conn, track_id="t1", ts=builders.days_ago(5))
             side_conn.close()
         return real_version_horizons(*args, **kwargs)

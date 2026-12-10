@@ -11,9 +11,11 @@ matching the real endpoint and the order §4.3's predecessor derivation
 depends on.
 """
 
+import pytest
 from spotipy.exceptions import SpotifyException
 
 import builders
+import conftest
 import db
 import fakes
 import history_import
@@ -21,6 +23,7 @@ import jobs
 import roundtrip
 import scrobble
 import snapshot
+import spotify_client
 
 
 def uri(track_id):
@@ -374,7 +377,7 @@ def test_a_returned_track_still_missing_an_isrc_is_settled(conn, fake_spotify):
     # source: scrobbling-R.md §5.2 -- "After the round-trip upserts a
     # returned track, if its isrc is still NULL, INSERT OR IGNORE the track
     # into track_isrc_absent."
-    fake_spotify.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
     fake_spotify.add_track(fakes.spotify_track("t1", external_ids={}))
 
     roundtrip._load_and_read(conn, fake_spotify, "batch 1/1", [uri("t1")])
@@ -387,7 +390,7 @@ def test_a_returned_track_still_missing_an_isrc_is_settled(conn, fake_spotify):
 def test_a_returned_track_that_fills_the_isrc_is_not_settled(conn, fake_spotify):
     # source: scrobbling-R.md Tests clause 6 -- "one that fills the ISRC in
     # does not."
-    fake_spotify.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
 
     roundtrip._load_and_read(conn, fake_spotify, "batch 1/1", [uri("t1")])
 
@@ -576,13 +579,13 @@ def test_polling_does_not_claim_the_job_slot(fake_spotify, conn):
 def test_polling_succeeds_while_a_job_holds_the_slot(fake_spotify, conn):
     # source: scrobbling-R.md Tests clause 13 -- "succeeds while a job holds
     # the slot."
-    jobs._active = "snapshot"
+    jobs._active[conftest.TEST_ACCOUNT_ID] = "snapshot"
     try:
         track = fakes.spotify_track("t1", duration_ms=200_000)
         fake_spotify.add_recently_played(track, "2026-06-15T10:00:00.000Z")
         scrobble.poll(conn)
     finally:
-        jobs._active = None
+        jobs._active.pop(conftest.TEST_ACCOUNT_ID, None)
 
     assert conn.execute("SELECT COUNT(*) FROM play").fetchone()[0] == 1
 
@@ -698,7 +701,15 @@ class _StopLoop(Exception):
     """Raised from the patched sleep to end _loop's infinite while."""
 
 
-def test_the_loop_survives_an_exception_raised_after_the_request(monkeypatch, conn):
+@pytest.fixture
+def connected(admin_account, conn):
+    """The test account exists in auth.db and holds a Spotify app with a token:
+    what the loop needs to consider it at all (accounts-AB2.md §4)."""
+    spotify_client.put_app_for_migration(conn, "id", "secret", {"access_token": "t"})
+    return admin_account
+
+
+def test_the_loop_survives_an_exception_raised_after_the_request(monkeypatch, conn, connected):
     # source: scrobbling-R.md §4.5 -- "That guarantee covers the whole loop
     # body, not just the request." Nothing restarts this thread, so an escape
     # here ends scrobbling until the container restarts. Reaching the patched
@@ -727,7 +738,7 @@ def test_a_loop_error_is_recorded_without_the_failing_connection(conn):
     # source: scrobbling-R.md §4.5 -- recorded "on a fresh connection (the one
     # that raised may be the problem)". Asserting the row lands proves the
     # recorder does not reuse a caller-supplied handle.
-    scrobble._record_loop_error(ValueError("database is locked"))
+    scrobble._record_loop_error(conftest.TEST_ACCOUNT_ID, ValueError("database is locked"))
 
     row = last_poll(conn)
     assert row is not None
@@ -993,7 +1004,7 @@ def test_a_missing_token_records_a_poll_row_and_returns(monkeypatch, conn):
     # "logs and continues rather than killing the thread, so a server that has
     # been redeployed but not yet re-consented (§8) recovers on its own". §8's
     # scope change makes this the *expected* state after every deploy.
-    monkeypatch.setattr(scrobble, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(scrobble, "get_spotify_client", lambda account_id=None: None)
 
     scrobble.poll(conn)
 
@@ -1079,7 +1090,8 @@ def test_no_poller_in_this_process_reports_no_next_poll(conn):
     # thread starts only from serve.py). It previously derived a time from the
     # last poll row, which on a machine that never polls is a schedule nothing
     # intends to keep.
-    assert scrobble._next_wake_at is None
+    assert scrobble._next_wake_at == {}
+    assert scrobble.next_wake_at() is None
     assert scrobble.index_data(conn)["next_poll_at"] is None
 
 
@@ -1088,17 +1100,17 @@ def test_the_next_poll_time_comes_from_the_thread_not_the_last_poll(fake_spotify
     # row without touching the thread's sleep, so a value derived from that
     # row drifts from the real schedule by up to a full interval. This asserts
     # a poll does *not* move it.
-    scrobble._next_wake_at = "2026-06-15T14:00:00Z"
+    scrobble._next_wake_at[conftest.TEST_ACCOUNT_ID] = "2026-06-15T14:00:00Z"
 
     scrobble.poll(conn)
 
     assert scrobble.index_data(conn)["next_poll_at"] == "2026-06-15T14:00:00Z"
 
 
-def test_the_loop_records_its_own_next_wake_time(monkeypatch, conn):
-    # source: scrobbling-R.md §7 -- exact, not an estimate: the interval is a
-    # fixed sleep, so the thread knows the second it will wake. FROZEN_NOW
-    # (12:00:00) + 6000s.
+def test_the_loop_records_its_own_next_wake_time(monkeypatch, conn, connected):
+    # source: scrobbling-R.md §7 / accounts-AB2.md §4 -- exact, not an estimate:
+    # each account's interval is fixed, so the thread knows the second it will
+    # serve it next. FROZEN_NOW (12:00:00) + 6000s.
     monkeypatch.setattr(scrobble, "poll", lambda _conn: None)
     monkeypatch.setattr(scrobble.time, "sleep", lambda _s: (_ for _ in ()).throw(_StopLoop))
 
@@ -1107,7 +1119,7 @@ def test_the_loop_records_its_own_next_wake_time(monkeypatch, conn):
     except _StopLoop:
         pass
 
-    assert scrobble._next_wake_at == "2026-06-15T13:40:00Z"
+    assert scrobble._next_wake_at == {conftest.TEST_ACCOUNT_ID: "2026-06-15T13:40:00Z"}
 
 
 def test_the_page_names_the_deployed_server_when_nothing_is_scheduled(client, conn):
@@ -1124,7 +1136,7 @@ def test_the_page_gives_the_exact_next_poll_time_when_one_is_scheduled(client, c
     # source: scrobbling-R.md §7 -- the exact-time branch, rendered through
     # datetime_exact_span so the browser shows a clock time rather than
     # format.js's relative phrasing.
-    scrobble._next_wake_at = "2026-06-15T13:40:00Z"
+    scrobble._next_wake_at[conftest.TEST_ACCOUNT_ID] = "2026-06-15T13:40:00Z"
 
     body = client.get("/dev/scrobble").get_data(as_text=True)
 
@@ -1136,7 +1148,7 @@ def test_a_paused_poller_says_its_next_wake_up_will_skip(client, conn):
     # source: scrobbling-R.md §7/§4.4 -- a scheduled wake-up still exists
     # while paused; it just returns without polling. Showing a bare "Next poll
     # at" there would promise a poll that will not happen.
-    scrobble._next_wake_at = "2026-06-15T13:40:00Z"
+    scrobble._next_wake_at[conftest.TEST_ACCOUNT_ID] = "2026-06-15T13:40:00Z"
     db.set_meta(conn, "scrobble_enabled", "0")
     conn.commit()
 

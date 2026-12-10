@@ -529,7 +529,7 @@ def test_stopping_is_reported_only_while_the_backfill_is_the_running_job(monkeyp
     # And the other half: with the backfill actually running, the same flag
     # does mean stopping, so the assertion above is about `running` and not
     # about stop_requested() being ignored.
-    monkeypatch.setattr(jobs, "active", lambda: "backfill")
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: "backfill")
     assert backfill.get_status()["stopping"] is True
 
 
@@ -742,7 +742,7 @@ def test_the_job_reports_not_authenticated_rather_than_running(conn, monkeypatch
     # characterization -- the guard at the top of _run. With no client there
     # is nothing to fetch, and the status has to say so rather than looking
     # like a completed empty run.
-    monkeypatch.setattr(backfill, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(backfill, "get_spotify_client", lambda account_id=None: None)
 
     status = run_job(conn, None)
 

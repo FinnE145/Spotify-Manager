@@ -223,7 +223,7 @@ def _album_payload(album_id, item_ids, next_token=None):
 def test_fetch_album_tracklist_no_client_stamps_nothing(conn, monkeypatch):
     # source: entity-pages-K.md §5.3 -- "(No client at all -- not logged in --
     # still doesn't stamp anything; that's not a real attempt.)"
-    monkeypatch.setattr(entities, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(entities, "get_spotify_client", lambda account_id=None: None)
     builders.make_album(conn, "al-1")
 
     entities.fetch_album_tracklist(conn, "al-1")
@@ -478,7 +478,7 @@ def test_fetch_artist_image_failure_stamps_but_leaves_url_null(conn, fake_spotif
 def test_fetch_artist_image_no_client_stamps_nothing(conn, monkeypatch):
     # source: entity-pages-K.md §7.1 -- same "not a real attempt" rule as the
     # album fetch.
-    monkeypatch.setattr(entities, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(entities, "get_spotify_client", lambda account_id=None: None)
     builders.make_artist(conn, "ar-1")
 
     entities.fetch_artist_image(conn, "ar-1")

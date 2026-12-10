@@ -18,7 +18,7 @@ the playlist's name and owner live before it writes anything, and a fake that
 satisfied that guard for free would let a test pass while the guard was broken.
 A round-trip test registers it on purpose:
 
-    sp.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    sp.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
 
 It can express every failure mode those loops exist to handle: a 429 carrying a
 Retry-After, a 400 on a batch, a read-back of substituted tracks that carry
@@ -28,6 +28,12 @@ Retry-After, a 400 on a batch, a read-back of substituted tracks that carry
 from collections import defaultdict
 
 from spotipy.exceptions import SpotifyException
+
+# The id every test account's round-trip playlist setting holds (conftest writes it
+# into the account's `meta` before each test). The playlist is the account's own
+# setting since AB2 (accounts-AB2.md §6.4); a test about there being no setting
+# deletes the row.
+LOADER_ID = "3Sr9aUZKYT8DDmWdcRQh00"
 
 # -- API-shaped objects ------------------------------------------------------
 #

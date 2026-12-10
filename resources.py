@@ -1842,7 +1842,7 @@ def status(conn):
     counts = api_log.request_counts(conn)
     tiers = canonical.tier_counts(conn)
     return {
-        "spotify_authenticated": get_spotify_client() is not None,
+        "spotify_authenticated": get_spotify_client(conn.account_id) is not None,
         "active_job": jobs.active(),
         "last_pull_at": one("SELECT MAX(tracks_pulled_at) FROM snapshot"),
         "scrobble": {

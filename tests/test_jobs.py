@@ -14,6 +14,7 @@ for hours. `spotify_client.py` sets `respect_retry_after_header=False`
 specifically so that decision lands here rather than inside `requests`.
 """
 
+import conftest
 import threading
 import time
 
@@ -153,7 +154,7 @@ def test_stopping_refuses_a_job_that_is_not_the_one_running():
 def test_a_new_job_clears_a_stop_left_over_from_the_previous_run():
     # source: jobs.try_start -- "A stop asked for during the previous run must
     # not kill this one before it starts."
-    jobs._stop_requested = True
+    jobs._stop_requested.add(conftest.TEST_ACCOUNT_ID)
     ran = threading.Event()
 
     def check():
@@ -443,12 +444,12 @@ def test_running_is_derived_from_the_slot_never_stored():
     # Set by hand rather than by starting a thread: the assertion is about
     # `get()` reading the slot, not about try_start. Restored in the finally
     # because conftest fails any test that ends with the slot still claimed.
-    jobs._active = "snapshot"
+    jobs._active[conftest.TEST_ACCOUNT_ID] = "snapshot"
     try:
         assert status.get()["running"] is True
         assert jobs.JobStatus("roundtrip", phase=None).get()["running"] is False
     finally:
-        jobs._active = None
+        jobs._active.pop(conftest.TEST_ACCOUNT_ID, None)
 
 
 def test_terminal_fields_survive_so_a_reload_still_shows_the_outcome():

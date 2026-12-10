@@ -31,7 +31,7 @@ def lapsed(monkeypatch):
     counted -- including each module's own import of the function."""
     asks = []
 
-    def no_client():
+    def no_client(account_id=None):
         asks.append(1)
         return None
 
@@ -43,7 +43,7 @@ def lapsed(monkeypatch):
 # -- Clause 1: the guard ----------------------------------------------------------------------
 
 
-def test_v1_skips_the_login_guard_and_nothing_else_does(client, conn, lapsed):
+def test_v1_skips_the_login_guard_and_nothing_else_does(client, conn, lapsed, spotify_app):
     # source: api-Z1.md §4.1 / Tests 1 -- replaces "every non-public request
     # requires a valid cached Spotify token". One test, so an exemption keyed on
     # the /api/ prefix rather than the Blueprint fails it.

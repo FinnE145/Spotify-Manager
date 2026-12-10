@@ -7,6 +7,7 @@ Every function here reads through `generation_presence`, which joins
 exactly as the real read paths must.
 """
 
+import conftest
 import pytest
 
 import builders
@@ -674,7 +675,7 @@ def test_confirm_generation_does_not_commit(conn):
     builders.make_playlist(conn, "p-37", name="v37.0.0")
     generations.confirm_generation(conn, "p-37")
 
-    other = db.connect()
+    other = db.connect(conftest.TEST_ACCOUNT_ID)
     try:
         row = other.execute(
             "SELECT 1 FROM generation WHERE playlist_id = ?", ("p-37",)
@@ -704,7 +705,7 @@ def test_decline_generation_does_not_commit(conn):
     builders.make_playlist(conn, "p-37", name="v37.0.0")
     generations.decline_generation(conn, "p-37")
 
-    other = db.connect()
+    other = db.connect(conftest.TEST_ACCOUNT_ID)
     try:
         row = other.execute(
             "SELECT generation_declined FROM snapshot WHERE playlist_id = ?", ("p-37",)

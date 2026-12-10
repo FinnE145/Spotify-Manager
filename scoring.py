@@ -27,11 +27,12 @@ import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+import api_log
 import canonical
+import config
 import db
 import generations
 import jobs
-from config import DB_PATH
 
 # ============================================================================
 # PARAMETERS -- docs/specs/scoring-H.md §10.1. Every value here was tuned in
@@ -425,6 +426,75 @@ def _subtier_scores(conn, tier, now, recent_ordinals, version_all, version_recen
     return blend(own_all, version_all, False), blend(own_recent, version_recent, True)
 
 
+# ---------------------------------------------------------------- per-account state (AB2 §4)
+
+
+def _pristine_status():
+    return {
+        "started_at": None,
+        "finished_at": None,
+        "duration_seconds": None,
+        "outcome": None,  # "ok" | "error"
+        "error": None,
+        "counts": None,
+    }
+
+
+class _State:
+    """Everything this module remembers between calls, for one account. It used
+    to be module globals, which is only right while there is one library: a
+    recompute worker, a backstop checker and a failure fingerprint are each *about*
+    an account's file, and one account's recompute must neither run for nor be
+    suppressed by another's."""
+
+    def __init__(self):
+        self.status_lock = threading.Lock()
+        self.recompute_status = _pristine_status()
+        self.worker_lock = threading.Lock()
+        self.worker_pending = False   # a recompute has been asked for and not yet started
+        self.worker_alive = False     # a worker thread exists right now
+        self.backstop_lock = threading.Lock()
+        self.checker_conn = None
+        self.last_data_version = None
+        self.last_fingerprint = None
+        self.failed_fingerprint = None  # set by recompute()'s error path (§6.2);
+                                        # cleared by _mark_seen() on the next success
+
+
+_states = {}
+_states_lock = threading.Lock()
+
+
+def _state(account_id):
+    with _states_lock:
+        state = _states.get(account_id)
+        if state is None:
+            state = _states[account_id] = _State()
+        return state
+
+
+def reset_state():
+    """Forgets every account's state, closing the checker handles: for a test's
+    start and end, nothing else."""
+    with _states_lock:
+        for state in _states.values():
+            if state.checker_conn is not None:
+                state.checker_conn.close()
+        _states.clear()
+
+
+def worker_alive(account_id=None):
+    """Whether the account's recompute worker thread exists right now."""
+    if account_id is None:
+        account_id = api_log.current_account()
+    return _state(account_id).worker_alive
+
+
+def any_worker_alive():
+    with _states_lock:
+        return any(state.worker_alive for state in _states.values())
+
+
 # ---------------------------------------------------------------- recompute (§9)
 
 
@@ -433,6 +503,9 @@ def recompute(conn):
     version/recording/release/track row, both horizons, in one transaction.
     ~1.8s (§2.11; measured 2026-08-15). Idempotent -- a second run with no
     intervening writes produces the identical table.
+
+    Of the account `conn` was opened for, and of nobody else's: `score` is in
+    that account's file.
 
     Called explicitly at the end of every job/write path that touches a
     scoring input, and as a catch-all by the read-time backstop
@@ -444,6 +517,7 @@ def recompute(conn):
     On success it also tells the backstop what it just accounted for, so an
     explicitly-triggered recompute doesn't leave the *next* request seeing
     the writes that triggered it and redoing the whole thing."""
+    state = _state(conn.account_id)
     started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     t0 = time.monotonic()
     # None until _observe() below succeeds -- a failure inside
@@ -461,7 +535,7 @@ def recompute(conn):
         # ahead of the published one, so the next ensure_fresh() sees a
         # difference and recomputes again. Taking it afterwards would record
         # that change as already-accounted-for and lose it.
-        observed = _observe()
+        observed = _observe(conn.account_id)
 
         now = datetime.now(timezone.utc)
         recent_ordinals = _recent_ordinals(conn, now)
@@ -490,14 +564,13 @@ def recompute(conn):
             # A repeatable failure: arm auto-retry suppression (§6.2) so
             # ensure_fresh() stops re-triggering a doomed recompute on every
             # request. _mark_seen() on the next success clears this.
-            global _failed_fingerprint
-            with _backstop_lock:
-                _failed_fingerprint = observed[1]
-        _record_recompute(started_at, t0, "error", str(e), None)
+            with state.backstop_lock:
+                state.failed_fingerprint = observed[1]
+        _record_recompute(state, started_at, t0, "error", str(e), None)
         raise
     else:
-        _mark_seen(observed)
-        _record_recompute(started_at, t0, "ok", None, tier_counts(conn))
+        _mark_seen(conn.account_id, observed)
+        _record_recompute(state, started_at, t0, "ok", None, tier_counts(conn))
 
 
 def tier_counts(conn):
@@ -510,31 +583,27 @@ def tier_counts(conn):
     return {tier: counts.get(tier, 0) for tier in ("version", "recording", "release", "track")}
 
 
-_status_lock = threading.Lock()
-_recompute_status = {
-    "started_at": None,
-    "finished_at": None,
-    "duration_seconds": None,
-    "outcome": None,  # "ok" | "error"
-    "error": None,
-    "counts": None,
-}
-
-
-def recompute_status():
-    """The most recent recompute() call's outcome, in this process --
-    purely in-memory, like jobs.JobStatus, so it reads as "no run yet" right
-    after a restart. That's brief in practice: the §9.3 backstop recomputes
+def recompute_status(account_id=None):
+    """The most recent recompute() call's outcome for the account, in this
+    process -- purely in-memory, like jobs.JobStatus, so it reads as "no run yet"
+    right after a restart. That's brief in practice: the §9.3 backstop recomputes
     on the very first request after any restart, so by the time anyone loads
-    /dev/scoring there has almost always already been one."""
-    with _status_lock:
-        return dict(_recompute_status)
+    /dev/scoring there has almost always already been one.
+
+    With no account at all (a sign-in page rendering the shared base template) it
+    reads as "no run yet" too, rather than raising."""
+    if account_id is None:
+        account_id = api_log.account_context.get()
+    if account_id is None:
+        return _pristine_status()
+    state = _state(account_id)
+    with state.status_lock:
+        return dict(state.recompute_status)
 
 
-def _record_recompute(started_at, t0, outcome, error, counts):
-    global _recompute_status
-    with _status_lock:
-        _recompute_status = {
+def _record_recompute(state, started_at, t0, outcome, error, counts):
+    with state.status_lock:
+        state.recompute_status = {
             "started_at": started_at,
             "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "duration_seconds": round(time.monotonic() - t0, 2),
@@ -546,65 +615,64 @@ def _record_recompute(started_at, t0, outcome, error, counts):
 
 # ---------------------------------------------------------------- async recompute worker (§3)
 
-_worker_lock = threading.Lock()
-_worker_pending = False   # a recompute has been asked for and not yet started
-_worker_alive = False     # a worker thread exists right now
-
 
 def request_recompute():
-    """Marks a recompute as wanted and returns immediately. Callers never
-    wait, never get a result, and never see an exception from the recompute
-    itself (§3.1).
+    """Marks a recompute as wanted for the thread's account and returns
+    immediately. Callers never wait, never get a result, and never see an
+    exception from the recompute itself (§3.1).
 
-    `_worker_alive` is set to True *before* the thread is spawned,
+    `worker_alive` is set to True *before* the thread is spawned,
     deliberately: it closes the window in which ensure_fresh() (§5.2) could
     see "no worker running" and act on a change the worker is about to
-    cover."""
-    global _worker_pending, _worker_alive
-    with _worker_lock:
-        _worker_pending = True
-        if _worker_alive:
+    cover. One worker per account (accounts-AB2.md §4): a recompute asked for
+    by A never runs B's, and A's worker deferring to A's job never waits on B's."""
+    account_id = api_log.current_account()
+    state = _state(account_id)
+    with state.worker_lock:
+        state.worker_pending = True
+        if state.worker_alive:
             return
-        _worker_alive = True
+        state.worker_alive = True
     try:
-        threading.Thread(target=_worker, daemon=True).start()
+        threading.Thread(target=_worker, args=(account_id,), daemon=True).start()
     except Exception:
         # The thread never ran, so _worker()'s own finally can't clear the
-        # flag -- and a stuck _worker_alive wedges scoring silently forever
+        # flag -- and a stuck worker_alive wedges scoring silently forever
         # (see _worker()). The caller still sees this raise.
-        with _worker_lock:
-            _worker_alive = False
+        with state.worker_lock:
+            state.worker_alive = False
         raise
 
 
-def _worker():
+def _worker(account_id):
     """The coalescing loop (§3.4). Commits landing during a ~1.8s recompute
-    all set `_worker_pending`, and are absorbed by one extra pass -- so
+    all set `worker_pending`, and are absorbed by one extra pass -- so
     holding Enter through ten queue items costs two or three recomputes, not
     ten.
 
-    Exits without recomputing while a job holds the slot (§3.6), dropping
-    `_worker_pending` -- nothing is lost, because every job ends with its own
-    recompute() on the success path and both failure paths, the same
+    Exits without recomputing while the account's job holds its slot (§3.6),
+    dropping `worker_pending` -- nothing is lost, because every job ends with its
+    own recompute() on the success path and both failure paths, the same
     property ensure_fresh() already relies on for its own deferral.
 
     Uses a normal standalone db.connect(), opened once per worker run and
     closed in the finally -- never _checker(), which is autocommit and
     read-only by contract and must never be the connection that recomputes."""
-    global _worker_pending, _worker_alive
+    state = _state(account_id)
     try:
-        conn = db.connect()
+        api_log.account_context.set(account_id)
+        conn = db.connect(account_id)
         try:
             while True:
-                with _worker_lock:
-                    if not _worker_pending or jobs.active():
+                with state.worker_lock:
+                    if not state.worker_pending or jobs.active(account_id):
                         return
-                    _worker_pending = False
+                    state.worker_pending = False
                 try:
                     recompute(conn)
                 except Exception:
                     # recompute() has already recorded the failure via
-                    # _record_recompute() and armed _failed_fingerprint
+                    # _record_recompute() and armed failed_fingerprint
                     # (§6.2). Stopping here rather than looping is what stops
                     # a deterministic failure spinning.
                     return
@@ -613,14 +681,14 @@ def _worker():
     finally:
         # Cleared here rather than at each return, so that *any* way out
         # brings the flag down -- including db.connect() or jobs.active()
-        # raising. A stuck _worker_alive is the one unrecoverable state this
+        # raising. A stuck worker_alive is the one unrecoverable state this
         # module has: request_recompute() would never spawn again,
         # ensure_fresh() would defer forever, and the §7.1 banner would never
         # appear, because recompute() never ran to record an error. Scoring
         # would simply stop, silently, for the life of the process.
-        with _worker_lock:
-            _worker_pending = False
-            _worker_alive = False
+        with state.worker_lock:
+            state.worker_pending = False
+            state.worker_alive = False
 
 
 # ---------------------------------------------------------------- backstop (§9.3)
@@ -629,68 +697,87 @@ def _worker():
 # score on its own (it records that a pair was judged, not how tracks group)
 # but stays in the list because it's written in the same breath as
 # track_group, and an occasional redundant recompute costs a second.
+#
+# `track` and `track_uri_alias` are the catalog's: another account's ingest moves
+# them too, and that can be a real input change here (a play of this account's
+# that a newly stored track now resolves), so the cost is an occasional redundant
+# recompute when anyone else's library grows. Counted whole, through a checker
+# that has no visibility filter, deliberately: it asks "did the inputs move",
+# not "what may this account see".
 _FINGERPRINT_TABLES = (
     "play", "membership", "track", "track_uri_alias", "track_group",
     "canonical_group", "reviewed_pair", "artist_alias", "generation",
 )
 
-_backstop_lock = threading.Lock()
-_checker_conn = None
-_last_data_version = None
-_last_fingerprint = None
-_failed_fingerprint = None  # set by recompute()'s error path (§6.2); cleared
-                            # by _mark_seen() on the next success
 
-
-def _checker():
+def _checker(account_id):
     """The dedicated long-lived connection the backstop reads PRAGMA
-    data_version through, opened once per process. data_version is only
-    meaningful relative to the connection that reads it, and never moves for
+    data_version through, opened once per account per process. data_version is
+    only meaningful relative to the connection that reads it, and never moves for
     that connection's own writes -- so this connection must never be the one
     that recomputes. Left in autocommit (isolation_level=None) so it never
-    pins the WAL; it issues nothing but SELECT and PRAGMA, ever."""
-    global _checker_conn
-    if _checker_conn is None:
-        conn = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None)
+    pins the WAL; it issues nothing but SELECT and PRAGMA, ever.
+
+    The account's file with the catalog attached, so the one connection reads
+    both files' versions and both files' counts."""
+    state = _state(account_id)
+    if state.checker_conn is None:
+        # Opened through db.connect first so the account's file exists and is at
+        # its schema; the checker is then a plain connection to the same files.
+        db.connect(account_id).close()
+        conn = sqlite3.connect(db.account_path(account_id), check_same_thread=False,
+                               isolation_level=None)
         conn.row_factory = sqlite3.Row
-        _checker_conn = conn
-    return _checker_conn
+        conn.execute("ATTACH DATABASE ? AS catalog", (config.CATALOG_DB,))
+        state.checker_conn = conn
+    return state.checker_conn
 
 
-def _observe():
-    """(data_version, fingerprint) read through the checker connection --
-    the pair ensure_fresh() compares against. ~5ms, dominated by the nine
-    COUNT(*)s (up to ~20ms on a cold page cache; measured 2026-08-15)."""
-    with _backstop_lock:
-        checker = _checker()
-        return (
-            checker.execute("PRAGMA data_version").fetchone()[0],
-            tuple(
-                checker.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                for table in _FINGERPRINT_TABLES
-            ),
-        )
+def _versions(checker):
+    return (
+        checker.execute("PRAGMA data_version").fetchone()[0],
+        checker.execute("PRAGMA catalog.data_version").fetchone()[0],
+    )
 
 
-def _mark_seen(observed):
+def _counts(checker):
+    return tuple(
+        checker.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        for table in _FINGERPRINT_TABLES
+    )
+
+
+def _observe(account_id):
+    """(data_version, fingerprint) read through the account's checker
+    connection -- the pair ensure_fresh() compares against. ~5ms, dominated by the
+    nine COUNT(*)s (up to ~20ms on a cold page cache; measured 2026-08-15). The
+    version half is both files' versions."""
+    state = _state(account_id)
+    with state.backstop_lock:
+        checker = _checker(account_id)
+        return _versions(checker), _counts(checker)
+
+
+def _mark_seen(account_id, observed):
     """Record an _observe() pair as accounted for by a completed recompute.
     Only ever moves the remembered state to something a recompute has
     actually covered, so the worst it can do is under-claim and cause one
     redundant recompute -- never over-claim and skip a real change.
 
     Any success -- background or the manual button -- re-arms auto-retry by
-    clearing `_failed_fingerprint` (§6.2)."""
-    global _last_data_version, _last_fingerprint, _failed_fingerprint
-    with _backstop_lock:
-        _last_data_version, _last_fingerprint = observed
-        _failed_fingerprint = None
+    clearing `failed_fingerprint` (§6.2)."""
+    state = _state(account_id)
+    with state.backstop_lock:
+        state.last_data_version, state.last_fingerprint = observed
+        state.failed_fingerprint = None
 
 
 def ensure_fresh():
-    """The read-time backstop (§9.3/§5). Cheap on every call (a ~0.002ms
-    PRAGMA) unless some other connection has committed anything at all since
-    the last check, in which case it pays a ~5ms fingerprint read, and only
-    enqueues a recompute if the fingerprint actually moved.
+    """The read-time backstop (§9.3/§5), for the thread's account. Cheap on every
+    call (a ~0.002ms PRAGMA) unless some other connection has committed anything at
+    all to the account's file or the catalog since the last check, in which case it
+    pays a ~5ms fingerprint read, and only enqueues a recompute if the fingerprint
+    actually moved.
 
     This exists for write paths nobody remembered to instrument explicitly
     -- canonical.ensure_track_groups() inserting track_group rows on a plain
@@ -700,11 +787,14 @@ def ensure_fresh():
     cannot keep a freshness guarantee anyway: a page loaded right after an
     edit shows scores one edit stale regardless, and is correct on the next
     load."""
-    # While a job holds the slot, defer -- do NOT check, and do not remember
-    # anything. All four jobs commit continuously as they run (per playlist,
-    # per batch, per chunk, per album) while their page polls status every
-    # second, so checking here would recompute the whole library on every poll
-    # and fight the job for SQLite's single writer -- all of it thrown away,
+    account_id = api_log.current_account()
+    state = _state(account_id)
+
+    # While the account's job holds its slot, defer -- do NOT check, and do not
+    # remember anything. All four jobs commit continuously as they run (per
+    # playlist, per batch, per chunk, per album) while their page polls status
+    # every second, so checking here would recompute the whole library on every
+    # poll and fight the job for SQLite's single writer -- all of it thrown away,
     # since every job but the backfill ends with a recompute of its own on the
     # success path and both failure paths. The backfill is the one exception
     # (it doesn't import this module at all -- documented in
@@ -718,41 +808,38 @@ def ensure_fresh():
     # (it raised, the process died mid-run, a future job forgets to call it).
     # Staleness is bounded by the job, which is the one window in which scores
     # would be computed from a half-updated library anyway.
-    if jobs.active():
+    if jobs.active(account_id):
         return False
 
     # Likewise defer while the worker is alive (§5.2), under the same
     # discipline: remember nothing, so the next check compares against the
     # same older state. request_recompute() below is idempotent -- calling it
-    # again while the worker runs would only set _worker_pending, which is
-    # already true -- but _last_data_version/_last_fingerprint can't move
+    # again while the worker runs would only set worker_pending, which is
+    # already true -- but last_data_version/last_fingerprint can't move
     # until the worker's own recompute() finishes, so without this every
     # request in that ~1.8s window would still pay the ~5ms fingerprint
     # read for nothing.
-    with _worker_lock:
-        if _worker_alive:
+    with state.worker_lock:
+        if state.worker_alive:
             return False
 
     needs_recompute = False
     observed = None
-    with _backstop_lock:
-        checker = _checker()
-        version = checker.execute("PRAGMA data_version").fetchone()[0]
-        if version != _last_data_version:
-            fingerprint = tuple(
-                checker.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                for table in _FINGERPRINT_TABLES
-            )
-            if fingerprint == _failed_fingerprint:
+    with state.backstop_lock:
+        checker = _checker(account_id)
+        version = _versions(checker)
+        if version != state.last_data_version:
+            fingerprint = _counts(checker)
+            if fingerprint == state.failed_fingerprint:
                 # A repeatable failure (§6.2): don't auto-retry the exact
                 # fingerprint that already failed. Neither enqueue nor mark
-                # seen, so _last_data_version stays behind and the next
+                # seen, so last_data_version stays behind and the next
                 # request re-pays this same ~5ms check rather than going
                 # quiet about a broken recompute.
                 pass
             else:
                 observed = (version, fingerprint)
-                needs_recompute = fingerprint != _last_fingerprint
+                needs_recompute = fingerprint != state.last_fingerprint
 
     if needs_recompute:
         # recompute() publishes its own _observe() pair, which supersedes
@@ -762,7 +849,7 @@ def ensure_fresh():
         # Something committed, but no scoring input moved (a canvas card, a
         # pin, an exclude toggle). Remember the new data_version so the next
         # request is back to the 0.002ms path instead of re-paying the ~5ms.
-        _mark_seen(observed)
+        _mark_seen(account_id, observed)
     return needs_recompute
 
 

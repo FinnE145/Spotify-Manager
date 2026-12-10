@@ -19,11 +19,13 @@ to start until a live guard has confirmed that playlist is the one it thinks
 it is. Nothing here writes membership rows: these tracks are in no playlist of
 Finn's, and the loader is a scratch buffer, not a library playlist."""
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from spotipy.exceptions import SpotifyException
 
+import api_log
 import canonical_detect
 import db
 import jobs
@@ -33,12 +35,41 @@ import snapshot
 from jobs import RateLimited
 from spotify_client import get_spotify_client
 
-# TODO: replace with a UI field. Deferred to after the next full pull, when the
-# playlist shows up in `snapshot` and can be picked from a list. Id only -- the
-# si/pt parameters on a Spotify share link are account-scoped tokens and must
-# never enter the repo.
-LOADER_ID = "3Sr9aUZKYT8DDmWdcRQh00"
+# The loader playlist is the account's own setting now (docs/specs/accounts-AB2.md
+# §6.4): the `roundtrip_playlist_id` meta key, written by /settings after
+# parse_playlist_id has cut the id out of whatever was pasted. Id only -- the si/pt
+# parameters on a Spotify share link are account-scoped tokens and are never stored.
+# With the id a setting, the guard below is the only thing standing between a typo'd
+# id and someone's real playlist.
 LOADER_NAME = "<Play History Loader>"
+LOADER_META_KEY = "roundtrip_playlist_id"
+
+_PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
+
+
+class NoLoaderPlaylist(RuntimeError):
+    """The account has not set a round-trip playlist."""
+
+
+def parse_playlist_id(text):
+    """The playlist id out of a pasted link, a spotify: uri or a bare id; None if
+    it is none of those. Anything after the id (a share link's `?si=...&pt=...`) is
+    dropped before it can be stored."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    match = re.match(r"^(?:https?://open\.spotify\.com/(?:intl-[a-z]+/)?playlist/|spotify:playlist:)"
+                     r"([A-Za-z0-9]{22})(?:[/?#].*)?$", text)
+    candidate = match.group(1) if match else text
+    return candidate if _PLAYLIST_ID_RE.fullmatch(candidate) else None
+
+
+def loader_id(conn):
+    """The account's round-trip playlist id, or NoLoaderPlaylist."""
+    playlist_id = db.get_meta(conn, LOADER_META_KEY)
+    if not playlist_id:
+        raise NoLoaderPlaylist("no round-trip playlist is set: add one in Settings")
+    return playlist_id
 
 # The API maximum for playlist_add_items, and the page size we read back.
 BATCH_SIZE = 100
@@ -78,7 +109,7 @@ STATE_LABELS = {
     STATE_LOAD_FAILED: "the loader playlist rejected it twice",
 }
 
-_status = jobs.JobStatus(
+_status = jobs.AccountStatus(
     "roundtrip",
     phase=None,  # "guard" | "batches" | "clearing" | "done" | "stopped" | "error"
     current=None,
@@ -417,8 +448,9 @@ def _work_list(conn):
 
 
 def _run(reconcile_only=False):
-    conn = db.connect()
-    sp = get_spotify_client()
+    account_id = api_log.current_account()
+    conn = db.connect(account_id)
+    sp = get_spotify_client(account_id)
     run_id = None
     try:
         _status.reset(phase="guard", started_at=jobs.now_iso())
@@ -456,6 +488,14 @@ def _run(reconcile_only=False):
                 _status.log(f"Stop requested — stopping cleanly before batch {index}.")
                 outcome = "stopped"
                 break
+            # Rechecked just before the batch is sent (accounts-AB2.md §6.5): the
+            # catalog is shared, so another account's run may have resolved some
+            # of these since the work list was built, and sending them again would
+            # spend this account's quota on a fact the catalog already holds.
+            batch = _still_unresolved(conn, batch)
+            if not batch:
+                _status.set(batch_done=index)
+                continue
             if _run_batch(conn, sp, index, len(batches), batch):
                 consecutive_failures = 0
             else:
@@ -484,7 +524,7 @@ def _run(reconcile_only=False):
             # depends on it: each batch replaces the last, so the loader holds
             # at most one batch at any time.
             _status.set(phase="clearing", current="clearing the loader playlist")
-            jobs.call(_status, sp.playlist_replace_items, LOADER_ID, [])
+            jobs.call(_status, sp.playlist_replace_items, loader_id(conn), [])
             _status.set(left_in_playlist=0)
             _status.log("Loader playlist cleared.")
         else:
@@ -532,6 +572,20 @@ def _run(reconcile_only=False):
         conn.close()
 
 
+def _still_unresolved(conn, uris):
+    """`uris` minus every one that now resolves through played_uri_track."""
+    if not uris:
+        return []
+    placeholders = ",".join("?" for _ in uris)
+    resolved = {
+        row["uri"]
+        for row in conn.execute(
+            f"SELECT uri FROM played_uri_track WHERE uri IN ({placeholders})", uris
+        )
+    }
+    return [uri for uri in uris if uri not in resolved]
+
+
 def _log_totals(outcome):
     s = _status.get()
     _status.log(
@@ -552,19 +606,20 @@ def _guard(conn, sp):
     Returns the playlist's current item count, which is leftovers from an
     earlier run -- reported for the log only. Nothing depends on it being
     right: the first batch replaces whatever is there."""
-    playlist = jobs.call(_status, sp.playlist, LOADER_ID)
+    playlist_id = loader_id(conn)
+    playlist = jobs.call(_status, sp.playlist, playlist_id)
     me = jobs.call(_status, sp.current_user)
 
     name = playlist.get("name")
     owner = playlist.get("owner") or {}
     if name != LOADER_NAME:
         raise RuntimeError(
-            f"guard failed: playlist {LOADER_ID} is named {name!r}, not {LOADER_NAME!r} — "
+            f"guard failed: playlist {playlist_id} is named {name!r}, not {LOADER_NAME!r} — "
             "refusing to write to it"
         )
     if not owner.get("id") or owner["id"] != me.get("id"):
         raise RuntimeError(
-            f"guard failed: playlist {LOADER_ID} is owned by {owner.get('id')!r}, "
+            f"guard failed: playlist {playlist_id} is owned by {owner.get('id')!r}, "
             f"not by you ({me.get('id')!r}) — refusing to write to it"
         )
     _status.log(f"Guard passed — {name} owned by {owner['id']}.")
@@ -580,7 +635,7 @@ def _guard(conn, sp):
             owner = excluded.owner,
             excluded = 1
         """,
-        (LOADER_ID, name, owner.get("display_name") or owner["id"]),
+        (playlist_id, name, owner.get("display_name") or owner["id"]),
     )
     conn.commit()
 
@@ -805,7 +860,7 @@ def _load_and_read(conn, sp, label, uris):
     # The playlist now holds exactly this batch and nothing else, so offset 0
     # is right by construction -- there is no running offset to drift.
     _status.set(current=f"reading back {label}")
-    page = jobs.call(_status, sp.playlist_items, LOADER_ID, offset=0, limit=BATCH_SIZE)
+    page = jobs.call(_status, sp.playlist_items, loader_id(conn), offset=0, limit=BATCH_SIZE)
 
     # Read as a bag, never as a sequence. Each returned track identifies itself
     # by its own id, and a substituted one carries `linked_from` naming exactly
@@ -891,7 +946,7 @@ def _load_with_repair(conn, sp, label, uris):
     the playlist never accumulates, never nears the 10,000-item cap, and never
     needs an offset to read back."""
     try:
-        jobs.call(_status, sp.playlist_replace_items, LOADER_ID, uris)
+        jobs.call(_status, sp.playlist_replace_items, loader_id(conn), uris)
         return uris
     except SpotifyException as e:
         # One dead uri poisons the whole write. Skipping 100 tracks to lose 1
@@ -913,7 +968,7 @@ def _load_with_repair(conn, sp, label, uris):
 
     _status.set(current=f"retrying {label} with {len(survivors)} uris")
     try:
-        jobs.call(_status, sp.playlist_replace_items, LOADER_ID, survivors)
+        jobs.call(_status, sp.playlist_replace_items, loader_id(conn), survivors)
         _status.log(f"{label} — retry with {len(survivors)} survivors succeeded")
         return survivors
     except SpotifyException as e:

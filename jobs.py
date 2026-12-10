@@ -1,13 +1,20 @@
-"""One background job at a time: the single lock, the single active-job
-name, and the status/event-log plumbing all four jobs share.
+"""One background job at a time *per account*: the single lock, the active-job
+name for each account, and the status/event-log plumbing all four jobs share.
 
 Symr runs four long jobs -- the snapshot pull, the play-history import, the
-foreign-track round-trip and the album backfill -- and exactly one may run at
-a time: they all write the same SQLite file, and three of them spend the same
-Spotify request budget. Claiming the slot is one atomic check-and-set under
-one lock, so there is no lock ordering, no deadlock, and no window in which
-two starters both see "nothing running". (The modules previously each held
-their own lock and checked the other's status without one, which raced.)"""
+foreign-track round-trip and the album backfill -- and an account may run exactly
+one at a time: they all write that account's file, and three of them spend the same
+Spotify request budget. Since AB2 (docs/specs/accounts-AB2.md §4, D4) every account
+has a slot of its own, so one person's hour-long pull blocks nobody else; two
+accounts' jobs share only the catalog, whose writes are serialized by the
+connections themselves (db.py's IMMEDIATE transactions). Claiming a slot is one
+atomic check-and-set under one lock, so there is no lock ordering, no deadlock, and
+no window in which two starters both see "nothing running". (The modules previously
+each held their own lock and checked the other's status without one, which raced.)
+
+*Which* account is the thread's: `api_log.account_context`, set by a request's hook
+and by try_start's thread, never a module global -- a pull for one account and a
+page load for another run at the same moment."""
 
 import threading
 import time
@@ -17,10 +24,10 @@ from spotipy.exceptions import SpotifyException
 
 import api_log
 
-# The one lock and the one job slot.
+# The one lock and the job slots.
 _lock = threading.Lock()
-_active = None  # None | "snapshot" | "history_import" | "roundtrip" | "backfill"
-_stop_requested = False
+_active = {}  # account id -> "snapshot" | "history_import" | "roundtrip" | "backfill"
+_stop_requested = set()  # account ids whose running job has been asked to wind up
 
 # Entries kept in a JobStatus event log. Old entries drop off the front, so
 # the status payload stays small however long a run goes.
@@ -39,44 +46,54 @@ def now_iso():
 # -- The job slot -------------------------------------------------
 
 
-def active():
-    """The name of the running job, or None."""
+def active(account_id=None):
+    """The name of the account's running job, or None. The thread's account
+    unless one is named."""
+    if account_id is None:
+        account_id = api_log.current_account()
     with _lock:
-        return _active
+        return _active.get(account_id)
+
+
+def active_accounts():
+    """Every account that has a job running right now, for the shutdown drain and
+    for the checks that must not look at one account's slot only."""
+    with _lock:
+        return sorted(_active)
 
 
 def try_start(name, target, *args):
-    """Claims the job slot and spawns the daemon thread, or returns False if
-    another job holds it. The slot is released in a finally, so a job that
-    crashes can never wedge the app."""
-    global _active, _stop_requested
+    """Claims the thread's account's job slot and spawns the daemon thread, or
+    returns False if that account's slot is held. The slot is released in a
+    finally, so a job that crashes can never wedge the app."""
+    account_id = api_log.current_account()
     with _lock:
-        if _active is not None:
+        if account_id in _active:
             return False
-        _active = name
+        _active[account_id] = name
         # A stop asked for during the previous run must not kill this one
         # before it starts.
-        _stop_requested = False
+        _stop_requested.discard(account_id)
 
     def run():
-        global _active
         # A fresh thread gets its own contextvars Context by construction, so
         # this can't race a concurrent page-load request's own label (see
-        # api_log.api_context).
+        # api_log.api_context) -- and it is where the job learns whose it is.
+        api_log.account_context.set(account_id)
         api_log.api_context.set(name)
         try:
             target(*args)
         finally:
             with _lock:
-                _active = None
+                _active.pop(account_id, None)
 
     threading.Thread(target=run, daemon=True).start()
     return True
 
 
 def request_stop(name):
-    """Asks the named job to wind up, and returns False if it isn't the one
-    running. Takes the name for the same reason try_start does: the caller
+    """Asks the account's named job to wind up, and returns False if it isn't the
+    one running. Takes the name for the same reason try_start does: the caller
     must not be able to stop a job it didn't mean to, and checking
     `active() == name` outside this lock leaves a gap between the check and
     the set.
@@ -85,25 +102,26 @@ def request_stop(name):
     points and exits through its normal stopped-early path with everything
     committed. Interrupting a job mid-write is exactly how a half-written
     batch would be misattributed."""
-    global _stop_requested
+    account_id = api_log.current_account()
     with _lock:
-        if _active != name:
+        if _active.get(account_id) != name:
             return False
-        _stop_requested = True
+        _stop_requested.add(account_id)
         return True
 
 
 def stop_requested():
+    account_id = api_log.current_account()
     with _lock:
-        return _stop_requested
+        return account_id in _stop_requested
 
 
 _DRAIN_POLL_SECONDS = 0.05
 
 
 def drain(timeout=40):
-    """Asks the running job to stop and waits for the slot to clear -- the
-    container's graceful-shutdown path (serve.py's SIGTERM handler).
+    """Asks every account's running job to stop and waits for the slots to clear
+    -- the container's graceful-shutdown path (serve.py's SIGTERM handler).
     Cooperative like request_stop: never kills anything, so a job that
     ignores the flag just times out and Docker's SIGKILL is the backstop.
 
@@ -114,19 +132,29 @@ def drain(timeout=40):
     timeout that survives that (conftest.py's _background_threads_settled
     faces the identical constraint).
 
-    Returns True once the slot is clear (immediately if nothing was running),
-    False if it didn't clear within timeout.
+    Returns True once every slot is clear (immediately if nothing was running),
+    False if they didn't clear within timeout.
     """
-    name = active()
-    if name is None:
-        return True
-    request_stop(name)
+    with _lock:
+        if not _active:
+            return True
+        # Every running account, not just the thread's: this is called from the
+        # signal handler, which belongs to no account.
+        _stop_requested.update(_active)
     attempts = max(1, int(timeout / _DRAIN_POLL_SECONDS))
     for _ in range(attempts):
-        if active() is None:
+        if not active_accounts():
             return True
         time.sleep(_DRAIN_POLL_SECONDS)
-    return active() is None
+    return not active_accounts()
+
+
+def reset_slots():
+    """Clears every slot and stop flag: for a test's start and end, nothing else."""
+    global _active, _stop_requested
+    with _lock:
+        _active = {}
+        _stop_requested = set()
 
 
 # -- Spotify calls -------------------------------------------------
@@ -171,8 +199,9 @@ class JobStatus:
     Progress fields stay per-job (playlists vs files vs batches genuinely
     differ) and are declared as the defaults a reset() returns to."""
 
-    def __init__(self, name, **default_fields):
+    def __init__(self, name, account_id=None, **default_fields):
         self._name = name
+        self._account_id = account_id
         self._lock = threading.Lock()
         self._defaults = default_fields
         self._fields = self._fresh()
@@ -204,7 +233,7 @@ class JobStatus:
         # for whether the job is live. The terminal fields (phase,
         # finished_at, error, action) do stay in the dict, so a page that
         # reloads after a run still renders its outcome.
-        status["running"] = active() == self._name
+        status["running"] = active(self._account_id) == self._name
         return status
 
     def log(self, message):
@@ -230,3 +259,50 @@ class JobStatus:
             items.append(value)
             if limit is not None:
                 del items[:-limit]
+
+
+class AccountStatus:
+    """One JobStatus per account behind the same methods, so a job module keeps
+    writing `_status.set(...)` and the thread's own account's record is the one it
+    changes. A job's status page is for that account alone: nothing here can show
+    one account another's progress, errors or event log."""
+
+    def __init__(self, name, **default_fields):
+        self._name = name
+        self._defaults = default_fields
+        self._by_account = {}
+        self._guard = threading.Lock()
+
+    def _current(self):
+        account_id = api_log.current_account()
+        with self._guard:
+            status = self._by_account.get(account_id)
+            if status is None:
+                status = self._by_account[account_id] = JobStatus(
+                    self._name, account_id, **self._defaults)
+            return status
+
+    def reset_all(self):
+        with self._guard:
+            self._by_account.clear()
+
+    def set(self, **kwargs):
+        self._current().set(**kwargs)
+
+    def reset(self, **kwargs):
+        self._current().reset(**kwargs)
+
+    def get(self):
+        return self._current().get()
+
+    def log(self, message):
+        self._current().log(message)
+
+    def add(self, **deltas):
+        self._current().add(**deltas)
+
+    def count_request(self):
+        self._current().count_request()
+
+    def append(self, field, value, limit=None):
+        self._current().append(field, value, limit)

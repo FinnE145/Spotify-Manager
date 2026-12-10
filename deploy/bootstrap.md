@@ -279,3 +279,17 @@ Bootstrap is done. From here on, redeploys go through `deploy/deploy.sh`
 - **First deploy after AB1** needs the four auth lines in `symr.env` first (production refuses to
   start without the mail key): `/srv/fe-pro/review/symr-AB1-auth-env.sh`. `auth.db` and `auth-key`
   are then made by the app on first start, in `/srv/stacks/symr/data/`.
+- **First deploy after AB2** (accounts-AB2.md §12) splits `symr.db` into `catalog.db` and
+  `accounts/<account id>.db`. The app refuses to start while `symr.db` exists and `catalog.db` does
+  not, so the migration runs first, once, in a one-off container, after a backup and with the old
+  `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` still in `symr.env`:
+
+  ```bash
+  docker compose -f /srv/stacks/symr/repo/deploy/docker-compose.yml run --rm symr python -m migrate_accounts
+  ```
+
+  It never writes `symr.db`, builds the new files under staging names and renames them into place
+  only after every row count matches, and deletes what it made if anything fails. `symr.db` stays
+  where it is as the backup of record until the owner deletes it; the nightly backup dumps it too
+  while it exists. Afterwards remove the two `SPOTIFY_*` lines from `symr.env` (each account sets its
+  own Spotify app on `/settings`) and set `SYMR_SIGNUP_MODE=invite`.

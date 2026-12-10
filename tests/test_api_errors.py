@@ -9,6 +9,7 @@ a query string that errors shows the full query string in the HTML error
 page's request line."
 """
 
+import conftest
 import jobs
 
 
@@ -42,12 +43,12 @@ def test_hand_written_already_running_has_exactly_error_and_detail_keys(client, 
     # -- already_running is one of api_error's own hand-picked slugs
     # (app.py's pull_snapshot et al.).
     with jobs._lock:
-        jobs._active = "snapshot"
+        jobs._active[conftest.TEST_ACCOUNT_ID] = "snapshot"
     try:
         resp = client.post("/api/snapshot/pull")
     finally:
         with jobs._lock:
-            jobs._active = None
+            jobs._active.pop(conftest.TEST_ACCOUNT_ID, None)
 
     assert resp.status_code == 409
     body = resp.get_json()
@@ -63,7 +64,7 @@ def test_an_api_request_with_no_spotify_connection_gets_json_503_not_a_redirect(
     # which is what tells the two guards apart.
     import app as app_module
 
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
     resp = client.get("/api/canonical/queue")
 
@@ -73,13 +74,13 @@ def test_an_api_request_with_no_spotify_connection_gets_json_503_not_a_redirect(
     assert "Location" not in resp.headers
 
 
-def test_unauthenticated_page_request_still_redirects(client, monkeypatch):
+def test_unauthenticated_page_request_still_redirects(client, spotify_app, monkeypatch):
     # source: P1-014's Action note -- "unauthenticated page requests still
     # redirect, unchanged." The negative half: the /api/* fix must not have
     # broken ordinary page auth.
     import app as app_module
 
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
     resp = client.get("/", follow_redirects=False)
 
@@ -116,7 +117,7 @@ def test_public_endpoints_skip_the_login_guard(client, monkeypatch):
     # never bounce through the guard it is itself exempt from.
     import app as app_module
 
-    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
     resp = client.get("/login", follow_redirects=False)
 

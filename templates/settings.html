@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block title %}Symr | Settings{% endblock %}
+
+{% macro help(text, label) %}
+<button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline" data-help="{{ text }}"
+        aria-label="About {{ label }}"><i class="bi bi-question-circle"></i></button>
+{% endmacro %}
+
+{% block content %}
+<main class="page settings-page">
+  <h1>Settings</h1>
+
+  {% if message %}<div class="alert alert-secondary" role="status"><i class="bi bi-check2"></i> {{ message }}</div>{% endif %}
+  {% if problem %}<div class="alert alert-warning" role="alert"><i class="bi bi-exclamation-triangle"></i> {{ problem }}</div>{% endif %}
+  {% if mail_failed %}<div class="alert alert-warning" role="alert"><i class="bi bi-exclamation-triangle"></i> Couldn't send the security email.</div>{% endif %}
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Spotify app{{ help("Create an app in the Spotify developer dashboard and register the redirect URI below in its settings. Changing the client ID or secret asks you to confirm with a second factor first.", "the Spotify app") }}</h2>
+      <div class="mb-3">
+        <label class="form-label" for="redirect-uri">Redirect URI</label>
+        <div class="input-group">
+          <input id="redirect-uri" class="form-control" type="text" readonly value="{{ redirect_uri }}">
+          <button type="button" class="btn btn-outline-secondary" id="copy-redirect-uri"><i class="bi bi-clipboard"></i> Copy</button>
+        </div>
+      </div>
+      <form method="post" action="{{ url_for('settings_spotify_app') }}" autocomplete="off">
+        <div class="mb-3">
+          <label class="form-label" for="client-id">Client ID</label>
+          <input id="client-id" name="client_id" class="form-control" type="text" maxlength="64"
+                 value="{{ app_status.client_id or '' }}" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="client-secret">Client secret
+            {% if app_status.secret_set %}<span class="badge text-bg-secondary ms-1"><i class="bi bi-lock-fill"></i> Set</span>
+            {% else %}<span class="badge text-bg-warning ms-1">Not set</span>{% endif %}</label>
+          <input id="client-secret" name="client_secret" class="form-control" type="password"
+                 maxlength="128" autocomplete="new-password" required>
+        </div>
+        <div class="button-row">
+          <button type="submit" class="btn btn-primary">{{ 'Replace' if app_status.secret_set else 'Save' }}</button>
+        </div>
+      </form>
+      {% if app_status.client_id or app_status.secret_set %}
+      <form method="post" action="{{ url_for('settings_spotify_app_remove') }}" class="mt-2">
+        <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i> Remove</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Spotify connection</h2>
+      {% if app_status.connected %}
+      <p class="mb-2"><i class="bi bi-link-45deg"></i> Connected{% if app_status.user_name %} as <strong>{{ app_status.user_name }}</strong>{% endif %}</p>
+      <form method="post" action="{{ url_for('settings_spotify_disconnect') }}">
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Disconnect</button>
+      </form>
+      {% elif app_status.secret_set %}
+      <p class="mb-2">Not connected</p>
+      <a class="btn btn-primary btn-sm" href="{{ url_for('spotify_login', **{'return': 'settings'}) }}">Connect</a>
+      {% else %}
+      <p class="mb-0">Add a Spotify app first.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Round-trip playlist{{ help("A private playlist named <Play History Loader> that you own. The round-trip empties and refills it, so use one made only for this. Paste its link or id; only the id is kept.", "the round-trip playlist") }}</h2>
+      <form method="post" action="{{ url_for('settings_playlist') }}">
+        <div class="mb-3">
+          <label class="form-label" for="playlist">Playlist link or id</label>
+          <input id="playlist" name="playlist" class="form-control" type="text" maxlength="300"
+                 value="{{ playlist_id or '' }}">
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Scrobbler</h2>
+      <form method="post" action="{{ url_for('settings_scrobbler') }}">
+        <div class="form-check form-switch mb-3">
+          <input type="hidden" name="enabled" value="0">
+          <input class="form-check-input" type="checkbox" role="switch" id="scrobbler" name="enabled" value="1"
+                 {% if scrobble_enabled %}checked{% endif %}>
+          <label class="form-check-label" for="scrobbler">Record what I play</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+</main>
+<script src="{{ url_for('static', filename='js/settings.js') }}"></script>
+{% endblock %}

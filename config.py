@@ -5,8 +5,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SPOTIFY_CLIENT_ID = os.environ["SPOTIFY_CLIENT_ID"]
-SPOTIFY_CLIENT_SECRET = os.environ["SPOTIFY_CLIENT_SECRET"]
+# No SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET here since AB2 (D5): each account
+# holds its own Spotify developer app, encrypted in its own file. Only
+# migrate_accounts.py still reads the two environment variables, once, to move the
+# owner's app into the owner's account. The redirect URI stays because it is
+# Symr's own callback, shared by every account's app.
 SPOTIFY_REDIRECT_URI = os.environ["SPOTIFY_REDIRECT_URI"]
 
 # Derived once from SPOTIFY_REDIRECT_URI so /login can redirect onto the
@@ -26,8 +29,9 @@ SPOTIFY_SCOPES = (
     "playlist-modify-private user-read-recently-played"
 )
 
+# The pre-AB2 single-file database. Read by migrate_accounts.py and by nothing
+# else: the app refuses to start while this file exists and CATALOG_DB does not.
 DB_PATH = os.environ.get("SYMR_DB_PATH", "symr.db")
-SPOTIPY_CACHE_PATH = os.environ.get("SYMR_SPOTIPY_CACHE", ".spotipy_cache")
 UPLOAD_ROOT = os.environ.get("SYMR_UPLOAD_ROOT", os.path.join("data", "streaming_history"))
 
 APP_PORT = int(os.environ.get("SYMR_PORT", "45660"))
@@ -59,6 +63,14 @@ def _dev_only(value):
 
 
 AUTH_DB = os.environ.get("SYMR_AUTH_DB") or os.path.join(os.path.dirname(DB_PATH), "auth.db")
+
+# The shared catalog and the per-account files (docs/specs/accounts-AB2.md §3.2,
+# §3.4), beside auth.db. Defaulting off AUTH_DB rather than DB_PATH is the point:
+# in production the old symr.db sits in the same directory today, but auth.db is
+# the file that is staying.
+_DATA_DIR = os.path.dirname(AUTH_DB)
+CATALOG_DB = os.environ.get("SYMR_CATALOG_DB") or os.path.join(_DATA_DIR, "catalog.db")
+ACCOUNTS_DIR = os.environ.get("SYMR_ACCOUNTS_DIR") or os.path.join(_DATA_DIR, "accounts")
 AUTH_KEY_FILE = (os.environ.get("SYMR_AUTH_KEY_FILE")
                  or _dev_only(os.path.join("data", "auth-key")))
 MAIL_FROM = os.environ.get("SYMR_MAIL_FROM") or "symr@fmje.dev"

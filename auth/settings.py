@@ -56,9 +56,9 @@ TOTP_AAD = b"auth-totp"
 #: "invite": sign-up needs an invite link an account made.
 #: "open": anyone can sign up.
 SIGNUP_MODES = ("owner", "invite", "open")
-#: The modes `check()` accepts. AB1 allows only the owner's (one account until
-#: AB2 splits the data per account); AB2 lifts this and AB4 brings invites back.
-ALLOWED_SIGNUP_MODES = ("owner",)
+#: The modes `check()` accepts. AB2 splits the data per account and switches
+#: invites on, made by the admin only (flows.can_invite); "open" waits for AB4.
+ALLOWED_SIGNUP_MODES = ("owner", "invite")
 
 # -- configuration from the environment ---------------------------------------
 
@@ -108,8 +108,8 @@ class Settings:
         if self.signup_mode not in SIGNUP_MODES:
             raise RuntimeError(f"{p}SIGNUP_MODE must be one of {', '.join(SIGNUP_MODES)}")
         if self.signup_mode not in ALLOWED_SIGNUP_MODES:
-            raise RuntimeError(f"{p}SIGNUP_MODE must be owner until AB2 gives each account its "
-                               "own library: a second account would see the first one's data")
+            raise RuntimeError(f"{p}SIGNUP_MODE must be {' or '.join(ALLOWED_SIGNUP_MODES)}: "
+                               "open sign-up waits for AB4")
         if not self.mail_from:
             raise RuntimeError(f"{p}MAIL_FROM is not set")
         if self.dev:

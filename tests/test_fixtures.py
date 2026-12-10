@@ -20,12 +20,22 @@ import scoring
 
 def test_conn_has_the_full_schema(conn):
     # source: P2_tests.md §4.2 -- db.init_db() builds schema plus views
+    # Since AB2 the schema is two files: this account's, and the catalog attached
+    # beside it. (The views are TEMP, in neither.)
     names = {
         row[0]
-        for row in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
+        for schema in ("main", "catalog")
+        for row in conn.execute(
+            f"SELECT name FROM {schema}.sqlite_master WHERE type IN ('table', 'view')"
+        )
     }
     assert {"track", "album", "artist", "membership", "snapshot", "score"} <= names
-    assert {"played_uri_track", "track_artists", "resolved_track_artist"} <= names
+    # The views are TEMP, created fresh on every connection (accounts-AB2.md §3.3).
+    views = {
+        row[0]
+        for row in conn.execute("SELECT name FROM temp.sqlite_master WHERE type = 'view'")
+    }
+    assert {"played_uri_track", "track_artists", "resolved_track_artist"} <= views
 
 
 def test_a_first_test_can_write_rows(conn):
@@ -73,10 +83,10 @@ def test_b_the_next_test_gets_a_clean_job_status():
 def test_scoring_globals_start_pristine():
     # source: P2_tests.md §4.1/§4.5 -- _checker_conn in particular is an open
     # handle to the database file and would outlive the per-test wipe
-    assert scoring._checker_conn is None
-    assert scoring._last_data_version is None
-    assert scoring._failed_fingerprint is None
-    assert scoring._worker_alive is False
+    # Per account since AB2: no account has any state until it asks for it, and the
+    # checker handle is the part that would outlive a per-test wipe.
+    assert scoring._states == {}
+    assert scoring.worker_alive() is False
     assert scoring.recompute_status()["outcome"] is None
 
 
@@ -120,7 +130,7 @@ def test_request_recompute_is_recorded_not_spawned(recompute_calls):
     assert recompute_calls == []
     scoring.request_recompute()
     assert len(recompute_calls) == 1
-    assert scoring._worker_alive is False
+    assert scoring.worker_alive() is False
 
 
 # -- The settle guard -------------------------------------------------------
@@ -135,11 +145,11 @@ def test_settle_guard_returns_false_while_a_job_holds_the_slot(monkeypatch):
     # source: P2_tests.md §4.5 -- the negative case, with the spin shortened so
     # proving it costs 30ms rather than 2s
     monkeypatch.setattr(conftest, "_SETTLE_ATTEMPTS", 3)
-    jobs._active = "snapshot"
+    jobs._active[conftest.TEST_ACCOUNT_ID] = "snapshot"
     try:
         assert conftest._background_threads_settled() is False
     finally:
-        jobs._active = None
+        jobs._active.pop(conftest.TEST_ACCOUNT_ID, None)
 
 
 def test_settle_guard_waits_for_a_real_thread_to_finish():
@@ -246,7 +256,7 @@ def test_every_job_status_singleton_is_reset_between_tests():
     declaring = set()
     for name in _project_modules():
         with open(os.path.join(root, name + ".py")) as handle:
-            if "jobs.JobStatus(" in handle.read():
+            if "jobs.AccountStatus(" in handle.read():
                 declaring.add(name)
 
     reset = {status._name for status in conftest._JOB_STATUSES}

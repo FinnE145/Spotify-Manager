@@ -14,6 +14,7 @@ import shutil
 import zipfile
 from datetime import datetime, timezone
 
+import api_log
 import config
 import db
 import jobs
@@ -56,7 +57,7 @@ _HASH_KEYS = [
     "incognito_mode",
 ]
 
-_status = jobs.JobStatus(
+_status = jobs.AccountStatus(
     "history_import",
     phase=None,  # "extracting" | "parsing" | "done" | "error"
     action=None,  # "upload" | "reimport"
@@ -87,7 +88,13 @@ def busy():
 def save_upload(upload):
     """Persists the uploaded zip into a fresh upload folder and returns it.
     Runs in the request, because the FileStorage doesn't outlive it."""
-    folder = os.path.join(UPLOAD_ROOT, datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))
+    # Under the account's own directory (accounts-AB2.md §3.2): two accounts
+    # uploading in the same second must not share a folder, and one account's
+    # re-import must never find another's export.
+    folder = os.path.join(
+        UPLOAD_ROOT, str(api_log.current_account()),
+        datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"),
+    )
     os.makedirs(folder, exist_ok=True)
     upload.save(os.path.join(folder, _ZIP_NAME))
     return folder
@@ -120,7 +127,7 @@ def _reset_status(action):
 
 
 def _run_import(action, folder, original_name):
-    conn = db.connect()
+    conn = db.connect(api_log.current_account())
     import_id = None
     # Only ever updated right after a commit, so an error mid-run leaves
     # counts describing what actually landed -- the rolled-back chunk is

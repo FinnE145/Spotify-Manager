@@ -27,9 +27,10 @@ from collections import defaultdict
 from difflib import SequenceMatcher
 
 import canonical
+import config
+import db
 import normalize
 import scoring
-from config import DB_PATH
 
 # ============================================================================
 # PARAMETERS -- docs/specs/better-search-L.md §4.6, docs/specs/
@@ -60,24 +61,43 @@ _TYPE_LABELS = {"songs": "Song", "albums": "Album", "artists": "Artist", "playli
 # ---------------------------------------------------------------- the name index & its cache (§4.2)
 
 _cache_lock = threading.Lock()
-_checker_conn = None
-_cached_version = None
-_cache = None
+# account id -> the connection its staleness check reads PRAGMA data_version
+# through, and what it last built. Per account: the index is built through the
+# account's own connection, so it holds only what the account can see (accounts-
+# AB2.md §8) and one account's cache can never answer for another's. (The spec's
+# one shared catalog-wide index is an optimization for many accounts; per account is
+# the same answer with nothing to get wrong.)
+_checkers = {}
+_cached_versions = {}
+_caches = {}
 
 
-def _checker():
+def _checker(account_id):
     """The dedicated connection the cache's staleness check reads
     PRAGMA data_version through -- scoring._checker's exact shape, and for
     the same reason: the pragma is only meaningful relative to the
     connection that reads it, so a per-request connection would compare
     unrelated numbers, and this connection must never be the one that
-    writes (it never does -- this module is read-only)."""
-    global _checker_conn
-    if _checker_conn is None:
-        conn = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None)
+    writes (it never does -- this module is read-only). The account's file with
+    the catalog attached, so both files' versions are read."""
+    conn = _checkers.get(account_id)
+    if conn is None:
+        conn = sqlite3.connect(db.account_path(account_id), check_same_thread=False,
+                               isolation_level=None)
         conn.row_factory = sqlite3.Row
-        _checker_conn = conn
-    return _checker_conn
+        conn.execute("ATTACH DATABASE ? AS catalog", (config.CATALOG_DB,))
+        _checkers[account_id] = conn
+    return conn
+
+
+def reset_state():
+    """Drops every account's cache and checker: for a test's start and end."""
+    with _cache_lock:
+        for conn in _checkers.values():
+            conn.close()
+        _checkers.clear()
+        _cached_versions.clear()
+        _caches.clear()
 
 
 def _trigrams(s):
@@ -154,18 +174,19 @@ def _build_index(conn):
 
 
 def _get_index(conn):
-    """The cached index, rebuilt only when `PRAGMA data_version` has moved
-    since the last build (§4.2) -- fixed at 108ms per request uncached
-    (measured §10.1), against 6-44ms of actual query work, for data that
-    changes perhaps twice a day."""
-    global _cache, _cached_version
+    """The account's cached index, rebuilt only when `PRAGMA data_version` has
+    moved on either of its two files since the last build (§4.2) -- fixed at
+    108ms per request uncached (measured §10.1), against 6-44ms of actual query
+    work, for data that changes perhaps twice a day."""
+    account_id = conn.account_id
     with _cache_lock:
-        checker = _checker()
-        version = checker.execute("PRAGMA data_version").fetchone()[0]
-        if _cache is None or version != _cached_version:
-            _cache = _build_index(conn)
-            _cached_version = version
-        return _cache
+        checker = _checker(account_id)
+        version = (checker.execute("PRAGMA data_version").fetchone()[0],
+                   checker.execute("PRAGMA catalog.data_version").fetchone()[0])
+        if account_id not in _caches or version != _cached_versions.get(account_id):
+            _caches[account_id] = _build_index(conn)
+            _cached_versions[account_id] = version
+        return _caches[account_id]
 
 
 # ---------------------------------------------------------------- the matcher (§4.3, §4.4)

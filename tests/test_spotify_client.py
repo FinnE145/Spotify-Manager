@@ -31,8 +31,8 @@ def _built_retry(monkeypatch):
     session this function builds had never been observed by any test -- which
     is exactly why every constant in it survived.
     """
-    monkeypatch.setattr(spotify_client, "get_auth_manager", lambda: _FakeAuthManager())
-    sp = spotify_client.get_spotify_client()
+    monkeypatch.setattr(spotify_client, "get_auth_manager", lambda account_id=None: _FakeAuthManager())
+    sp = spotify_client.get_spotify_client(1)
     assert sp is not None
     adapter = sp._session.get_adapter("https://api.spotify.com/v1/me")
     return adapter.max_retries

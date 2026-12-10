@@ -15,16 +15,19 @@ import hashlib
 import json
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from spotipy.exceptions import SpotifyException
 
 import api_log
+import config
 import db
 import jobs
 import play_context
 import scoring
 import snapshot
+from auth import store
 from spotify_client import get_spotify_client
 
 # A module constant with a warning, per H §10's rule: algorithm parameters
@@ -34,32 +37,95 @@ from spotify_client import get_spotify_client
 # (§4.2) -- 14.4 requests/day.
 _POLL_INTERVAL_SECONDS = 100 * 60
 
-# When the poller thread will next wake, as an exact ISO-8601 Z string, or
-# None when no thread is polling in this process -- which is the laptop's
-# permanent state (§4.1), and the server's until start() runs.
+# When the poller will next serve each account, as an exact ISO-8601 Z string,
+# keyed by account id; an account with no entry has no schedule in this process,
+# which is every account on the laptop (§4.1) and the server's until start() runs.
 #
 # In-process module state, deliberately, exactly like jobs._active and the
 # JobStatus singletons: serve.py runs the thread and the app in one process,
 # and Q §6.5 rules out a second worker process as a correctness constraint,
 # so a request thread reads what the poller wrote. It is read off the *thread*
-# rather than derived from the last scrobble_poll row because a manual "Poll
-# now" writes a row without touching the thread's sleep -- deriving it from
-# the log reported a schedule that nothing was keeping.
-_next_wake_at = None
+# rather than derived from the last scrobble_poll row because a manual "Poll now"
+# writes a row without touching the schedule -- deriving it from the log
+# reported a schedule that nothing was keeping.
+_next_wake_at = {}
+
+# How often the one thread looks for accounts that are due. An account is polled
+# every _POLL_INTERVAL_SECONDS; this only bounds how late a newly-connected one
+# is picked up.
+_TICK_SECONDS = 60
 
 
-def next_wake_at():
-    """When the poller next wakes, or None when no poller runs in this process
-    (always so on the laptop) -- the public read of `_next_wake_at` for the v1
-    API's /status (docs/specs/api-Z1.md §10)."""
-    return _next_wake_at
+def next_wake_at(account_id=None):
+    """When the poller next serves the account, or None when no poller runs for
+    it in this process (always so on the laptop) -- the public read of
+    `_next_wake_at` for the v1 API's /status (docs/specs/api-Z1.md §10). The
+    thread's account unless one is named."""
+    if account_id is None:
+        account_id = api_log.current_account()
+    return _next_wake_at.get(account_id)
 
 
 def start():
     """Spawns the daemon poller thread. Called only from serve.py -- the
     container entrypoint -- never from app.py's app.run() laptop dev loop
-    (§4.1)."""
+    (§4.1). One thread for every account (accounts-AB2.md §4, D7): each with
+    scrobbling on and Spotify connected is polled on its own 100-minute schedule."""
     threading.Thread(target=_loop, daemon=True).start()
+
+
+def _account_ids():
+    with closing(store.connect(config.AUTH_DB)) as auth_conn:
+        return [row["id"] for row in auth_conn.execute("SELECT id FROM auth_accounts ORDER BY id")]
+
+
+def _due(account_id, now_iso):
+    wake = _next_wake_at.get(account_id)
+    return wake is None or now_iso >= wake
+
+
+def serve_due():
+    """One pass: polls every account that is due. One account's failure, a locked
+    database included, never stops the others -- nothing restarts this thread, so
+    an exception that escaped here would end scrobbling for everyone, silently,
+    for the life of the container."""
+    for account_id in _account_ids():
+        if not _due(account_id, jobs.now_iso()):
+            continue
+        # Its schedule moves whether the poll worked or not: a failing account
+        # retried every tick would hammer Spotify, where a failing one retried on
+        # its own interval costs what a healthy one does.
+        _next_wake_at[account_id] = _iso_after(_POLL_INTERVAL_SECONDS)
+        _serve(account_id)
+
+
+def _serve(account_id):
+    with api_log.as_account(account_id):
+        try:
+            conn = db.connect(account_id)
+        except Exception as e:
+            _record_loop_error(account_id, e)
+            return
+        try:
+            if not _connected(conn):
+                # No app or no token yet: not a poll, and nothing to log. The
+                # account is picked up on the first tick after it connects.
+                _next_wake_at.pop(account_id, None)
+                return
+            poll(conn)
+        except Exception as e:
+            # poll() handles a failing *request* itself; this catches
+            # everything after it -- a KeyError on a malformed item, or the
+            # realistic one, "database is locked" from the commit while a job
+            # holds a long write (§4.5: "the loop continues").
+            _record_loop_error(account_id, e)
+        finally:
+            conn.close()
+
+
+def _connected(conn):
+    row = conn.execute("SELECT token_enc FROM spotify_app WHERE id = 1").fetchone()
+    return bool(row and row["token_enc"])
 
 
 def _loop():
@@ -68,32 +134,21 @@ def _loop():
     # main thread would not be seen here.
     api_log.api_context.set("scrobble")
     while True:
-        conn = db.connect()
         try:
-            poll(conn)
-        except Exception as e:
-            # poll() handles a failing *request* itself; this catches
-            # everything after it -- a KeyError on a malformed item, or the
-            # realistic one, "database is locked" from the commit while a job
-            # holds a long write. Nothing restarts this thread, so without
-            # this one exception ends scrobbling for the life of the
-            # container, and /dev/scrobble would go on showing a stale
-            # last-poll with no error at all (§4.5: "the loop continues").
-            _record_loop_error(e)
-        finally:
-            conn.close()
-        global _next_wake_at
-        _next_wake_at = _iso_after(_POLL_INTERVAL_SECONDS)
-        time.sleep(_POLL_INTERVAL_SECONDS)
+            serve_due()
+        except Exception:
+            # The account list itself failed to read. Try again next tick.
+            pass
+        time.sleep(_TICK_SECONDS)
 
 
-def _record_loop_error(exc):
+def _record_loop_error(account_id, exc):
     """Best-effort, on a *fresh* connection -- the one that raised may be the
     problem. Swallows its own failures the way api_log.record does: the point
     is that the thread survives, and a lost error row must never be the thing
     that kills it."""
     try:
-        conn = db.connect()
+        conn = db.connect(account_id)
         try:
             conn.execute(
                 "INSERT INTO scrobble_poll (started_at, error) VALUES (?, ?)",
@@ -129,7 +184,7 @@ def poll(conn):
         return
 
     started_at = jobs.now_iso()
-    sp = get_spotify_client()
+    sp = get_spotify_client(conn.account_id)
     if sp is None:
         # A missing or scope-invalid token logs and continues rather than
         # killing the thread, so a server that's been redeployed but not yet
@@ -358,7 +413,7 @@ def index_data(conn):
         "last_poll": last_poll,
         # Exact, not an estimate, and None when nothing is scheduled -- the
         # page says so rather than showing a time no thread intends to keep.
-        "next_poll_at": _next_wake_at,
+        "next_poll_at": _next_wake_at.get(conn.account_id),
         "total_scrobbles": conn.execute(
             "SELECT COUNT(*) FROM play WHERE source = 'scrobble'"
         ).fetchone()[0],

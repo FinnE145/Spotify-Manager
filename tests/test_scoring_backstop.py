@@ -1,7 +1,7 @@
 """The read-time backstop and the async recompute worker
 (docs/specs/async-recompute-N.md §3, §5, §6).
 
-`ensure_fresh` reads through `scoring._checker()`, a connection separate from
+`ensure_fresh` reads through `scoring._checker(conftest.TEST_ACCOUNT_ID)`, a connection separate from
 the `conn` fixture, so a commit made through `conn` is visible to it as
 another connection's commit -- exactly the property the real backstop
 depends on.
@@ -19,6 +19,11 @@ import scoring
 
 
 # ---------------------------------------------------------------- the backstop
+
+
+def _st():
+    """The test account's scoring state (scoring.py keeps it per account)."""
+    return scoring._state(conftest.TEST_ACCOUNT_ID)
 
 
 def test_the_backstop_enqueues_rather_than_recomputing_inline(conn, recompute_calls):
@@ -53,7 +58,7 @@ def test_a_commit_that_moves_no_scoring_input_is_marked_seen_without_recomputing
 
     assert scoring.ensure_fresh() is False
     assert len(recompute_calls) == 0
-    assert scoring._last_data_version is not None  # marked seen, not left behind
+    assert _st().last_data_version is not None  # marked seen, not left behind
 
 
 def test_the_backstop_defers_while_a_job_holds_the_slot_and_catches_up_afterwards(
@@ -63,14 +68,14 @@ def test_the_backstop_defers_while_a_job_holds_the_slot_and_catches_up_afterward
     # skipped entirely while `jobs.active()` ... Nothing is remembered while
     # deferring, so the first request after the slot is released ...
     # recomputes if the job's own recompute never happened."
-    jobs._active = "snapshot"
+    jobs._active[conftest.TEST_ACCOUNT_ID] = "snapshot"
     try:
         builders.make_play(conn, track_id="t1", ts=builders.days_ago(5))
         assert scoring.ensure_fresh() is False
         assert len(recompute_calls) == 0
-        assert scoring._last_fingerprint is None  # nothing remembered while deferring
+        assert _st().last_fingerprint is None  # nothing remembered while deferring
     finally:
-        jobs._active = None
+        jobs._active.pop(conftest.TEST_ACCOUNT_ID, None)
 
     assert scoring.ensure_fresh() is True  # the first request after the slot frees catches up
     assert len(recompute_calls) == 1
@@ -80,13 +85,13 @@ def test_the_backstop_defers_while_the_worker_is_alive(conn, recompute_calls):
     # source: async-recompute-N.md §5.2 -- "every request landing in that
     # ~1.8s window would still pay the ~5ms fingerprint read for a
     # fingerprint it already knows is about to be superseded."
-    scoring._worker_alive = True
+    _st().worker_alive = True
     try:
         builders.make_play(conn, track_id="t1", ts=builders.days_ago(5))
         assert scoring.ensure_fresh() is False
         assert len(recompute_calls) == 0
     finally:
-        scoring._worker_alive = False
+        _st().worker_alive = False
 
 
 def test_an_unmoved_data_version_costs_no_fingerprint_read(conn):
@@ -103,7 +108,7 @@ def test_an_unmoved_data_version_costs_no_fingerprint_read(conn):
     scoring.recompute(conn)
     scoring.ensure_fresh()  # catches up past recompute's own data_version bump
 
-    checker = scoring._checker()
+    checker = scoring._checker(conftest.TEST_ACCOUNT_ID)
     statements = []
     checker.set_trace_callback(statements.append)
     try:
@@ -112,8 +117,9 @@ def test_an_unmoved_data_version_costs_no_fingerprint_read(conn):
         checker.set_trace_callback(None)
 
     assert result is False
-    assert len(statements) == 1
-    assert "data_version" in statements[0]
+    # Two pragmas, not one, since AB2: the account's file and the catalog beside
+    # it (accounts-AB2.md §4) -- and still no fingerprint read.
+    assert statements == ["PRAGMA data_version", "PRAGMA catalog.data_version"]
 
 
 # ---------------------------------------------------------------- _failed_fingerprint
@@ -134,7 +140,7 @@ def test_a_failed_recompute_suppresses_the_next_backstop_check(conn, recompute_c
 
     assert scoring.ensure_fresh() is False
     assert len(recompute_calls) == 0
-    assert scoring._last_data_version is None  # nothing marked seen -- §6.2's "accepted cost"
+    assert _st().last_data_version is None  # nothing marked seen -- §6.2's "accepted cost"
 
 
 def test_a_transient_failure_is_suppressed_exactly_like_a_repeatable_one(
@@ -194,11 +200,11 @@ def test_a_successful_recompute_re_arms_auto_retry(conn, monkeypatch):
     monkeypatch.setattr(scoring, "_version_horizons", _boom)
     with pytest.raises(RuntimeError):
         scoring.recompute(conn)
-    assert scoring._failed_fingerprint is not None
+    assert _st().failed_fingerprint is not None
 
     monkeypatch.undo()  # restore the real _version_horizons
     scoring.recompute(conn)
-    assert scoring._failed_fingerprint is None
+    assert _st().failed_fingerprint is None
 
 
 def test_the_manual_button_retries_a_suppressed_fingerprint(conn, client, monkeypatch):
@@ -214,7 +220,7 @@ def test_the_manual_button_retries_a_suppressed_fingerprint(conn, client, monkey
     monkeypatch.setattr(scoring, "_version_horizons", _boom)
     with pytest.raises(RuntimeError):
         scoring.recompute(conn)
-    assert scoring._failed_fingerprint is not None
+    assert _st().failed_fingerprint is not None
     monkeypatch.setattr(scoring, "_version_horizons", real_version_horizons)
 
     response = client.post("/api/scoring/recompute")
@@ -223,7 +229,7 @@ def test_the_manual_button_retries_a_suppressed_fingerprint(conn, client, monkey
     body = response.get_json()
     assert body["status"]["outcome"] == "ok"
     assert "tier_counts" in body
-    assert scoring._failed_fingerprint is None
+    assert _st().failed_fingerprint is None
 
 
 def test_a_failure_before_the_fingerprint_is_read_arms_nothing(conn, monkeypatch):
@@ -240,7 +246,7 @@ def test_a_failure_before_the_fingerprint_is_read_arms_nothing(conn, monkeypatch
     with pytest.raises(RuntimeError):
         scoring.recompute(conn)
 
-    assert scoring._failed_fingerprint is None
+    assert _st().failed_fingerprint is None
     status = scoring.recompute_status()
     assert status["outcome"] == "error"
 
@@ -286,7 +292,7 @@ def test_requests_landing_during_a_pass_are_absorbed_by_one_extra_pass(conn, mon
         t.join(2)
 
     assert len(calls) == 2
-    assert scoring._worker_alive is False
+    assert _st().worker_alive is False
 
 
 def test_the_worker_defers_to_a_running_job_and_drops_the_request(conn, monkeypatch):
@@ -298,18 +304,18 @@ def test_the_worker_defers_to_a_running_job_and_drops_the_request(conn, monkeypa
     calls = []
     monkeypatch.setattr(scoring, "recompute", lambda c: calls.append(1))
 
-    jobs._active = "snapshot"
+    jobs._active[conftest.TEST_ACCOUNT_ID] = "snapshot"
     try:
         before = set(threading.enumerate())
         scoring.request_recompute()
         for t in set(threading.enumerate()) - before:
             t.join(2)
     finally:
-        jobs._active = None
+        jobs._active.pop(conftest.TEST_ACCOUNT_ID, None)
 
     assert len(calls) == 0
-    assert scoring._worker_pending is False
-    assert scoring._worker_alive is False
+    assert _st().worker_pending is False
+    assert _st().worker_alive is False
 
 
 def test_a_thread_that_never_starts_does_not_strand_the_alive_flag(monkeypatch):
@@ -331,7 +337,7 @@ def test_a_thread_that_never_starts_does_not_strand_the_alive_flag(monkeypatch):
     with pytest.raises(RuntimeError):
         scoring.request_recompute()
 
-    assert scoring._worker_alive is False
+    assert _st().worker_alive is False
 
 
 def test_the_alive_flag_comes_down_even_when_the_connection_cannot_be_opened(monkeypatch):
@@ -358,8 +364,8 @@ def test_the_alive_flag_comes_down_even_when_the_connection_cannot_be_opened(mon
     for t in set(threading.enumerate()) - before:
         t.join(2)
 
-    assert scoring._worker_alive is False
-    assert scoring._worker_pending is False
+    assert _st().worker_alive is False
+    assert _st().worker_pending is False
 
 
 def test_a_failing_recompute_stops_the_worker_rather_than_spinning(monkeypatch):
@@ -387,7 +393,7 @@ def test_a_failing_recompute_stops_the_worker_rather_than_spinning(monkeypatch):
         t.join(2)
 
     assert len(calls) == 1
-    assert scoring._worker_alive is False
+    assert _st().worker_alive is False
 
 
 # ---------------------------------------------------------------- the one route rule

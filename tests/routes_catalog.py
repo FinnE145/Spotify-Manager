@@ -162,6 +162,18 @@ CASES = (
     Case("spotify_login", "GET", "/spotify/login", golden=False),
     Case("callback", "GET", "/callback", golden=False),
     Case("health", "GET", "/health"),
+    # -- Settings (accounts-AB2.md §6.2) and the stable group links (§8.1) ----
+    Case("settings", "GET", "/settings"),
+    Case("settings_spotify_app", "POST", "/settings/spotify-app",
+         form={"client_id": "abc123", "client_secret": "s3cret"}),
+    Case("settings_spotify_app_remove", "POST", "/settings/spotify-app/remove"),
+    Case("settings_spotify_disconnect", "POST", "/settings/spotify/disconnect"),
+    Case("settings_playlist", "POST", "/settings/playlist", form={"playlist": ""}),
+    Case("settings_scrobbler", "POST", "/settings/scrobbler", form={"enabled": "1"}),
+    Case("song_by_track", "GET", "/song/by-track/{track}"),
+    Case("version_by_track", "GET", "/version/by-track/{track}"),
+    Case("recording_by_track", "GET", "/recording/by-track/{track}"),
+    Case("release_by_track", "GET", "/release/by-track/{track}"),
     # -- Canonical API ----------------------------------------------------
     Case("api_canonical_queue", "GET", "/api/canonical/queue"),
     Case("api_canonical_cross", "GET", "/api/canonical/cross"),

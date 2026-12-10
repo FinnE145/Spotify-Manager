@@ -7,6 +7,7 @@ every Spotify-bound test downstream meaningless.
 """
 
 import pytest
+import fakes
 
 import entities
 import jobs
@@ -187,11 +188,11 @@ def test_a_substitute_carrying_linked_from_names_what_was_requested():
     # source: roundtrip._linked_from_uri -- "the only trustworthy pairing
     # between a requested uri and a returned track"
     sp = FakeSpotify()
-    sp.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    sp.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
     sp.substitute("spotify:track:old", "new", linked_from=True)
 
-    sp.playlist_replace_items(roundtrip.LOADER_ID, ["spotify:track:old"])
-    served = sp.playlist_items(roundtrip.LOADER_ID)["items"]
+    sp.playlist_replace_items(fakes.LOADER_ID, ["spotify:track:old"])
+    served = sp.playlist_items(fakes.LOADER_ID)["items"]
 
     assert len(served) == 1
     track = served[0]["item"]
@@ -204,11 +205,11 @@ def test_a_silent_substitute_carries_nothing_at_all():
     # ids without setting linked_from", which is the entire reason that pass
     # exists. A fake that could not express this could not test it.
     sp = FakeSpotify()
-    sp.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    sp.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
     sp.substitute("spotify:track:old", "new", linked_from=False)
 
-    sp.playlist_replace_items(roundtrip.LOADER_ID, ["spotify:track:old"])
-    track = sp.playlist_items(roundtrip.LOADER_ID)["items"][0]["item"]
+    sp.playlist_replace_items(fakes.LOADER_ID, ["spotify:track:old"])
+    track = sp.playlist_items(fakes.LOADER_ID)["items"][0]["item"]
 
     assert track["id"] == "new"
     assert roundtrip._linked_from_uri(track) is None
@@ -218,11 +219,11 @@ def test_a_dropped_uri_simply_does_not_come_back():
     # source: roundtrip.py -- "uris that don't come back are found by set
     # difference", so the fake has to be able to just omit one
     sp = FakeSpotify()
-    sp.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    sp.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
     sp.drop("spotify:track:gone")
 
-    sp.playlist_replace_items(roundtrip.LOADER_ID, ["spotify:track:here", "spotify:track:gone"])
-    served = [entry["item"]["id"] for entry in sp.playlist_items(roundtrip.LOADER_ID)["items"]]
+    sp.playlist_replace_items(fakes.LOADER_ID, ["spotify:track:here", "spotify:track:gone"])
+    served = [entry["item"]["id"] for entry in sp.playlist_items(fakes.LOADER_ID)["items"]]
 
     assert served == ["here"]
 
@@ -234,16 +235,16 @@ def test_replace_leaves_the_playlist_holding_exactly_the_new_uris():
     # source: roundtrip.py's first load-bearing invariant. If replace ever
     # appended, the read-back at offset=0 would be reading an older batch.
     sp = FakeSpotify()
-    sp.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME)
+    sp.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
 
-    sp.playlist_replace_items(roundtrip.LOADER_ID, ["spotify:track:a", "spotify:track:b"])
-    sp.playlist_replace_items(roundtrip.LOADER_ID, ["spotify:track:c"])
-    served = [entry["item"]["id"] for entry in sp.playlist_items(roundtrip.LOADER_ID)["items"]]
+    sp.playlist_replace_items(fakes.LOADER_ID, ["spotify:track:a", "spotify:track:b"])
+    sp.playlist_replace_items(fakes.LOADER_ID, ["spotify:track:c"])
+    served = [entry["item"]["id"] for entry in sp.playlist_items(fakes.LOADER_ID)["items"]]
 
     assert served == ["c"]
     assert sp.replacements == [
-        (roundtrip.LOADER_ID, ["spotify:track:a", "spotify:track:b"]),
-        (roundtrip.LOADER_ID, ["spotify:track:c"]),
+        (fakes.LOADER_ID, ["spotify:track:a", "spotify:track:b"]),
+        (fakes.LOADER_ID, ["spotify:track:c"]),
     ]
 
 
@@ -261,7 +262,7 @@ def test_the_loader_playlist_is_not_registered_by_default():
     # the guard was broken, which is the one thing the guard is for.
     sp = FakeSpotify()
     with pytest.raises(Exception) as raised:
-        sp.playlist(roundtrip.LOADER_ID)
+        sp.playlist(fakes.LOADER_ID)
     assert raised.value.http_status == 404
 
 
@@ -269,8 +270,8 @@ def test_the_guard_rejects_a_playlist_owned_by_someone_else():
     # source: roundtrip._guard -- the fake must be able to express the state
     # the guard exists to refuse
     sp = FakeSpotify()
-    sp.add_playlist(roundtrip.LOADER_ID, roundtrip.LOADER_NAME, owner_id="someone-else")
-    playlist = sp.playlist(roundtrip.LOADER_ID)
+    sp.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME, owner_id="someone-else")
+    playlist = sp.playlist(fakes.LOADER_ID)
     assert playlist["owner"]["id"] != sp.current_user()["id"]
 
 

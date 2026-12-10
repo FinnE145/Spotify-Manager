@@ -79,6 +79,8 @@ class Principal:
     renew: str | None = None
     #: What a bearer kind carries (a token's id and permissions, say).
     extra: object = None
+    #: The signed-in account is the admin (accounts-AB2.md D12); set only for a user.
+    is_admin: bool = False
 
 
 class Auth:
@@ -231,10 +233,12 @@ def _user(auth, raw):
         if row is None:
             return None
         touched = store.touch_sign_in(conn, row["id"], TOUCH_GAP)
+        account = store.get_account(conn, row["account_id"])
     fresh = (row["last_fresh_at"] is not None
              and row["last_fresh_at"] > store.later(-FRESH_SECONDS))
     return Principal("user", account_id=row["account_id"], sign_in_id=row["id"], fresh=fresh,
-                     renew=raw if touched else None)
+                     renew=raw if touched else None,
+                     is_admin=bool(account and account["is_admin"]))
 
 
 def decide(auth, method, path, headers, cookies):

@@ -2,11 +2,12 @@ import json
 import secrets
 from urllib.parse import urlencode
 
-from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 import api
 import api_log
+import config
 import artists
 import backfill
 import canonical
@@ -22,7 +23,8 @@ import scoring
 import scrobble
 import search
 import snapshot
-from auth import flask_layer
+import spotify_client
+from auth import accounts as auth_accounts, flask_layer, gate, store as auth_store
 from config import (
     APP_DEBUG,
     APP_PORT,
@@ -32,7 +34,7 @@ from config import (
     SPOTIFY_CANONICAL_ORIGIN,
 )
 from grouping import render_export_text
-from spotify_client import get_auth_manager, get_spotify_client
+from spotify_client import NoSpotifyApp, get_auth_manager, get_spotify_client
 
 
 # /dev/canonical's two scrolling listings render every row they're given, which
@@ -93,8 +95,27 @@ def create_app():
         return (
             request.endpoint is None
             or request.endpoint in _NO_SPOTIFY_NEEDED
+            or request.endpoint.startswith("settings")
             or request.blueprint == "auth"
         )
+
+    def _admin_account_id():
+        with flask_layer.auth().conn() as auth_conn:
+            return auth_store.admin_account_id(auth_conn)
+
+    def _request_account():
+        """Whose library this request is (accounts-AB2.md §3.3): a signed-in
+        account's own; the dev sign-in and every v1 request act as the admin
+        account (D9); nobody's on a public path. The one place that decides it --
+        everything below reads `g.account_id`."""
+        who = flask_layer.principal()
+        if who is not None and who.kind == "user":
+            return who.account_id
+        if who is not None and who.kind == "dev":
+            return _admin_account_id()
+        if request.blueprint == "api":
+            return _admin_account_id()
+        return None
 
     # First of the hooks Symr itself adds -- load-bearing order
     # (docs/specs/partial-pulls-J.md §4.3): require_spotify below already calls
@@ -104,6 +125,23 @@ def create_app():
     @app.before_request
     def set_api_context():
         api_log.api_context.set(request.endpoint)
+        # The account is set here too, unconditionally and with the same care: a
+        # server thread is reused, and a value left from the last request would
+        # hand this one that account's quota and job slot. Reset in teardown.
+        g.account_id = _request_account()
+        g.account_token = api_log.account_context.set(g.account_id)
+        if g.account_id is None and (flask_layer.principal() is not None or request.blueprint == "api"):
+            # Signed in (the dev sign-in) or v1, with no admin account to act as.
+            return api_error("no_admin_account", 503) if request.path.startswith("/api/") else abort(
+                503, description="No admin account exists yet."
+            )
+        return None
+
+    @app.teardown_request
+    def release_account(exc=None):
+        token = g.pop("account_token", None)
+        if token is not None:
+            api_log.account_context.reset(token)
 
     # Runs only for a request the gate let through. Asks one thing: does Symr's
     # Spotify connection exist? Only a signed-in account can make it
@@ -121,11 +159,17 @@ def create_app():
         # POST that a v1 request must never cause (§4.3).
         if request.blueprint == "api":
             return None
-        if get_spotify_client() is None:
+        if g.account_id is None:
+            return None
+        if get_spotify_client(g.account_id) is None:
             # An /api/* caller wants JSON like every other /api/* error
             # (P1-014) -- an HTML redirect here is invisible to fetch().
             if request.path.startswith("/api/"):
                 return api_error("spotify_not_connected", 503)
+            # No app at all sends the page to Settings to make one (D10); an app
+            # with no token yet sends it to Spotify to connect.
+            if not spotify_client.has_app(db.get_db()):
+                return redirect(url_for("settings"))
             return redirect(url_for("spotify_login"))
         return None
 
@@ -136,7 +180,7 @@ def create_app():
     # for. Cheap on the common case (a 0.002ms PRAGMA); see scoring.ensure_fresh.
     @app.before_request
     def refresh_scores():
-        if _spotify_not_needed():
+        if _spotify_not_needed() or g.account_id is None:
             return None
         scoring.ensure_fresh()
         return None
@@ -889,9 +933,16 @@ def create_app():
 
     @app.route("/spotify/login")
     def spotify_login():
+        try:
+            auth_manager = get_auth_manager(g.account_id)
+        except NoSpotifyApp:
+            # Nothing to authorize against yet: the account makes its app first.
+            return redirect(url_for("settings"))
         state = secrets.token_urlsafe(32)
         session["oauth_state"] = state
-        auth_manager = get_auth_manager()
+        # Where the callback sends the browser afterwards: a closed set, never a
+        # path the query string supplies.
+        session["oauth_return"] = "settings" if request.args.get("return") == "settings" else "index"
         return redirect(auth_manager.get_authorize_url(state=state))
 
     @app.route("/callback")
@@ -910,15 +961,171 @@ def create_app():
         if not code:
             abort(400, description="Missing authorization code.")
 
-        auth_manager = get_auth_manager()
+        try:
+            auth_manager = get_auth_manager(g.account_id)
+        except NoSpotifyApp:
+            abort(400, description="This account has no Spotify app.")
         auth_manager.get_access_token(code, as_dict=False)
-        return redirect(url_for("index"))
+
+        # Who the token is for, once: the Settings page shows it, and it is the
+        # name a guard failure can be explained with. One request, logged to this
+        # account; a failure here must not undo a connection that worked.
+        conn = db.get_db()
+        try:
+            me = get_spotify_client(g.account_id).current_user()
+            spotify_client.set_user(conn, me.get("id"), me.get("display_name") or me.get("id"))
+        except Exception:
+            pass
+        return redirect(url_for(session.pop("oauth_return", "index")))
+
+    # -- Settings (accounts-AB2.md §6.2) ----------------------------------
+
+    _SETTINGS_MESSAGES = {
+        "app_saved": "Spotify app saved.",
+        "app_removed": "Spotify app removed.",
+        "disconnected": "Disconnected from Spotify.",
+        "playlist_saved": "Round-trip playlist saved.",
+        "playlist_cleared": "Round-trip playlist cleared.",
+        "scrobbler_saved": "Scrobbler setting saved.",
+    }
+
+    def _settings_redirect(msg=None, problem=None, mail_failed=False):
+        params = {}
+        if msg:
+            params["msg"] = msg
+        if problem:
+            params["problem"] = problem
+        if mail_failed:
+            params["mail"] = "0"
+        return redirect(url_for("settings", **params))
+
+    def _fresh_or_redirect():
+        """None when a second factor was entered in the last ten minutes on this
+        sign-in (CLAUDE.md: changing a credential needs one), else the redirect
+        that asks for one and brings the browser back here. The form is not kept:
+        a secret is never held across a redirect."""
+        if flask_layer.principal().fresh:
+            return None
+        return redirect(f"{gate.ACCOUNT_PATH}/fresh?next={url_for('settings')}")
+
+    def _notify(what):
+        """The security email for a credential change, last: the change is done
+        and never waits on it or fails because of it. True if it went."""
+        try:
+            with flask_layer.auth().conn() as auth_conn:
+                return auth_accounts.notify(
+                    auth_conn, flask_layer.auth().mailer, flask_layer.principal().account_id, what
+                )
+        except Exception:
+            return False
+
+    @app.route("/settings", endpoint="settings")
+    def settings_page():
+        conn = db.get_db()
+        return render_template(
+            "settings.html",
+            app_status=spotify_client.app_status(conn),
+            redirect_uri=config.SPOTIFY_REDIRECT_URI,
+            playlist_id=db.get_meta(conn, roundtrip.LOADER_META_KEY),
+            scrobble_enabled=db.get_meta(conn, "scrobble_enabled") != "0",
+            fresh=flask_layer.principal().fresh,
+            message=_SETTINGS_MESSAGES.get(request.args.get("msg", ""), ""),
+            problem=request.args.get("problem", "")[:200],
+            mail_failed=request.args.get("mail") == "0",
+        )
+
+    @app.route("/settings/spotify-app", methods=["POST"], endpoint="settings_spotify_app")
+    def settings_spotify_app():
+        if (refused := _fresh_or_redirect()) is not None:
+            return refused
+        client_id = request.form.get("client_id", "").strip()
+        client_secret = request.form.get("client_secret", "").strip()
+        if not (client_id.isalnum() and 1 <= len(client_id) <= 64):
+            return _settings_redirect(problem="The client ID is letters and digits only.")
+        if not 1 <= len(client_secret) <= 128:
+            return _settings_redirect(problem="Enter the client secret.")
+        spotify_client.set_app(db.get_db(), client_id, client_secret)
+        sent = _notify("Your Spotify app was set")
+        return _settings_redirect("app_saved", mail_failed=not sent)
+
+    @app.route("/settings/spotify-app/remove", methods=["POST"], endpoint="settings_spotify_app_remove")
+    def settings_spotify_app_remove():
+        # No fresh check: making things safer is never made harder.
+        spotify_client.clear_app(db.get_db())
+        sent = _notify("Your Spotify app was removed")
+        return _settings_redirect("app_removed", mail_failed=not sent)
+
+    @app.route("/settings/spotify/disconnect", methods=["POST"], endpoint="settings_spotify_disconnect")
+    def settings_spotify_disconnect():
+        spotify_client.disconnect(db.get_db())
+        return _settings_redirect("disconnected")
+
+    @app.route("/settings/playlist", methods=["POST"], endpoint="settings_playlist")
+    def settings_playlist():
+        conn = db.get_db()
+        raw = request.form.get("playlist", "").strip()
+        if not raw:
+            conn.execute("DELETE FROM meta WHERE key = ?", (roundtrip.LOADER_META_KEY,))
+            conn.commit()
+            return _settings_redirect("playlist_cleared")
+        playlist_id = roundtrip.parse_playlist_id(raw)
+        if playlist_id is None:
+            return _settings_redirect(problem="That is not a playlist link or id.")
+        sp = get_spotify_client(g.account_id)
+        owner = spotify_client.spotify_user_id(conn)
+        if sp is None or not owner:
+            return _settings_redirect(problem="Connect to Spotify first.")
+        # The same two checks the round-trip makes before every run, here once as a
+        # courtesy so a typo is found now: one request, and nothing is saved unless
+        # the playlist is the loader and is yours.
+        try:
+            playlist = sp.playlist(playlist_id, fields="name,owner(id)")
+        except Exception:
+            return _settings_redirect(problem="Spotify did not return that playlist.")
+        if playlist.get("name") != roundtrip.LOADER_NAME:
+            return _settings_redirect(
+                problem=f"That playlist is not named {roundtrip.LOADER_NAME}."
+            )
+        if (playlist.get("owner") or {}).get("id") != owner:
+            return _settings_redirect(problem="That playlist is not yours.")
+        db.set_meta(conn, roundtrip.LOADER_META_KEY, playlist_id)
+        conn.commit()
+        return _settings_redirect("playlist_saved")
+
+    @app.route("/settings/scrobbler", methods=["POST"], endpoint="settings_scrobbler")
+    def settings_scrobbler():
+        scrobble.set_enabled(db.get_db(), request.form.get("enabled") == "1")
+        return _settings_redirect("scrobbler_saved")
+
+    # -- Stable links to a group (accounts-AB2.md §8.1, D22) --------------
+
+    @app.route("/song/by-track/<track_id>", endpoint="song_by_track", defaults={"tier": "song"})
+    @app.route("/version/by-track/<track_id>", endpoint="version_by_track", defaults={"tier": "version"})
+    @app.route("/recording/by-track/<track_id>", endpoint="recording_by_track", defaults={"tier": "recording"})
+    @app.route("/release/by-track/<track_id>", endpoint="release_by_track", defaults={"tier": "release"})
+    def group_by_track(track_id, tier):
+        """Group ids are an account's own row numbers, and a merge retires one, so
+        a link that has to last names a group by one of its tracks: a Spotify id,
+        the same for everyone and for good. Redirects to the group that holds the
+        track in the viewer's own account. A track the viewer cannot see, or that
+        is not in the catalog, answers exactly as an unknown group id does."""
+        conn = db.get_db()
+        canonical.ensure_track_groups(conn)
+        conn.commit()
+        row = conn.execute(
+            f"SELECT tg.{canonical.TIER_COLUMN[tier]} AS group_id FROM track_group tg "
+            "JOIN track t ON t.track_id = tg.track_id WHERE tg.track_id = ?",
+            (track_id,),
+        ).fetchone()
+        if row is None:
+            abort(404, description="No such group.")
+        return redirect(url_for(f"{tier}_page", group_id=row["group_id"]))
 
     # -- Snapshot ---------------------------------------------------------
 
     @app.route("/api/snapshot/pull", methods=["POST"])
     def pull_snapshot():
-        if get_spotify_client() is None:
+        if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         if not snapshot.start_full_pull():
             return api_error("already_running", 409)
@@ -926,7 +1133,7 @@ def create_app():
 
     @app.route("/api/snapshot/refresh", methods=["POST"])
     def refresh_snapshot():
-        if get_spotify_client() is None:
+        if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         if not snapshot.start_refresh():
             return api_error("already_running", 409)
@@ -934,7 +1141,7 @@ def create_app():
 
     @app.route("/api/snapshot/backfill", methods=["POST"])
     def backfill_snapshot():
-        if get_spotify_client() is None:
+        if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         if not snapshot.start_backfill():
             return api_error("already_running", 409)
@@ -1007,8 +1214,11 @@ def create_app():
     @app.route("/api/roundtrip/start", methods=["POST"], defaults={"reconcile_only": False})
     @app.route("/api/roundtrip/reconcile", methods=["POST"], defaults={"reconcile_only": True})
     def start_roundtrip(reconcile_only):
-        if get_spotify_client() is None:
+        if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
+        if not db.get_meta(db.get_db(), roundtrip.LOADER_META_KEY):
+            # The run would refuse at its guard anyway; this says why on the page.
+            return api_error("no_roundtrip_playlist", 409, detail="Set a round-trip playlist in Settings.")
         if not roundtrip.start(reconcile_only=reconcile_only):
             return api_error("already_running", 409, detail=jobs.active())
         return jsonify({"started": True})
@@ -1094,7 +1304,7 @@ def create_app():
 
     @app.route("/api/backfill/start", methods=["POST"])
     def start_backfill_job():
-        if get_spotify_client() is None:
+        if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         body = request.get_json()
         n = body.get("generations")

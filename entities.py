@@ -166,14 +166,14 @@ def fetch_album_tracklist(conn, album_id):
     Returns a FetchOutcome. Queuing wanted_uri rows is queue_wanted_uris()'s
     job, not this one's -- a caller runs both
     (docs/specs/grouping-fixes-backfill-M.md §4.4)."""
-    sp = get_spotify_client()
+    sp = get_spotify_client(conn.account_id)
     if sp is None:
         return FetchOutcome("no_client")
     try:
         album = sp.album(album_id)
     except Exception as e:
         conn.execute(
-            "UPDATE album SET tracklist_pulled_at = ? WHERE album_id = ?",
+            "UPDATE catalog.album SET tracklist_pulled_at = ? WHERE album_id = ?",
             (jobs.now_iso(), album_id),
         )
         conn.commit()
@@ -181,7 +181,7 @@ def fetch_album_tracklist(conn, album_id):
 
     items = (album.get("tracks") or {}).get("items") or []
     conn.execute(
-        "UPDATE album SET tracklist_json = ?, tracklist_pulled_at = ? WHERE album_id = ?",
+        "UPDATE catalog.album SET tracklist_json = ?, tracklist_pulled_at = ? WHERE album_id = ?",
         (json.dumps(items, separators=(",", ":")), jobs.now_iso(), album_id),
     )
     conn.commit()
@@ -237,14 +237,14 @@ def fetch_artist_image(conn, artist_id):
     left NULL), so it counts as "tried" (P1-016), same as
     fetch_album_tracklist. No client at all (not logged in) doesn't stamp
     anything -- that's not a real attempt. Returns a FetchOutcome."""
-    sp = get_spotify_client()
+    sp = get_spotify_client(conn.account_id)
     if sp is None:
         return FetchOutcome("no_client")
     try:
         artist = sp.artist(artist_id)
     except Exception as e:
         conn.execute(
-            "UPDATE artist SET detail_pulled_at = ? WHERE artist_id = ?",
+            "UPDATE catalog.artist SET detail_pulled_at = ? WHERE artist_id = ?",
             (jobs.now_iso(), artist_id),
         )
         conn.commit()
@@ -255,7 +255,7 @@ def fetch_artist_image(conn, artist_id):
     images = artist.get("images") or []
     image_url = max(images, key=lambda im: im.get("width") or 0)["url"] if images else None
     conn.execute(
-        "UPDATE artist SET image_url = ?, detail_pulled_at = ? WHERE artist_id = ?",
+        "UPDATE catalog.artist SET image_url = ?, detail_pulled_at = ? WHERE artist_id = ?",
         (image_url, jobs.now_iso(), artist_id),
     )
     conn.commit()

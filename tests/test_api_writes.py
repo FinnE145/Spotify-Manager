@@ -2,6 +2,7 @@
 §11; its ## Tests clause 16).
 """
 
+import conftest
 import pytest
 
 import db
@@ -19,7 +20,7 @@ def get(client, path, status=200):
 
 def fresh_conn():
     """A second connection, to see only what the first has committed."""
-    return db.connect()
+    return db.connect(conftest.TEST_ACCOUNT_ID)
 
 
 # -- Clause 16: the writes -------------------------------------------------------------------------------
@@ -333,7 +334,7 @@ def test_status_reports_the_pollers_next_wake_when_one_runs(client, monkeypatch)
     # through a small public accessor. null means no poller in this process."
     import scrobble
 
-    monkeypatch.setattr(scrobble, "_next_wake_at", "2026-06-15T13:40:00Z")
+    monkeypatch.setattr(scrobble, "_next_wake_at", {conftest.TEST_ACCOUNT_ID: "2026-06-15T13:40:00Z"})
 
     assert get(client, "/api/v1/status")["scrobble"]["next_poll_at"] == "2026-06-15T13:40:00Z"
     assert scrobble.next_wake_at() == "2026-06-15T13:40:00Z"
