@@ -14,3 +14,19 @@ Each note goes under a dated heading saying where it came from (the step and pha
   command on the box, never through the web) and `flows.can_invite` returning "a signed-in admin". flow's
   default rule today is "every account may invite", with a comment saying a repo replaces it once it has an
   admin check.
+
+## 2026-12-10 — Symr, AB2 verify (the owner asked for this one)
+
+- **A `run-reviewed` script that stops or changes a service rolls back by itself on any failure.** The owner's
+  rule, after AB2's production script failed twice with Symr left stopped and a hand recovery the only way back.
+  The shape that worked: flags set just before each step (`CLONE_MOVED`, `STOPPED`, `MIGRATED`, `ENV_CHANGED`, …),
+  an `EXIT` trap that runs the rollback when the status is non-zero, the checks done and nothing finished yet, and a
+  rollback that undoes exactly the flagged steps, then restarts the old service and checks its health; every
+  rollback line logged, and any part that could not be undone printed as `ROLLBACK PROBLEM`. Test it the way the
+  script itself is tested: a sandbox mode plus a `FAIL_AT=<step>` switch, run once per step. Proposed home: the
+  fe-pro module's rules for review scripts (beside "its correctness is yours").
+- **Never set a restrictive `umask` at the top of a script that runs git or a build.** AB2's script began with
+  `umask 077` for its secret files; `sudo -u finne git merge` inherited it and rewrote every changed file 640/750,
+  so the service account could not run `backup.sh` and the image copied unreadable code. Use `umask 022` and make
+  the secret files 600 explicitly. A repair needs `chmod go+rX` (capital X), not `go+r`, or an executable stays
+  unexecutable for others. Proposed home: the same place, as a trap.

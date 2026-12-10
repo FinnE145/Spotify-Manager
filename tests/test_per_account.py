@@ -943,7 +943,11 @@ def test_the_secret_shows_as_not_set_until_there_is_one(client, conn, monkeypatc
     resp = client.get("/settings")
     assert resp.status_code == 200
     assert "Not set" in resp.get_data(as_text=True)
-    assert client.get("/").headers["Location"].endswith("/settings")
+    sent = client.get("/")
+    assert sent.headers["Location"].endswith("/settings?problem=no_app")
+    # The owner's call at verify: the page says why every link leads here.
+    assert "Add a Spotify app here first." in client.get(sent.headers["Location"]).get_data(as_text=True)
+    assert client.get("/spotify/login").headers["Location"].endswith("/settings?problem=no_app")
     spotify_client.set_app(conn, "abc123", "s")
     page = client.get("/settings").get_data(as_text=True)
     assert "Not set" not in page and "Set</span>" in page

@@ -170,7 +170,8 @@ def create_app():
             # No app at all sends the page to Settings to make one (D10); an app
             # with no token yet sends it to Spotify to connect.
             if not spotify_client.has_app(db.get_db()):
-                return redirect(url_for("settings"))
+                # Says why: otherwise every link on the site seems to lead here.
+                return redirect(url_for("settings", problem="no_app"))
             return redirect(url_for("spotify_login"))
         return None
 
@@ -951,7 +952,7 @@ def create_app():
             auth_manager = get_auth_manager(g.account_id)
         except NoSpotifyApp:
             # Nothing to authorize against yet: the account makes its app first.
-            return redirect(url_for("settings"))
+            return redirect(url_for("settings", problem="no_app"))
         state = secrets.token_urlsafe(32)
         session["oauth_state"] = state
         # Where the callback sends the browser afterwards: a closed set, never a
@@ -1007,6 +1008,7 @@ def create_app():
     # Keyed like the messages above, never free text from the query string: a page
     # that prints whatever ?problem= says lets any link put words on it.
     _SETTINGS_PROBLEMS = {
+        "no_app": "Add a Spotify app here first. The rest of Symr needs one.",
         "client_id": "The client ID is letters and digits only.",
         "client_secret": "Enter the client secret.",
         "not_a_playlist": "That is not a playlist link or id.",

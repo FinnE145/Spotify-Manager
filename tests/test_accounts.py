@@ -223,7 +223,7 @@ def test_with_no_spotify_app_a_page_goes_to_settings_and_an_api_call_still_gets_
     page = client.get("/dev/snapshot")
     api = client.get("/api/snapshot/status")
 
-    assert page.status_code == 302 and page.headers["Location"].endswith("/settings")
+    assert page.status_code == 302 and page.headers["Location"].endswith("/settings?problem=no_app")
     assert api.status_code == 503
     assert api.get_json() == {"error": "spotify_not_connected", "detail": None}
 

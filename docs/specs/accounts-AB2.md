@@ -129,6 +129,8 @@ Bugs and gaps the verify pass found in both parts, each fixed with a test that f
    background rebuild cannot replace the group ids or aliases they read before they write.
 8. **Auto-group also runs after a shared alias decision commits** (§9.5): it reads the shared aliases, and
    nothing else would have asked it to look again until the next job ended.
+9. **The redirect to `/settings` for an account with no Spotify app says why** (`?problem=no_app`), the owner's
+   call in the production round: without it every link on the site seemed to lead to Settings for no reason.
 
 Equivalent mutants, left untested on purpose: the `track_artist` view's filter (a track crediting a
 visible artist is itself visible, one step), `len(labels) >= 1` in a replay (a one-track partition is a
@@ -362,7 +364,8 @@ Plain Bootstrap: one card per section, a form each.
 
 ### 6.3 The Spotify guard
 
-`require_spotify` asks about the signed-in account: no app → pages redirect to `/settings` (D10); an
+`require_spotify` asks about the signed-in account: no app → pages redirect to `/settings` (D10), which
+says that an app is needed first (Fixed at Verify 9); an
 app but no token → `/spotify/login`, as today; the internal `/api/*` still answers 503
 `spotify_not_connected` in both cases. `/settings` and `/account` are exempt, or nobody could set an
 app up. v1 keeps its exemption (it acts as the admin, D9).
