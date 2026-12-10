@@ -57,6 +57,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
+| `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
 | `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
 
@@ -1694,7 +1695,7 @@ for the eventual `/flow plan` session, not decided here.
 
 ## AB — Accounts and real authentication (split into AB1–AB4)
 
-**AB1 done (`docs/specs/accounts-AB1.md`), AB2 done (`docs/specs/accounts-AB2.md`); AB3–AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
+**AB1 done (`docs/specs/accounts-AB1.md`), AB2 done (`docs/specs/accounts-AB2.md`); AB3 specced (`docs/specs/accounts-AB3.md`); AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
 must be reachable from claude.ai, whose connectors call from Anthropic's servers. That means a URL
 reachable from outside the tailnet, which is exactly Q §12's tripwire: *"real authentication becomes
 a prerequisite, not a follow-up, and it becomes its own roadmap step."* This is that step.
@@ -1855,6 +1856,13 @@ act on every account (catalog maintenance, invite codes, the accounts themselves
 them behind an admin check on Finn's account; **AF** gives them a proper place.
 
 ### AB3 — Per-account v1 API keys
+
+**Specced 2026-12-10 → `docs/specs/accounts-AB3.md`**, which settles everything below. In short: two
+permissions per key (read-only or read-and-write, where `queue_unowned=1` counts as a write, plus a separate
+switch for `spotify_request=1`); expiry never/30/90/365 days; keys made on `/account/keys`; a key reaches
+only v1; a signed-in browser may use v1 with its cookie, but the two GET options that act (`spotify_request`,
+`queue_unowned`) need `Sec-Fetch-Site` same-origin or none. **desk-music's change is its own session in the
+desk-bridge repo** and deploys before this step's production round.
 
 The Switchyard machine-token port, for v1: create a key from the UI, permission rules per key,
 revoking, and the fresh-auth gate on creating one. A key acts as its account and sees only that
