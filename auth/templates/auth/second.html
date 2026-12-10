@@ -4,18 +4,18 @@
 {{ p.problem(problem) }}{{ p.note(notice) }}
 {% if recovery %}
 <form method="post" action="/login/second">{{ p.next_field(next) }}<input type="hidden" name="kind" value="recovery">
-<label>Recovery code <input type="text" name="code" autocomplete="off" required></label>
-<button>Sign in</button></form>
+{{ p.field("Recovery code", "code", "code-recovery", autocomplete="off") }}
+<button class="btn btn-primary w-100">Sign in</button></form>
 {% else %}
 {% if totp %}
 <form method="post" action="/login/second">{{ p.next_field(next) }}<input type="hidden" name="kind" value="totp">
-{{ p.code_field("Authenticator code") }}<button>Sign in</button></form>
+{{ p.code_field("Authenticator code", "code-totp") }}<button class="btn btn-primary w-100">Sign in</button></form>
 {% endif %}
 {% if emailed %}
-<form method="post" action="/login/second">{{ p.next_field(next) }}<input type="hidden" name="kind" value="email">
-{{ p.code_field("Emailed code") }}<button>Sign in</button></form>
-<form method="post" action="/login/email">{{ p.next_field(next) }}<button>{% if totp %}Email me a code{% else %}Send a new code{% endif %}</button></form>
+<form method="post" action="/login/second"{% if totp %} class="mt-4"{% endif %}>{{ p.next_field(next) }}<input type="hidden" name="kind" value="email">
+{{ p.code_field("Emailed code", "code-email") }}<button class="btn {{ 'btn-outline-primary' if totp else 'btn-primary' }} w-100">Sign in</button></form>
+<form method="post" action="/login/email" class="mt-2">{{ p.next_field(next) }}<button class="btn btn-outline-secondary w-100">{% if totp %}Email me a code{% else %}Send a new code{% endif %}</button></form>
 {% endif %}
-<p><a href="/login/second?recovery=1&amp;next={{ next|urlencode }}">Use a recovery code</a></p>
+<p class="mt-3 mb-0"><a href="/login/second?recovery=1&amp;next={{ next|urlencode }}">Use a recovery code</a></p>
 {% endif %}
 {% endblock %}

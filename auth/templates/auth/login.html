@@ -5,11 +5,13 @@
 {{ p.note(message) }}{{ p.problem(problem) }}
 <form method="post" action="/login">
 {{ p.next_field(next) }}
-<label>Email <input type="email" name="email" autocomplete="username" required></label>
-<label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-<button>Sign in</button>
+{{ p.field("Email", "email", "email", type="email", autocomplete="username") }}
+{{ p.field("Password", "password", "password", type="password", autocomplete="current-password") }}
+<button class="btn btn-primary w-100">Sign in</button>
 </form>
-{% if passkey %}{{ p.passkey_button("Sign in with a passkey", "login", next) }}{% endif %}
-<p><a href="/forgot">Forgot password</a></p>
-{% if signup %}<p><a href="/signup">Sign up</a></p>{% endif %}
+{% if passkey %}<div class="mt-2">{{ p.passkey_button("Sign in with a passkey", "login", next) }}</div>{% endif %}
+<div class="d-flex justify-content-between mt-3">
+<a href="/forgot">Forgot password</a>
+{% if signup %}<a href="/signup">Sign up</a>{% endif %}
+</div>
 {% endblock %}

@@ -5,8 +5,8 @@
 {{ p.note("If an account has that address, a link is on its way. It lasts " ~ minutes ~ " minutes.") }}
 {% else %}
 <form method="post" action="/forgot">
-<label>Email <input type="email" name="email" required></label>
-<button>Send link</button>
+{{ p.field("Email", "email", "email", type="email") }}
+<button class="btn btn-primary w-100">Send link</button>
 </form>
 {% endif %}
 {% endblock %}

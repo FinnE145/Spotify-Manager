@@ -5,12 +5,12 @@
 {{ p.problem(problem) }}{{ p.note(notice) }}
 {% if totp %}
 <form method="post" action="/account/fresh">{{ p.next_field(next) }}<input type="hidden" name="kind" value="totp">
-{{ p.code_field("Authenticator code") }}<button>Confirm</button></form>
+{{ p.code_field("Authenticator code", "code-totp") }}<button class="btn btn-primary w-100">Confirm</button></form>
 {% endif %}
 {% if emailed %}
-<form method="post" action="/account/fresh">{{ p.next_field(next) }}<input type="hidden" name="kind" value="email">
-{{ p.code_field("Emailed code") }}<button>Confirm</button></form>
-<form method="post" action="/account/fresh/email">{{ p.next_field(next) }}<button>Email me a code</button></form>
+<form method="post" action="/account/fresh"{% if totp %} class="mt-4"{% endif %}>{{ p.next_field(next) }}<input type="hidden" name="kind" value="email">
+{{ p.code_field("Emailed code", "code-email") }}<button class="btn {{ 'btn-outline-primary' if totp else 'btn-primary' }} w-100">Confirm</button></form>
+<form method="post" action="/account/fresh/email" class="mt-2">{{ p.next_field(next) }}<button class="btn btn-outline-secondary w-100">Email me a code</button></form>
 {% endif %}
-{% if passkey %}{{ p.passkey_button("Use a passkey", "fresh", next) }}{% endif %}
+{% if passkey %}<div class="{{ 'mt-4' if totp or emailed }}">{{ p.passkey_button("Use a passkey", "fresh", next, "btn-primary" if not (totp or emailed) else "btn-outline-secondary") }}</div>{% endif %}
 {% endblock %}

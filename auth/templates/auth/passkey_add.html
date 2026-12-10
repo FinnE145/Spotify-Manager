@@ -2,6 +2,6 @@
 {% block title %}Add a passkey{% endblock %}
 {% block head %}{{ p.passkey_script() }}{% endblock %}
 {% block content %}
-<label>Name <input type="text" id="passkey-name" maxlength="60" placeholder="Phone"></label>
-{{ p.passkey_button("Add passkey", "register") }}
+<div class="mb-3"><label class="form-label" for="passkey-name">Name</label><input class="form-control" id="passkey-name" type="text" maxlength="60" placeholder="Phone"></div>
+{{ p.passkey_button("Add passkey", "register", style="btn-primary") }}
 {% endblock %}

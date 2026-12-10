@@ -4,9 +4,9 @@
 {% if not valid %}{{ p.problem("This link is not valid.") }}{% else %}
 {{ p.problem(problem) }}
 <form method="post">
-<label>New password <input type="password" name="password" autocomplete="new-password" required minlength="12"></label>
-<label>New password again <input type="password" name="again" autocomplete="new-password" required></label>
-<button>Set password</button>
+{{ p.field("New password", "password", "password", type="password", autocomplete="new-password", minlength=12) }}
+{{ p.field("New password again", "again", "again", type="password", autocomplete="new-password") }}
+<button class="btn btn-primary w-100">Set password</button>
 </form>
 {% endif %}
 {% endblock %}

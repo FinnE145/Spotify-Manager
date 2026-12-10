@@ -3,9 +3,12 @@
 {% block content %}
 {% if signed_in %}
 <p>Signed in (dev).</p>
-<form method="post" action="/dev-login"><button name="action" value="signout">Sign out</button></form>
+<form method="post" action="/dev-login"><button class="btn btn-outline-secondary" name="action" value="signout">Sign out</button></form>
 {% else %}
 {{ p.problem(problem) }}
-<form method="post" action="/dev-login"><label>Secret <input type="password" name="secret"></label> <button>Sign in</button></form>
+<form method="post" action="/dev-login">
+{{ p.field("Secret", "secret", "secret", type="password", required=False) }}
+<button class="btn btn-primary w-100">Sign in</button>
+</form>
 {% endif %}
 {% endblock %}

@@ -3,7 +3,7 @@
 {% block content %}
 {{ p.problem(problem) }}
 {#- segno's own SVG, made from the secret: no outside input reaches it. -#}
-<div>{{ svg|safe }}</div>
-<p>Secret: <code>{{ secret }}</code></p>
-<form method="post" action="/account/totp">{{ p.code_field("Code") }}<button>Confirm</button></form>
+<div class="mb-3">{{ svg|safe }}</div>
+<p class="text-break">Secret: <code>{{ secret }}</code></p>
+<form method="post" action="/account/totp">{{ p.code_field("Code") }}<button class="btn btn-primary w-100">Confirm</button></form>
 {% endblock %}

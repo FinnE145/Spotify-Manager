@@ -1,6 +1,7 @@
 {#- The auth pages' frame: Symr's look (Bootstrap, then style.css) with none of the
     site's navbar, search or banner, none of which works without a sign-in. Paths are
-    literal, not url_for, so a test app with no `static` endpoint still renders it. -#}
+    literal, not url_for, so a test app with no `static` endpoint still renders it.
+    A page sets its width in `col` and, if it is not one form, replaces `frame`. -#}
 <!doctype html>
 <html lang="en">
 <head>
@@ -14,10 +15,14 @@
 <link rel="stylesheet" href="/static/css/style.css">
 {% block head %}{% endblock %}
 </head>
-<body class="auth-page">
-<main class="container py-4">
+<body>
+<main class="container py-4 py-md-5">
+<div class="row justify-content-center">
+<div class="{% block col %}col-12 col-sm-10 col-md-8 col-lg-6 col-xl-5{% endblock %}">
 <h1 class="h3 mb-3">{{ self.title() }}</h1>
-{% block content %}{% endblock %}
+{% block frame %}<div class="card"><div class="card-body">{% block content %}{% endblock %}</div></div>{% endblock %}
+</div>
+</div>
 </main>
 </body>
 </html>

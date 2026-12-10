@@ -1,9 +1,11 @@
 {#- Small pieces the pages share. Every error and status carries a word, never colour alone. -#}
-{% macro problem(text) %}{% if text %}<p class="error"><strong>Error:</strong> {{ text }}</p>{% endif %}{% endmacro %}
-{% macro note(text) %}{% if text %}<p class="note">{{ text }}</p>{% endif %}{% endmacro %}
+{% macro problem(text) %}{% if text %}<div class="alert alert-danger" role="alert"><i class="bi bi-exclamation-octagon-fill me-1"></i><strong>Error:</strong> {{ text }}</div>{% endif %}{% endmacro %}
+{% macro note(text) %}{% if text %}<div class="alert alert-info" role="status"><i class="bi bi-info-circle-fill me-1"></i>{{ text }}</div>{% endif %}{% endmacro %}
 {% macro next_field(value) %}{% if value %}<input type="hidden" name="next" value="{{ value }}">{% endif %}{% endmacro %}
-{% macro code_field(label) %}<label>{{ label }} <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>{% endmacro %}
+{#- One labelled text-like input. `id` is explicit where a page holds several forms, since two fields can't share one. -#}
+{% macro field(label, name, id, type="text", autocomplete=None, minlength=None, value=None, required=True, inputmode=None) %}<div class="mb-3"><label class="form-label" for="{{ id }}">{{ label }}</label><input class="form-control" id="{{ id }}" type="{{ type }}" name="{{ name }}"{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if inputmode %} inputmode="{{ inputmode }}"{% endif %}{% if minlength %} minlength="{{ minlength }}"{% endif %}{% if value %} value="{{ value }}"{% endif %}{% if required %} required{% endif %}></div>{% endmacro %}
+{% macro code_field(label, id="code") %}{{ field(label, "code", id, inputmode="numeric", autocomplete="one-time-code") }}{% endmacro %}
 {% macro passkey_script() %}<script src="{{ url_for('auth.static', filename='passkey.js') }}" defer></script>{% endmacro %}
-{% macro passkey_button(label, kind, next="") %}<button type="button" data-passkey="{{ kind }}" data-next="{{ next }}">{{ label }}</button>
-<p class="error" data-passkey-error hidden></p>{% endmacro %}
+{% macro passkey_button(label, kind, next="", style="btn-outline-secondary") %}<button type="button" class="btn {{ style }} w-100" data-passkey="{{ kind }}" data-next="{{ next }}"><i class="bi bi-key me-1"></i>{{ label }}</button>
+<div class="alert alert-danger mt-3 mb-0" role="alert" data-passkey-error hidden></div>{% endmacro %}
 {% macro when(stamp) %}{% if stamp %}{{ stamp[:16].replace("T", " ") }} UTC{% else %}never{% endif %}{% endmacro %}

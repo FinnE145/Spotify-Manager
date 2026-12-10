@@ -4,9 +4,9 @@
 {{ p.problem(problem) }}
 <form method="post" action="/signup">
 {% if invite %}<input type="hidden" name="invite" value="{{ invite }}">{% endif %}
-<label>Email <input type="email" name="email" value="{{ email }}" autocomplete="username" required></label>
-<label>Password <input type="password" name="password" autocomplete="new-password" required minlength="12"></label>
-<label>Password again <input type="password" name="again" autocomplete="new-password" required></label>
-<button>Sign up</button>
+{{ p.field("Email", "email", "email", type="email", autocomplete="username", value=email) }}
+{{ p.field("Password", "password", "password", type="password", autocomplete="new-password", minlength=12) }}
+{{ p.field("Password again", "again", "again", type="password", autocomplete="new-password") }}
+<button class="btn btn-primary w-100">Sign up</button>
 </form>
 {% endblock %}

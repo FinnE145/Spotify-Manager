@@ -2,5 +2,5 @@
 {% block title %}Sign up{% endblock %}
 {% block content %}
 {{ p.problem(problem) }}{{ p.note("Enter the code we emailed.") }}
-<form method="post" action="/signup/confirm">{{ p.code_field("Code") }}<button>Confirm</button></form>
+<form method="post" action="/signup/confirm">{{ p.code_field("Code") }}<button class="btn btn-primary w-100">Confirm</button></form>
 {% endblock %}
