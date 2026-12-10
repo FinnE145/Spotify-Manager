@@ -218,19 +218,23 @@ def _canonical_of(conn, artist_ids):
 
 
 def mark_same(conn, artist_id_a, artist_id_b):
+    db.begin_write(conn)
     group = _alias_group(conn, artist_id_a) | _alias_group(conn, artist_id_b)
     decision, own_id = _record(conn, "same", artist_id_a, artist_id_b, _canonical_of(conn, group))
     _contribute(conn, decision, own_id)
     _shared_changed(conn)
     conn.commit()
+    _request_auto_group()
     scoring.request_recompute()
 
 
 def mark_not_same(conn, artist_id_a, artist_id_b):
+    db.begin_write(conn)
     decision, own_id = _record(conn, "not_same", artist_id_a, artist_id_b, None)
     _contribute(conn, decision, own_id)
     _shared_changed(conn)
     conn.commit()
+    _request_auto_group()
 
 
 def unmerge(conn, artist_id):
@@ -239,6 +243,7 @@ def unmerge(conn, artist_id):
     decisions that merged the artist, rather than contributing the unmerge: with
     oldest-wins an unmerge would lose to the very decision it undoes, and the
     point of it is to take back an opinion, not to add one."""
+    db.begin_write(conn)
     state = load_state(conn)
     if artist_id not in state["aliases"]:
         return
@@ -251,12 +256,24 @@ def unmerge(conn, artist_id):
     )
     _shared_changed(conn)
     conn.commit()
+    _request_auto_group()
     scoring.request_recompute()
 
 
 def _shared_changed(conn):
     """Tells every other account its shared inputs moved (decisions.py reads it)."""
     db.bump_shared_version(conn)
+
+
+def _request_auto_group():
+    """The server's auto-group reads the shared alias decisions (shared_alias_state),
+    so a change to them can change what it groups, and nothing else would ask it to
+    look again until the next job ended. Called after the commit: its worker reads
+    through a connection of its own. Imported here because canonical_autogroup
+    imports this module."""
+    import canonical_autogroup
+
+    canonical_autogroup.request_run()
 
 
 def shared_alias_state(conn):
@@ -394,6 +411,11 @@ def merged_groups(conn):
         "SELECT artist_id, canonical_artist_id, decided_at FROM artist_alias "
         "ORDER BY decided_at DESC"
     ):
+        # The alias table also holds merges inherited from other accounts, over
+        # artists this account may not be able to see: listing those would show it
+        # another account's artist ids. A merge it can see half of still lists.
+        if r["artist_id"] not in rows and r["canonical_artist_id"] not in rows:
+            continue
         groups[r["canonical_artist_id"]].append(
             {**rows.get(r["artist_id"], {"artist_id": r["artist_id"], "name": "(unknown)"}),
              "decided_at": r["decided_at"]}

@@ -226,3 +226,18 @@ def test_the_servers_alias_state_is_every_accounts_hand_decisions_and_nothing_el
 
     assert aliases(artists.shared_alias_state(cat)) == {"a2": "a1"}
     assert aliases(artists.shared_alias_state(cat)) == aliases(artists.shared_alias_state(cat))
+
+
+def test_every_shared_alias_change_asks_auto_group_to_look_again(conn, autogroup_calls):
+    # source: accounts-AB2.md §9.5 -- auto-group is a function of the catalog *and the
+    # shared aliases*; a change to the second must reach it as a change to the first does
+    import builders
+    for artist_id in ("a1", "a2"):
+        builders.make_artist(conn, artist_id, name=f"Same {artist_id}")
+    conn.commit()
+    artists.mark_same(conn, "a1", "a2")
+    assert len(autogroup_calls) == 1
+    artists.unmerge(conn, "a2" if artists.is_alias(conn, "a2") else "a1")
+    assert len(autogroup_calls) == 2
+    artists.mark_not_same(conn, "a1", "a2")
+    assert len(autogroup_calls) == 3

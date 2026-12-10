@@ -219,6 +219,7 @@ def apply(conn, labels, pairs):
 
     Raises ValueError from apply_partition for labels it refuses, before anything
     is recorded."""
+    db.begin_write(conn)
     pairs = sorted({_pair(a, b) for a, b in pairs})
     result = canonical.apply_partition(conn, labels) if labels else {"tracks": {}, "dragged_in": []}
     canonical.mark_reviewed_pairs(conn, pairs)
@@ -478,6 +479,7 @@ def request_build():
 
 def _worker(account_id):
     state = _state(account_id)
+    idle = False
     try:
         api_log.account_context.set(account_id)
         conn = db.connect(account_id)
@@ -488,6 +490,12 @@ def _worker(account_id):
                     # nothing is lost, because ensure_built re-asks on the next request
                     # for as long as the built version is behind.
                     if not state.pending or jobs.active(account_id):
+                        # Down under the lock that decided to exit, so an ask landing
+                        # next starts a new worker instead of being cleared by this
+                        # one's finally.
+                        state.pending = False
+                        state.alive = False
+                        idle = True
                         return
                     state.pending = False
                 key = (db.get_meta(conn, BUILT_KEY), db.shared_version(conn))
@@ -503,9 +511,10 @@ def _worker(account_id):
         finally:
             conn.close()
     finally:
-        with state.lock:
-            state.pending = False
-            state.alive = False
+        if not idle:
+            with state.lock:
+                state.pending = False
+                state.alive = False
 
 
 def ensure_built(conn):

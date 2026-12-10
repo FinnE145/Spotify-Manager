@@ -388,8 +388,13 @@ def create_app():
 
         # Stays in the route rather than moving to entities.py: it returns
         # a redirect, so it is routing (P3_refactor.md §4.1).
+        # Joined to `artist` (the visible view): the alias table holds merges
+        # inherited from other accounts, and redirecting an id this account cannot
+        # see would tell it the merge exists and name the other artist (§8).
         alias_row = conn.execute(
-            "SELECT canonical_artist_id FROM artist_alias WHERE artist_id = ?", (artist_id,)
+            "SELECT aa.canonical_artist_id FROM artist_alias aa "
+            "JOIN artist ar ON ar.artist_id = aa.artist_id WHERE aa.artist_id = ?",
+            (artist_id,),
         ).fetchone()
         if alias_row is not None:
             return redirect(url_for("artist_page", artist_id=alias_row["canonical_artist_id"]))
@@ -999,6 +1004,18 @@ def create_app():
         "shared_saved": "Shared grouping setting saved.",
     }
 
+    # Keyed like the messages above, never free text from the query string: a page
+    # that prints whatever ?problem= says lets any link put words on it.
+    _SETTINGS_PROBLEMS = {
+        "client_id": "The client ID is letters and digits only.",
+        "client_secret": "Enter the client secret.",
+        "not_a_playlist": "That is not a playlist link or id.",
+        "not_connected": "Connect to Spotify first.",
+        "playlist_unreadable": "Spotify did not return that playlist.",
+        "playlist_name": f"That playlist is not named {roundtrip.LOADER_NAME}.",
+        "playlist_owner": "That playlist is not yours.",
+    }
+
     def _settings_redirect(msg=None, problem=None, mail_failed=False):
         params = {}
         if msg:
@@ -1041,7 +1058,7 @@ def create_app():
             inherit_shared=decisions.inherits(conn),
             fresh=flask_layer.principal().fresh,
             message=_SETTINGS_MESSAGES.get(request.args.get("msg", ""), ""),
-            problem=request.args.get("problem", "")[:200],
+            problem=_SETTINGS_PROBLEMS.get(request.args.get("problem", ""), ""),
             mail_failed=request.args.get("mail") == "0",
         )
 
@@ -1052,9 +1069,9 @@ def create_app():
         client_id = request.form.get("client_id", "").strip()
         client_secret = request.form.get("client_secret", "").strip()
         if not (client_id.isalnum() and 1 <= len(client_id) <= 64):
-            return _settings_redirect(problem="The client ID is letters and digits only.")
+            return _settings_redirect(problem="client_id")
         if not 1 <= len(client_secret) <= 128:
-            return _settings_redirect(problem="Enter the client secret.")
+            return _settings_redirect(problem="client_secret")
         spotify_client.set_app(db.get_db(), client_id, client_secret)
         sent = _notify("Your Spotify app was set")
         return _settings_redirect("app_saved", mail_failed=not sent)
@@ -1081,24 +1098,22 @@ def create_app():
             return _settings_redirect("playlist_cleared")
         playlist_id = roundtrip.parse_playlist_id(raw)
         if playlist_id is None:
-            return _settings_redirect(problem="That is not a playlist link or id.")
+            return _settings_redirect(problem="not_a_playlist")
         sp = get_spotify_client(g.account_id)
         owner = spotify_client.spotify_user_id(conn)
         if sp is None or not owner:
-            return _settings_redirect(problem="Connect to Spotify first.")
+            return _settings_redirect(problem="not_connected")
         # The same two checks the round-trip makes before every run, here once as a
         # courtesy so a typo is found now: one request, and nothing is saved unless
         # the playlist is the loader and is yours.
         try:
             playlist = sp.playlist(playlist_id, fields="name,owner(id)")
         except Exception:
-            return _settings_redirect(problem="Spotify did not return that playlist.")
+            return _settings_redirect(problem="playlist_unreadable")
         if playlist.get("name") != roundtrip.LOADER_NAME:
-            return _settings_redirect(
-                problem=f"That playlist is not named {roundtrip.LOADER_NAME}."
-            )
+            return _settings_redirect(problem="playlist_name")
         if (playlist.get("owner") or {}).get("id") != owner:
-            return _settings_redirect(problem="That playlist is not yours.")
+            return _settings_redirect(problem="playlist_owner")
         db.set_meta(conn, roundtrip.LOADER_META_KEY, playlist_id)
         conn.commit()
         return _settings_redirect("playlist_saved")

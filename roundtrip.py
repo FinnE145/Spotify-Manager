@@ -71,6 +71,18 @@ def loader_id(conn):
         raise NoLoaderPlaylist("no round-trip playlist is set: add one in Settings")
     return playlist_id
 
+
+def _verified(conn):
+    """The playlist this run's guard verified, which every write and read-back uses.
+    Never the setting itself: that can change while a run is going (someone saves
+    another id on /settings), and a write must only ever reach the playlist the
+    guard just checked (accounts-AB2.md §10). Set on the run's own connection by
+    _guard, so no write can happen on a connection the guard has not passed."""
+    playlist_id = getattr(conn, "loader_playlist_id", None)
+    if not playlist_id:
+        raise RuntimeError("no guard has verified a loader playlist on this connection")
+    return playlist_id
+
 # The API maximum for playlist_add_items, and the page size we read back.
 BATCH_SIZE = 100
 
@@ -524,7 +536,7 @@ def _run(reconcile_only=False):
             # depends on it: each batch replaces the last, so the loader holds
             # at most one batch at any time.
             _status.set(phase="clearing", current="clearing the loader playlist")
-            jobs.call(_status, sp.playlist_replace_items, loader_id(conn), [])
+            jobs.call(_status, sp.playlist_replace_items, _verified(conn), [])
             _status.set(left_in_playlist=0)
             _status.log("Loader playlist cleared.")
         else:
@@ -573,17 +585,24 @@ def _run(reconcile_only=False):
 
 
 def _still_unresolved(conn, uris):
-    """`uris` minus every one that now resolves through played_uri_track."""
+    """`uris` minus every one the catalog no longer needs fetched: it resolves
+    through played_uri_track to a track that has an ISRC, or whose missing ISRC is
+    settled in track_isrc_absent. Resolving alone is not enough -- the third arm's
+    uris resolve by definition (it is the arm of resolved tracks with no ISRC), and
+    dropping on that alone silently emptied every one of its batches."""
     if not uris:
         return []
     placeholders = ",".join("?" for _ in uris)
-    resolved = {
+    done = {
         row["uri"]
         for row in conn.execute(
-            f"SELECT uri FROM played_uri_track WHERE uri IN ({placeholders})", uris
+            f"SELECT x.uri FROM played_uri_track x JOIN track t ON t.track_id = x.track_id "
+            f"WHERE x.uri IN ({placeholders}) AND (t.isrc IS NOT NULL "
+            "OR t.track_id IN (SELECT track_id FROM track_isrc_absent))",
+            uris,
         )
     }
-    return [uri for uri in uris if uri not in resolved]
+    return [uri for uri in uris if uri not in done]
 
 
 def _log_totals(outcome):
@@ -623,6 +642,7 @@ def _guard(conn, sp):
             f"not by you ({me.get('id')!r}) — refusing to write to it"
         )
     _status.log(f"Guard passed — {name} owned by {owner['id']}.")
+    conn.loader_playlist_id = playlist_id
 
     # excluded = 1 so a later full pull never reads the loader's items and it
     # never contributes membership rows.
@@ -860,7 +880,7 @@ def _load_and_read(conn, sp, label, uris):
     # The playlist now holds exactly this batch and nothing else, so offset 0
     # is right by construction -- there is no running offset to drift.
     _status.set(current=f"reading back {label}")
-    page = jobs.call(_status, sp.playlist_items, loader_id(conn), offset=0, limit=BATCH_SIZE)
+    page = jobs.call(_status, sp.playlist_items, _verified(conn), offset=0, limit=BATCH_SIZE)
 
     # Read as a bag, never as a sequence. Each returned track identifies itself
     # by its own id, and a substituted one carries `linked_from` naming exactly
@@ -946,7 +966,7 @@ def _load_with_repair(conn, sp, label, uris):
     the playlist never accumulates, never nears the 10,000-item cap, and never
     needs an offset to read back."""
     try:
-        jobs.call(_status, sp.playlist_replace_items, loader_id(conn), uris)
+        jobs.call(_status, sp.playlist_replace_items, _verified(conn), uris)
         return uris
     except SpotifyException as e:
         # One dead uri poisons the whole write. Skipping 100 tracks to lose 1
@@ -968,7 +988,7 @@ def _load_with_repair(conn, sp, label, uris):
 
     _status.set(current=f"retrying {label} with {len(survivors)} uris")
     try:
-        jobs.call(_status, sp.playlist_replace_items, loader_id(conn), survivors)
+        jobs.call(_status, sp.playlist_replace_items, _verified(conn), survivors)
         _status.log(f"{label} — retry with {len(survivors)} survivors succeeded")
         return survivors
     except SpotifyException as e:

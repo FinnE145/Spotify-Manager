@@ -1116,7 +1116,10 @@ def artist_detail(conn, artist_id, window, *, spotify_request=False):
     ).fetchone()
     merged = [
         r[0] for r in conn.execute(
-            "SELECT artist_id FROM artist_alias WHERE canonical_artist_id = ? ORDER BY artist_id",
+            # Only the merged ids this account can see: the alias table holds merges
+            # inherited from other accounts (accounts-AB2.md §8).
+            "SELECT aa.artist_id FROM artist_alias aa JOIN artist ar ON ar.artist_id = aa.artist_id "
+            "WHERE aa.canonical_artist_id = ? ORDER BY aa.artist_id",
             (artist_id,),
         )
     ]

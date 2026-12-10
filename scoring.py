@@ -659,6 +659,7 @@ def _worker(account_id):
     closed in the finally -- never _checker(), which is autocommit and
     read-only by contract and must never be the connection that recomputes."""
     state = _state(account_id)
+    idle = False
     try:
         api_log.account_context.set(account_id)
         conn = db.connect(account_id)
@@ -666,6 +667,13 @@ def _worker(account_id):
             while True:
                 with state.worker_lock:
                     if not state.worker_pending or jobs.active(account_id):
+                        # Down under the lock that decided to exit. Lowered only in
+                        # the finally below, a request landing in between saw a live
+                        # worker, left its flag for it, and had that flag cleared:
+                        # a recompute asked for and never run.
+                        state.worker_pending = False
+                        state.worker_alive = False
+                        idle = True
                         return
                     state.worker_pending = False
                 try:
@@ -686,9 +694,10 @@ def _worker(account_id):
         # ensure_fresh() would defer forever, and the §7.1 banner would never
         # appear, because recompute() never ran to record an error. Scoring
         # would simply stop, silently, for the life of the process.
-        with state.worker_lock:
-            state.worker_pending = False
-            state.worker_alive = False
+        if not idle:
+            with state.worker_lock:
+                state.worker_pending = False
+                state.worker_alive = False
 
 
 # ---------------------------------------------------------------- backstop (§9.3)

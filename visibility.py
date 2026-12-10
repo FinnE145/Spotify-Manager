@@ -112,11 +112,14 @@ def _compute(conn):
         row[0] for row in conn.execute("SELECT artist_id, album_id FROM album_artist")
         if row[1] in albums
     )
-    # An alias names two artists the account chose between; both have to resolve
-    # whatever else it can reach, or a merged artist's page loses its canonical.
+    # A visible artist merged into another brings its canonical with it, or the
+    # merged artist's page loses the artist it now resolves to. Only that way round,
+    # and only from what is already visible: the alias table holds merges inherited
+    # from other accounts too (decisions.build), so adding both sides of every row
+    # showed an account with an empty library the artist pages of someone else's.
     for alias, canonical in conn.execute("SELECT artist_id, canonical_artist_id FROM artist_alias"):
-        artists.add(alias)
-        artists.add(canonical)
+        if alias in artists:
+            artists.add(canonical)
     return Sets(tracks, albums, frozenset(artists))
 
 

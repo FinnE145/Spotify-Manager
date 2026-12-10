@@ -798,6 +798,15 @@ class Connection(sqlite3.Connection):
             self._visible.forget()
 
 
+def begin_write(conn):
+    """Takes the write lock now, before a writer reads what it is about to change.
+    Python's implicit BEGIN comes only at the first write, so a read-then-write
+    writer could otherwise read groups or aliases that a background rebuild
+    (decisions.build) then replaces before the write lands."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+
+
 def note_ingested(conn, track_ids=(), album_ids=(), artist_ids=()):
     """Tells a connection that enforces visibility about rows it just wrote into the
     catalog, before they are committed. A no-op on one that does not."""

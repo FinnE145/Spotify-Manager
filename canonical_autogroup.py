@@ -161,10 +161,17 @@ def request_run():
 
 def _worker():
     global _pending, _alive
+    idle = False
     try:
         while True:
             with _lock:
                 if not _pending:
+                    # Down under the same lock that saw nothing pending. Lowered only
+                    # in the finally, an ask landing in between saw a live worker,
+                    # left its flag for it, and had the finally clear it: a run asked
+                    # for and never made, with nothing to ask again.
+                    _alive = False
+                    idle = True
                     return
                 _pending = False
             conn = db.connect_catalog()
@@ -178,11 +185,12 @@ def _worker():
             finally:
                 conn.close()
     finally:
-        # Cleared in one place, so any way out brings the flag down: a stuck one would
-        # mean auto-group never runs again, silently, for the life of the process.
-        with _lock:
-            _pending = False
-            _alive = False
+        # Every other way out brings the flag down here: a stuck one would mean
+        # auto-group never runs again, silently, for the life of the process.
+        if not idle:
+            with _lock:
+                _pending = False
+                _alive = False
 
 
 def reset_state():

@@ -380,6 +380,7 @@ def test_a_returned_track_still_missing_an_isrc_is_settled(conn, fake_spotify):
     fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
     fake_spotify.add_track(fakes.spotify_track("t1", external_ids={}))
 
+    conn.loader_playlist_id = fakes.LOADER_ID  # as a passed _guard leaves it
     roundtrip._load_and_read(conn, fake_spotify, "batch 1/1", [uri("t1")])
 
     assert conn.execute(
@@ -392,6 +393,7 @@ def test_a_returned_track_that_fills_the_isrc_is_not_settled(conn, fake_spotify)
     # does not."
     fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
 
+    conn.loader_playlist_id = fakes.LOADER_ID  # as a passed _guard leaves it
     roundtrip._load_and_read(conn, fake_spotify, "batch 1/1", [uri("t1")])
 
     assert conn.execute(

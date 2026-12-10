@@ -31,7 +31,7 @@ import roundtrip
 
 
 @pytest.fixture
-def loader(fake_spotify):
+def loader(fake_spotify, conn):
     """Registers the loader playlist, which the fake deliberately does not.
 
     `roundtrip._guard` verifies name and owner live before anything is
@@ -41,6 +41,9 @@ def loader(fake_spotify):
     broken variants instead.
     """
     fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
+    # A test that calls the loading helpers directly stands where a passed _guard
+    # would leave the run's connection: every write goes to the id it verified.
+    conn.loader_playlist_id = fakes.LOADER_ID
     return fake_spotify
 
 
