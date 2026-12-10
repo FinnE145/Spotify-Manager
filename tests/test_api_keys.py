@@ -485,6 +485,48 @@ def test_a_name_of_exactly_a_hundred_characters_is_accepted(app, client):
     assert len(_key_rows(app)) == 2
 
 
+def _form_as_a_browser_sends_it(body, tick=()):
+    """The make-key form's fields as a browser submits them untouched, plus the
+    checkboxes named in `tick`: a checked radio's value, a ticked checkbox's own
+    `value`, a select's first option. Reads the page, so the defaults and the
+    checkbox's value are what the template renders, not what a test assumes."""
+    form = body[body.index('action="/account/keys"'):].split("</form>")[0]
+    fields = {"name": "desk-music"}
+    for tag in re.findall(r"<input[^>]*>", form):
+        name = re.search(r'name="([^"]+)"', tag)
+        value = re.search(r'value="([^"]*)"', tag)
+        if name is None or 'type="text"' in tag:
+            continue
+        if 'type="radio"' in tag and " checked" in tag:
+            fields[name.group(1)] = value.group(1)
+        if 'type="checkbox"' in tag and name.group(1) in tick:
+            fields[name.group(1)] = value.group(1) if value else "on"
+    select = re.search(r'<select[^>]*name="([^"]+)"[^>]*>\s*<option value="([^"]*)"', form)
+    fields[select.group(1)] = select.group(2)
+    return fields
+
+
+def test_the_form_as_rendered_makes_a_read_only_never_expiring_key_and_its_checkbox_is_accepted(
+    app, client
+):
+    # source: accounts-AB3.md §6 -- "access (radio, *Read only* checked), *Can make Spotify
+    # requests* (checkbox, unchecked), expiry (select: Never / ...)"; the checkbox's own value
+    # must be one the server takes, or ticking it would 400 every key
+    page = client.get("/account/keys").get_data(as_text=True)
+    assert client.post("/account/keys", data=_form_as_a_browser_sends_it(page)).status_code == 200
+    resp = client.post("/account/keys", data=_form_as_a_browser_sends_it(page, tick={"spend"}))
+    assert resp.status_code == 200
+    assert [(r["can_write"], r["can_spend"], r["expires_at"]) for r in _key_rows(app)] == [
+        (0, 0, None), (0, 1, None)]
+
+
+def test_a_name_is_stored_without_its_surrounding_spaces(app, client):
+    # source: accounts-AB3.md §6 -- "name (1-100 characters)", checked on the trimmed name, so
+    # the trimmed name is the one kept
+    _make(client, name="  desk-music  ")
+    assert [r["name"] for r in _key_rows(app)] == ["desk-music"]
+
+
 def test_a_failed_security_email_is_shown_and_never_undoes_the_key(app, client, monkeypatch):
     # source: accounts-AB3.md §3 -- "a failed send is shown on the page (flows.MAIL_FAILED) and
     # never undoes the key"
@@ -512,6 +554,9 @@ def test_the_keys_page_lists_each_key_with_its_choices(client):
     assert "Never" in reader_row and "No</td>" in reader_row
     assert "Read and write" in writer_row and "Yes</td>" in writer_row
     assert "2026-07-15 12:00 UTC" in writer_row
+    # The writer expires, so this "Never" can only be its last-used cell (the reader's
+    # "Never" above is satisfied by its expiry alone).
+    assert "<td>Never</td>" in writer_row
     assert body.index("writer") < body.index("reader")  # newest first
 
 

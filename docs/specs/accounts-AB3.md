@@ -21,6 +21,8 @@ AB2's lesson that its tests missed the real request path:
 - The "Can make Spotify requests" checkbox sends `1`; any other value is a 400 like an out-of-list choice.
 - `tests/routes_catalog.py`'s `issue()` sends `Sec-Fetch-Site: same-origin` on every case, as Symr's own pages
   do, so the sweep's `queue_unowned=1` variant still reaches its builder for a cookie.
+- The Spotify switch governs API requests only; a token refresh caused by `GET /api/v1/status` is allowed for any
+  key (§8, accepted at Verify).
 - `/srv/fe-pro/services/symr.md` and `SERVER.md` are left for Verify's deploy: they describe the box, which
   does not change until `deploy.sh` runs.
 
@@ -185,7 +187,9 @@ as **Read only, no Spotify requests, never expires**, named `desk-music`.
 - A key reaches anything outside v1, or makes, lists or revokes keys.
 - A key reads or writes another account's library; a v1 request acts as the admin without being the
   admin's key, the admin's sign-in or the dev sign-in.
-- A read-only key changes anything; a key without the Spotify switch causes a Spotify request.
+- A read-only key changes anything; a key without the Spotify switch causes a Spotify API request. (A token
+  refresh is not one: `GET /api/v1/status` may refresh the account's token at `accounts.spotify.com`, off the API
+  quota, for any caller that may read, as a page load may. Accepted at Verify, 2026-12-10.)
 - Another site's link spends a Spotify request or queues uris with the owner's cookie.
 - The raw key is stored, logged, or shown on any response but the one that made it.
 - A key's permissions widen after it is made.
