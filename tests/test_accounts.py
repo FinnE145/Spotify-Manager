@@ -13,6 +13,7 @@ answer and not its origin check (that is test_cross_site_writes.py).
 import base64
 import dataclasses
 import hashlib
+import os
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -114,10 +115,17 @@ def test_health_answers_anonymously_and_says_ok(anon_client):
 
 def test_the_static_files_the_sign_in_pages_load_are_public(anon_client):
     # source: accounts-AB1.md §3.2 -- "/static/ is open because the sign-in pages
-    # need Bootstrap". The page names the stylesheet; fetching it must work.
+    # need Bootstrap"; §3.3 -- they render "Symr's style.css". The page names each
+    # stylesheet; fetching each must work.
     page = anon_client.get("/login").get_data(as_text=True)
-    href = re.search(r'href="(/static/css/vendor/bootstrap\.min\.css)"', page).group(1)
-    assert anon_client.get(href).status_code == 200
+    hrefs = re.findall(r'<link rel="stylesheet" href="([^"]+)"', page)
+    assert hrefs == [
+        "/static/css/vendor/bootstrap.min.css",
+        "/static/css/vendor/bootstrap-icons.css",
+        "/static/css/style.css",
+    ]
+    for href in hrefs:
+        assert anon_client.get(href).status_code == 200, href
 
 
 # -- /callback and the Spotify guard behind the gate ----------------------------------
@@ -150,7 +158,10 @@ def test_callback_is_refused_anonymously_and_never_reaches_the_token_exchange(
 def test_a_signed_in_account_can_still_complete_the_spotify_exchange(client, monkeypatch):
     # source: accounts-AB1.md §4.5 -- "only a signed-in account can connect Symr's
     # Spotify": the positive control, without which the refusal above is
-    # satisfied by a route that refuses everything.
+    # satisfied by a route that refuses everything. With no Spotify token, which
+    # is exactly when the exchange is needed: with a live one the Spotify guard
+    # lets /callback through whether or not it exempts it, and a guard that
+    # didn't would bounce every reconnect back to /spotify/login (found at Verify).
     exchanges = []
 
     class _Manager:
@@ -158,6 +169,7 @@ def test_a_signed_in_account_can_still_complete_the_spotify_exchange(client, mon
             exchanges.append(code)
 
     monkeypatch.setattr(app_module, "get_auth_manager", lambda: _Manager())
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda: None)
     with client.session_transaction() as sess:
         sess["oauth_state"] = "the-real-state"
 
@@ -324,23 +336,31 @@ def test_changing_the_spotify_redirect_uri_changes_what_the_origin_check_accepts
 def test_the_dev_defaults_never_apply_on_an_https_origin(monkeypatch):
     # source: accounts-AB1.md §3.1 / §5 -- a production container that lost its
     # env must not fall into dev mode (a mail outbox, a dev sign-in): the dev
-    # paths default only on a plain-HTTP origin.
+    # paths default only on a plain-HTTP origin. So does the key file, or check()'s
+    # "not set" refusal could never fire in production.
     import importlib
 
     import dotenv
 
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "https://symr.fmje.dev/callback")
-    for name in ("SYMR_MAIL_OUTBOX", "SYMR_DEV_LOGIN_FILE"):
+    for name in ("SYMR_MAIL_OUTBOX", "SYMR_DEV_LOGIN_FILE", "SYMR_AUTH_DB", "SYMR_MAIL_FROM",
+                 "SYMR_AUTH_KEY_FILE"):
         monkeypatch.delenv(name)
     try:
         reloaded = importlib.reload(config)
         assert reloaded.MAIL_OUTBOX is None and reloaded.DEV_LOGIN_FILE is None
+        assert reloaded.AUTH_KEY_FILE is None
+        # §3.1's table: auth.db beside symr.db (D5) and the one sender (D7), in
+        # either mode.
+        assert reloaded.AUTH_DB == os.path.join(os.path.dirname(reloaded.DB_PATH), "auth.db")
+        assert reloaded.MAIL_FROM == "symr@fmje.dev"
         # ...and on a plain-HTTP origin they are set, so the check above can fail.
         monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:45661/callback")
         reloaded = importlib.reload(config)
         assert reloaded.MAIL_OUTBOX == "data/auth-outbox"
         assert reloaded.DEV_LOGIN_FILE == "data/auth-dev-login"
+        assert reloaded.AUTH_KEY_FILE == "data/auth-key"
     finally:
         monkeypatch.undo()
         importlib.reload(config)
@@ -359,6 +379,42 @@ def test_a_sign_in_lasts_forty_days(client, freezer, days, status):
     freezer.tick(timedelta(days=days))
 
     assert client.get("/api/snapshot/status").status_code == status
+
+
+def test_a_renewed_sign_in_cookie_is_set_for_forty_days_again(client, freezer):
+    # source: accounts-AB1.md D4 -- "sliding (renewed on use, as flow-auth's
+    # TOUCH_GAP already does)": the renewal's cookie carries the 40-day lifetime
+    # too, or the browser drops a sign-in the server still honours.
+    from datetime import timedelta
+
+    freezer.tick(timedelta(days=8))  # past TOUCH_GAP, and past flow's own 7 days
+
+    resp = client.get("/dev")
+
+    cookies = [h for h in resp.headers.getlist("Set-Cookie") if h.startswith("symr_session=")]
+    assert len(cookies) == 1
+    assert "Max-Age=3456000" in cookies[0]
+
+
+def test_the_account_page_lists_a_sign_in_last_used_eight_days_ago(client, app):
+    # source: accounts-AB1.md D4 -- a sign-in lasts 40 days, so one last used 8
+    # days ago is still live and the account page must list it (with its Sign out),
+    # or it can't be revoked from there. 8, not 39: it is what tells 40 from 7.
+    from contextlib import closing
+
+    from auth import accounts, store
+
+    auth = app.extensions["auth"]
+    with closing(store.connect(auth.settings.db_path)) as c:
+        account_id = c.execute("SELECT id FROM auth_accounts").fetchone()[0]
+        accounts.start_sign_in(c, account_id, "an older browser")
+        other = c.execute("SELECT MAX(id) FROM auth_sign_ins").fetchone()[0]
+        c.execute("UPDATE auth_sign_ins SET last_used_at = ? WHERE id = ?",
+                  (store.later(-8 * 86400), other))
+
+    page = client.get("/account").get_data(as_text=True)
+
+    assert f'action="/account/sign-ins/{other}/revoke"' in page
 
 
 # -- The canonical host (§4.2) -----------------------------------------------------------
@@ -492,7 +548,7 @@ def test_the_account_menu_signs_out_the_current_sign_in(client, conn):
     assert after.status_code == 303 and after.headers["Location"] == "/login?next=/dev"
 
 
-def test_a_stranger_sees_no_account_menu_and_the_dev_sign_in_gets_a_label(app):
+def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
     # source: accounts-AB1.md §4.6 -- "With the dev sign-in (dev checkout only) the
     # icon shows a plain dev label instead, since /account refuses it."
     from conftest import _browser
@@ -506,3 +562,14 @@ def test_a_stranger_sees_no_account_menu_and_the_dev_sign_in_gets_a_label(app):
     assert '<span class="nav-icon">dev</span>' in page
     assert 'href="/account"' not in page
     assert "/revoke" not in page
+
+
+def test_a_strangers_error_page_carries_no_account_menu(anon_client):
+    # source: accounts-AB1.md §4.6 -- the menu is "shown for a signed-in account".
+    # A missing file under the public /static/ is the one way a stranger gets the
+    # site's own shell (error.html extends base.html), so it is what can show it.
+    resp = anon_client.get("/static/no-such-file.css", headers=HTML)
+    page = resp.get_data(as_text=True)
+
+    assert resp.status_code == 404 and 'id="navbar"' in page
+    assert "nav-account" not in page and 'href="/account"' not in page

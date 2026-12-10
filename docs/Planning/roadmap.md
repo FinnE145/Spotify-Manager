@@ -196,7 +196,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► W (UI clean-up: adopt a CSS framework — V's site writing clean-up folded in) ✅
   ──► Z1 (the v1 JSON API — entities, search, lists, generations, plays) ✅
   ──► AC (play context — what each scrobbled play was played from) ✅
-  ──► AB1 (accounts + login — the Switchyard port)
+  ──► AB1 (accounts + login — the Switchyard port) ✅
   ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist)
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens)
   ──► AE (Symr for everyone — settings, feature flags, automation)
@@ -220,12 +220,12 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1 and AC have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC and AB1 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
-built, verified and merged in one session 2026-12-01. Their
+built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09. Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -1692,7 +1692,7 @@ for the eventual `/flow plan` session, not decided here.
 
 ## AB — Accounts and real authentication (split into AB1–AB4)
 
-**AB1 specced (`docs/specs/accounts-AB1.md`); AB2–AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
+**AB1 done (`docs/specs/accounts-AB1.md`); AB2–AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
 must be reachable from claude.ai, whose connectors call from Anthropic's servers. That means a URL
 reachable from outside the tailnet, which is exactly Q §12's tripwire: *"real authentication becomes
 a prerequisite, not a follow-up, and it becomes its own roadmap step."* This is that step.
@@ -1741,9 +1741,20 @@ What all four inherit:
   re-derived wrongly in the move, and production is the source of truth (`fe-pro`'s DB, not the
   laptop's). Back up first, per `SERVER.md`.
 
-### AB1 — Accounts and login
+### AB1 — Accounts and login ✅ DONE
 
-**Specced 2026-12-09 → `docs/specs/accounts-AB1.md`** (on `feat/accounts-AB`). Settled there:
+**✅ DONE → `docs/specs/accounts-AB1.md`**, which is authoritative for what shipped (its departures
+list is the record of where it differs from flow-auth and from the plan). Verified and merged
+2026-12-09 (local), deployed by the owner after; `feat/accounts-AB` stays open for AB2–AB4. **Took**, from
+the session transcripts: plan ~2h35m, implement ~25m, verify ~1h50m to the merge, all wall time on
+fe-pro; hands-on was the owner answering the plan's questions and the verify decisions, plus the
+production round on phone and laptop after the deploy. Verify's mutation pass found seven
+survivors in 50 (among them a `/callback` reconnect no test exercised without a live token) and
+one real defect: `SYMR_AUTH_KEY_FILE` defaulted in production, which would have turned startup's
+clean refusal into a permission error. The sign-in pages kept flow's bare markup instead of
+Bootstrap's; converting them is its own small follow-up.
+
+**Specced 2026-12-09** (on `feat/accounts-AB`). Settled there:
 **a second account is impossible**, not merely empty — flow-auth's `owner` sign-up mode, which
 closes sign-up once Finn's account exists, and startup refuses any other mode until AB2; v1 stays
 open without a sign-in until AB3; sign-ins last 40 days; the auth tables live in their own

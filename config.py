@@ -47,7 +47,10 @@ SECRET_KEY = os.environ["SYMR_SECRET_KEY"]
 # or a recompute holding symr.db's write lock. Production sets every one of these
 # in symr.env; a dev checkout works from .env alone because the dev paths default
 # here -- but only on a plain-HTTP origin, so a production container that lost its
-# env file can never fall into dev mode (a mail outbox and a dev sign-in).
+# env file can never fall into dev mode (a mail outbox and a dev sign-in). The key
+# file is dev-only too: in production a default would turn check()'s clean "not
+# set" refusal into a PermissionError at startup, the container's /app being
+# root-owned (found at Verify).
 _DEV_CHECKOUT = SPOTIFY_CANONICAL_ORIGIN.startswith("http://")
 
 
@@ -56,7 +59,8 @@ def _dev_only(value):
 
 
 AUTH_DB = os.environ.get("SYMR_AUTH_DB") or os.path.join(os.path.dirname(DB_PATH), "auth.db")
-AUTH_KEY_FILE = os.environ.get("SYMR_AUTH_KEY_FILE") or os.path.join("data", "auth-key")
+AUTH_KEY_FILE = (os.environ.get("SYMR_AUTH_KEY_FILE")
+                 or _dev_only(os.path.join("data", "auth-key")))
 MAIL_FROM = os.environ.get("SYMR_MAIL_FROM") or "symr@fmje.dev"
 SMTP2GO_KEY = os.environ.get("SYMR_SMTP2GO_KEY") or None
 MAIL_OUTBOX = os.environ.get("SYMR_MAIL_OUTBOX") or _dev_only(os.path.join("data", "auth-outbox"))

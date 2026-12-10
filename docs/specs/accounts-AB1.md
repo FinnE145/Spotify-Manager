@@ -32,6 +32,12 @@ and a suite whose every request now needs a signed-in client):
 - **A refused cross-site form post is the gate's JSON 403**, not `error.html` (cross-site-writes §2.5's page
   shape): the gate has no error page and a real browser form post from Symr's own page never meets it.
 - **`/account/fresh` with no `next` lands on `/`** (flow's `safe_next` fallback applies there too, §3.2).
+- **`SECURITY_FOOTER` ends "then tell the site's owner"** (§3.1 named a person): the repo is public and names no
+  one, and flow's own copy now says the same.
+- **`symr-AB1-auth-env.sh` rewrites the four lines rather than refusing when they exist** (§8), as switchyard's
+  did: a re-run replaces a mistyped key, or keeps the one in the file on an empty answer. It still refuses before
+  changing anything on a dev-only variable, a wrong `SPOTIFY_REDIRECT_URI` or `SYMR_DB_PATH`, or a `data/` not
+  owned by `svc`.
 - **`tests/auth/conftest.py` is `tests/auth/auth_fixtures.py`** (§4.7): two modules named `conftest` can't both
   be imported, so `tests/conftest.py` imports the fixtures from it and `pytest.ini` puts `tests/auth` on the
   path. `tmp_path` is shadowed in the root conftest so flow's databases sit under the run's temp directory,
