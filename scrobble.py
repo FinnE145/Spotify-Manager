@@ -25,6 +25,7 @@ import config
 import db
 import jobs
 import play_context
+import canonical_autogroup
 import scoring
 import snapshot
 from auth import store
@@ -235,6 +236,8 @@ def poll(conn):
     # through its own connection.
     if rows_inserted:
         scoring.request_recompute()
+        # A scrobble can add catalog tracks, which auto-group may now close.
+        canonical_autogroup.request_run()
 
     # AC §4.2: names for contexts Symr has never seen, after the ingest has
     # committed (it commits per context itself). A 429 backs the whole poller

@@ -95,7 +95,26 @@
     if (params.get("queue") === "pending") {
       return "/api/canonical/queue?queue=pending";
     }
+    if (params.get("others") === "1") {
+      return "/api/canonical/queue?others=1";
+    }
     return "/api/canonical/queue";
+  }
+
+  // "Show others' decisions" (accounts-AB2.md §9.4): a toggle on the main queue only.
+  // The page reloads with ?others=1, which queueUrl() above turns into the queue
+  // that also holds what others decided by hand.
+  const othersToggle = document.getElementById("others-toggle");
+  if (othersToggle && (queryParams().has("tracks") || queryParams().get("queue") === "pending")) {
+    document.getElementById("others-wrap").hidden = true;
+  } else if (othersToggle) {
+    othersToggle.checked = queryParams().get("others") === "1";
+    othersToggle.addEventListener("change", () => {
+      const params = queryParams();
+      if (othersToggle.checked) params.set("others", "1");
+      else params.delete("others");
+      window.location.search = params.toString();
+    });
   }
 
   function showError(msg) {
@@ -345,11 +364,32 @@
     });
   }
 
+  // §9.4: an item is rechecked just before it is shown, and one that has been settled
+  // for this account since the queue loaded (a shared decision arrived, or it was
+  // decided in another tab) is skipped rather than asked again. Ad-hoc and pending
+  // items are what was asked for by name, so they are never skipped.
+  function stillOpen(item) {
+    if (queryParams().has("tracks") || queryParams().get("queue") === "pending") {
+      return Promise.resolve(true);
+    }
+    const url =
+      "/api/canonical/queue/check?tracks=" + encodeURIComponent(item.track_ids.join(",")) +
+      (item.shared ? "&shared=1" : "");
+    return api(url).then((data) => !data.settled, () => true);
+  }
+
   function advance() {
     if (index < items.length - 1) {
-      index += 1;
-      loadItem();
-      updateProgress();
+      stillOpen(items[index + 1]).then((open) => {
+        index += 1;
+        if (!open) {
+          committedKeys.add(items[index].key);
+          advance();
+          return;
+        }
+        loadItem();
+        updateProgress();
+      });
       return;
     }
     recomputeTail();

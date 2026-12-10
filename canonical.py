@@ -21,7 +21,12 @@ _INSERT_GROUP_SQL = (
 
 def ensure_track_groups(conn):
     """For every track lacking a track_group row, allocate four fresh
-    singleton groups and insert it. Idempotent."""
+    singleton groups and insert it. Idempotent.
+
+    Tracks the account can see are the only ones it groups (accounts-AB2.md §8).
+    A newcomer may already belong to a shared decision, so inserting any row also
+    marks the account's built state stale (decisions.ensure_built rebuilds it);
+    the rebuild's own call to this clears the mark again when it finishes."""
     rows = conn.execute(
         """
         SELECT t.track_id FROM track t
@@ -39,6 +44,8 @@ def ensure_track_groups(conn):
             "VALUES (?, ?, ?, ?, ?)",
             (row["track_id"], ids["song"], ids["version"], ids["recording"], ids["release"]),
         )
+    if rows:
+        conn.execute("DELETE FROM meta WHERE key = 'shared_built_version'")
 
 
 def _get_column(conn, track_id, column):
@@ -122,7 +129,7 @@ def cleanup_all_tiers(conn):
         _cleanup_tier(conn, tier, TIER_COLUMN[tier])
 
 
-def apply_partition(conn, labels, cleanup=True):
+def apply_partition(conn, labels, cleanup=True, ensure=True):
     """The one write operation for merge/detach/ungroup. See
     grouping-engine.md for the full reconciliation algorithm this
     implements.
@@ -131,12 +138,18 @@ def apply_partition(conn, labels, cleanup=True):
     canonical_group x track_group LEFT JOIN each and dominate the cost of a
     batch of calls (11.75s -> 1.15s over the 568-group auto-group run). Only
     a caller that runs cleanup_all_tiers() itself once its batch is done may
-    pass it."""
+    pass it.
+
+    ensure=False skips the ensure_track_groups() scan, which walks the whole visible
+    `track` view: a rebuild replaying thousands of decisions did it once per decision
+    (63M visibility checks, nearly all of an 18s build, 1s without) after it had
+    already ensured every track once. Only a caller that has done that itself may pass it."""
     _validate_labels(conn, labels)
     if not labels:
         return {"tracks": {}, "dragged_in": []}
 
-    ensure_track_groups(conn)
+    if ensure:
+        ensure_track_groups(conn)
 
     # Ids of everything outside the item that any closure touches, snapshotted
     # up front so the return value can report only what genuinely moved.
@@ -234,7 +247,7 @@ def apply_partition(conn, labels, cleanup=True):
     return {"tracks": tracks, "dragged_in": sorted(dragged_in)}
 
 
-def mark_reviewed_pairs(conn, pairs):
+def mark_reviewed_pairs(conn, pairs, decided_at=None):
     """Inserts each given (track_id_a, track_id_b) pair into reviewed_pair,
     refreshing decided_at on conflict. The pair-level writer -- callers that
     mean "every pair in this bucket" go through mark_reviewed() below;
@@ -242,17 +255,20 @@ def mark_reviewed_pairs(conn, pairs):
     see canonical_detect.cross_component_pairs) call this directly.
 
     Enforces track_id_a < track_id_b itself (P1-018) -- a caller's own
-    ordering must never be load-bearing for this invariant."""
+    ordering must never be load-bearing for this invariant.
+
+    `decided_at` is for a rebuild replaying a decision, which must keep the
+    decision's own time rather than stamping every pair with the rebuild's."""
     for a, b in pairs:
         if b < a:
             a, b = b, a
         conn.execute(
             """
             INSERT INTO reviewed_pair (track_id_a, track_id_b, decided_at)
-            VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            VALUES (?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')))
             ON CONFLICT(track_id_a, track_id_b) DO UPDATE SET decided_at = excluded.decided_at
             """,
-            (a, b),
+            (a, b, decided_at),
         )
 
 
@@ -305,6 +321,14 @@ def pin_representative(conn, track_id):
         "UPDATE canonical_group SET representative_track_id = ? WHERE id = ?",
         (track_id, row["song_id"]),
     )
+    # The pin outlives the group row a rebuild recreates (decisions.build). One per
+    # song group: a second pin in the same group replaces the first.
+    conn.execute(
+        "DELETE FROM representative_pin WHERE track_id IN "
+        "(SELECT track_id FROM track_group WHERE song_id = ?)",
+        (row["song_id"],),
+    )
+    conn.execute("INSERT INTO representative_pin (track_id, tier) VALUES (?, 'song')", (track_id,))
 
 
 def group_members(conn, group_id):

@@ -8,6 +8,7 @@ import sys
 
 import waitress
 
+import canonical_autogroup
 import jobs
 import scrobble
 from app import create_app
@@ -31,6 +32,8 @@ if __name__ == "__main__":
     # scrobbling is production-only by construction (docs/specs/scrobbling-R.md
     # §4.1).
     scrobble.start()
+    # Catches the catalog up after a restart: a run is a no-op when nothing changed.
+    canonical_autogroup.request_run()
     # 0.0.0.0 is correct here: it's the address inside the container's own
     # network namespace. The compose file's 127.0.0.1:45660:45660 publish is
     # what decides reachability from outside (docs/specs/host-on-fe-pro-Q.md

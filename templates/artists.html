@@ -1,19 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime_span, entity_link %}
 
-{% block title %}Symr | Artists{% endblock %}
-
-{% block content %}
-<main class="page">
-  <h1>Artists</h1>
-
-  <section>
-    <h2>Duplicate candidates</h2>
-    {% if pairs %}
-    <p class="meta">
-      {{ pairs|length }} pair{{ "" if pairs|length == 1 else "s" }} share a name but not an id.
-    </p>
-    {% for pair in pairs %}
+{% macro pair_block(pair, status="") %}
     <div class="artist-pair" data-artist-a="{{ pair.a.artist_id }}" data-artist-b="{{ pair.b.artist_id }}">
       <table class="table table-sm table-hover align-middle">
         <thead>
@@ -34,9 +22,44 @@
       <div class="button-row align-items-center">
         <button type="button" class="btn btn-sm btn-primary" data-artist-same>Same artist</button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-artist-not-same>Not the same</button>
-        <span class="meta" data-artist-pair-status></span>
+        <span class="meta" data-artist-pair-status>{{ status }}</span>
       </div>
     </div>
+{% endmacro %}
+
+{% block title %}Symr | Artists{% endblock %}
+
+{% block content %}
+<main class="page">
+  <h1>Artists</h1>
+
+  <form method="get" class="form-check form-switch mb-3">
+    <input class="form-check-input" type="checkbox" role="switch" id="others" name="others" value="1"
+           {% if others %}checked{% endif %}>
+    <label class="form-check-label" for="others">Show others' decisions</label>
+  </form>
+
+  {% if others %}
+  <section>
+    <h2>Shared</h2>
+    {% for pair in shared_pairs %}
+    {{ pair_block(pair, "Merged" if pair.merged else "Kept apart") }}
+    {% else %}
+    <p class="empty">Nothing shared that you have not decided.</p>
+    {% endfor %}
+  </section>
+
+  <hr>
+  {% endif %}
+
+  <section>
+    <h2>Duplicate candidates</h2>
+    {% if pairs %}
+    <p class="meta">
+      {{ pairs|length }} pair{{ "" if pairs|length == 1 else "s" }} share a name but not an id.
+    </p>
+    {% for pair in pairs %}
+    {{ pair_block(pair) }}
     {% endfor %}
     {% else %}
     <p class="empty">Nothing to review.</p>

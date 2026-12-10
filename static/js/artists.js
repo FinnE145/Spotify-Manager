@@ -1,6 +1,9 @@
 (() => {
   const errorEl = document.getElementById("artists-error");
 
+  const others = document.getElementById("others");
+  if (others) others.addEventListener("change", () => others.form.submit());
+
   function post(path, body, onFail) {
     errorEl.hidden = true;
     return fetch(path, {

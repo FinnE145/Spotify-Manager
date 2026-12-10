@@ -493,6 +493,11 @@ def _all_reviewed(reviewed_pairs, track_ids):
     return True
 
 
+def all_reviewed(conn, track_ids):
+    """Whether every pair among track_ids is reviewed in this account now."""
+    return _all_reviewed(_load_reviewed_pairs(conn), track_ids)
+
+
 def _cross_component_reviewed(reviewed_pairs, components):
     for i in range(len(components)):
         for j in range(i + 1, len(components)):
@@ -1000,28 +1005,23 @@ def _auto_group_pair(tracks, a, b):
     )
 
 
-def auto_group_candidates(conn):
-    """The unreviewed main-queue candidate groups the auto-group rule closes,
-    and the size of the queue they came from.
+def auto_group_closable(tracks):
+    """The candidate groups the auto-group rule closes, over `tracks` (the fields
+    _auto_group_pair and _bucket_components read: base, suffix_norm, artist_ids,
+    isrc, duration_ms, explicit, album_norm).
 
     A group closes only when the rule matches on *every* pair in it -- a
-    3-track group where it fires on two pairs of three stays in the queue
-    whole. Cross-artist candidates are never considered; none of them close
-    under this rule anyway.
+    3-track group where it fires on two pairs of three stays open. Cross-artist
+    candidates are never considered; none of them close under this rule anyway.
 
-    Pure, like everything else here: this decides which groups qualify and
-    hands back what a writer needs. canonical_autogroup.py does the writing.
-    """
-    tracks = _fetch_tracks(conn)
-    reviewed_pairs = _load_reviewed_pairs(conn)
-
+    Pure, and since AB2b blind to every account's reviewed state: it is a function of
+    the catalog and the shared aliases alone, so its answer is the same whoever's
+    ingest asked. canonical_autogroup.py does the writing."""
     closable = []
-    queue_total = 0
     for base, components in _bucket_components(tracks):
         for comp in components:
-            if len(comp) < 2 or _all_reviewed(reviewed_pairs, comp):
+            if len(comp) < 2:
                 continue
-            queue_total += 1
             ids = sorted(comp)
             if all(
                 _auto_group_pair(tracks, ids[i], ids[j])
@@ -1038,7 +1038,7 @@ def auto_group_candidates(conn):
                         "album_norms": {tid: tracks[tid]["album_norm"] for tid in ids},
                     }
                 )
-    return closable, queue_total
+    return closable
 
 
 def ad_hoc_group(conn, track_ids):

@@ -12,6 +12,7 @@ import artists
 import backfill
 import canonical
 import canonical_autogroup
+import decisions
 import canonical_detect
 import db
 import entities
@@ -183,6 +184,9 @@ def create_app():
         if _spotify_not_needed() or g.account_id is None:
             return None
         scoring.ensure_fresh()
+        # The same discipline for the grouping the shared lists feed (decisions.py):
+        # asks for a background rebuild when this account's built state is behind.
+        decisions.ensure_built(db.get_db())
         return None
 
     # docs/specs/accounts-AB1.md §4.2 (T §1's redirect, moved out of the Spotify
@@ -499,11 +503,14 @@ def create_app():
     @app.route("/dev/artists", endpoint="dev_artists")
     def artists_index():
         conn = db.get_db()
+        others = request.args.get("others") == "1"
         return render_template(
             "artists.html",
             active="dev_artists",
             pairs=artists.candidate_pairs(conn),
             merged=artists.merged_groups(conn),
+            others=others,
+            shared_pairs=artists.shared_pair_rows(conn) if others else [],
         )
 
     @app.route("/dev/import", endpoint="dev_import")
@@ -737,7 +744,7 @@ def create_app():
                     "release": str(current["release"]),
                 }
             try:
-                canonical.apply_partition(conn, labels)
+                decisions.apply(conn, labels, [])
             except ValueError as e:
                 abort(400, description=str(e))
 
@@ -753,7 +760,7 @@ def create_app():
         # within-component pair (same-artist tracks) is the main queue's
         # job: marking it here would suppress it from ever being asked there
         # (spec M §1).
-        canonical.mark_reviewed_pairs(conn, canonical_detect.cross_component_pairs(conn, track_ids))
+        decisions.apply(conn, {}, canonical_detect.cross_component_pairs(conn, track_ids))
         conn.commit()
         scoring.request_recompute()
         return jsonify({"ok": True})
@@ -787,8 +794,32 @@ def create_app():
         else:
             queue_name = "main"
             items = canonical_detect.candidate_groups(conn)
+            if request.args.get("others") == "1":
+                # D20: what others decided by hand and this account has not, as it
+                # currently stands here. Shown in the same editor; saving records an
+                # own decision, which is what takes the item out of this list.
+                for track_ids in decisions.inherited_items(conn):
+                    item = canonical_detect.ad_hoc_group(conn, track_ids)
+                    item["shared"] = True
+                    items.append(item)
 
         return jsonify({"queue": queue_name, "items": items})
+
+    @app.route("/api/canonical/queue/check")
+    def api_canonical_queue_check():
+        """Whether a queue item has been settled for this account since the queue was
+        loaded (§9.4: each item is rechecked just before it is shown). A shared item
+        is settled by an own decision; every other by any reviewed pair set, which
+        includes pairs an inherited decision has since marked."""
+        track_ids = [t for t in request.args.get("tracks", "").split(",") if t]
+        if len(track_ids) < 2:
+            abort(400, description="tracks= needs at least 2 track ids")
+        conn = db.get_db()
+        if request.args.get("shared") == "1":
+            settled = decisions.own_covers(conn, track_ids)
+        else:
+            settled = canonical_detect.all_reviewed(conn, track_ids)
+        return jsonify({"settled": settled})
 
     @app.route("/api/canonical/apply", methods=["POST"])
     def api_canonical_apply():
@@ -799,10 +830,9 @@ def create_app():
 
         conn = db.get_db()
         try:
-            result = canonical.apply_partition(conn, labels)
+            result = decisions.apply(conn, labels, decisions.all_pairs(track_ids))
         except ValueError as e:
             abort(400, description=str(e))
-        canonical.mark_reviewed(conn, track_ids)
         if pin:
             canonical.pin_representative(conn, pin)
         # A pending tier-review item is exactly the song group these tracks are
@@ -812,27 +842,6 @@ def create_app():
         conn.commit()
         scoring.request_recompute()
         return jsonify(result)
-
-    @app.route("/api/canonical/autogroup/preview")
-    def api_canonical_autogroup_preview():
-        return jsonify(canonical_autogroup.preview(db.get_db()))
-
-    @app.route("/api/canonical/autogroup", methods=["POST"])
-    def api_canonical_autogroup():
-        # Synchronous: ~1.2s with apply_partition(cleanup=False), plus the
-        # ~1.8s closing recompute this route deliberately keeps inline
-        # (docs/specs/async-recompute-N.md §4.3). Still needs neither the job
-        # slot nor a background thread -- it's one deliberate click, the
-        # button reports its own progress, and the page reloads onto
-        # score-ordered content when it returns.
-        return jsonify(canonical_autogroup.run(db.get_db()))
-
-    @app.route("/api/canonical/autogroup/undo", methods=["POST"])
-    def api_canonical_autogroup_undo():
-        try:
-            return jsonify(canonical_autogroup.undo(db.get_db()))
-        except ValueError as e:
-            abort(400, description=str(e))
 
     @app.route("/api/canonical/pin", methods=["POST"])
     def api_canonical_pin():
@@ -987,6 +996,7 @@ def create_app():
         "playlist_saved": "Round-trip playlist saved.",
         "playlist_cleared": "Round-trip playlist cleared.",
         "scrobbler_saved": "Scrobbler setting saved.",
+        "shared_saved": "Shared grouping setting saved.",
     }
 
     def _settings_redirect(msg=None, problem=None, mail_failed=False):
@@ -1028,6 +1038,7 @@ def create_app():
             redirect_uri=config.SPOTIFY_REDIRECT_URI,
             playlist_id=db.get_meta(conn, roundtrip.LOADER_META_KEY),
             scrobble_enabled=db.get_meta(conn, "scrobble_enabled") != "0",
+            inherit_shared=decisions.inherits(conn),
             fresh=flask_layer.principal().fresh,
             message=_SETTINGS_MESSAGES.get(request.args.get("msg", ""), ""),
             problem=request.args.get("problem", "")[:200],
@@ -1096,6 +1107,13 @@ def create_app():
     def settings_scrobbler():
         scrobble.set_enabled(db.get_db(), request.form.get("enabled") == "1")
         return _settings_redirect("scrobbler_saved")
+
+    @app.route("/settings/shared", methods=["POST"], endpoint="settings_shared")
+    def settings_shared():
+        conn = db.get_db()
+        decisions.set_inherit(conn, request.form.get("inherit") == "1")
+        conn.commit()
+        return _settings_redirect("shared_saved")
 
     # -- Stable links to a group (accounts-AB2.md §8.1, D22) --------------
 
@@ -1339,6 +1357,10 @@ def create_app():
         if body.get("same"):
             artists.mark_same(conn, artist_id_a, artist_id_b)
         else:
+            # "Not the same" on a pair that is merged here (a shared decision, say)
+            # separates them first, or it would only record a review.
+            if artists.are_merged(conn, artist_id_a, artist_id_b):
+                artists.unmerge(conn, artist_id_a if artists.is_alias(conn, artist_id_a) else artist_id_b)
             artists.mark_not_same(conn, artist_id_a, artist_id_b)
         return jsonify({"ok": True})
 

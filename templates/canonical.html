@@ -56,39 +56,16 @@
     {%- if reviewed_latest %} &middot; most recent {{ datetime_span(reviewed_latest) }}{% endif %}
   </p>
 
-  <div id="autogroup">
-    <div class="button-row justify-content-between">
-      <span class="d-flex flex-wrap align-items-center gap-2">
-        <button id="autogroup-preview-btn" type="button" class="btn btn-sm btn-primary">Auto-group&hellip;</button>
-        <span id="autogroup-status" class="meta"></span>
-        <span id="autogroup-confirm" class="d-flex gap-2" hidden>
-          <button id="autogroup-run-btn" type="button" class="btn btn-sm btn-primary">Confirm</button>
-          <button id="autogroup-cancel-btn" type="button" class="btn btn-sm btn-outline-secondary">Cancel</button>
-        </span>
-      </span>
-      {% if last_auto_run and last_auto_run.undoable %}
-      <span class="d-flex align-items-center gap-2">
-        <button id="autogroup-undo-btn" type="button" class="btn btn-sm btn-outline-danger">Undo</button>
-        <span id="autogroup-undo-confirm" class="d-flex gap-2" hidden>
-          <button id="autogroup-undo-yes" type="button" class="btn btn-sm btn-danger">Yes, restore</button>
-          <button id="autogroup-undo-cancel" type="button" class="btn btn-sm btn-outline-secondary">Cancel</button>
-        </span>
-      </span>
-      {% endif %}
-    </div>
+  <p class="meta" id="autogroup">
     {% if last_auto_run %}
-    <p class="meta">
-      Last run {{ datetime_span(last_auto_run.finished_at or last_auto_run.started_at) }} &middot;
-      {{ "{:,}".format(last_auto_run.groups_closed or 0) }} group{{ "s" if last_auto_run.groups_closed != 1 }},
-      {{ "{:,}".format(last_auto_run.tracks_affected or 0) }} track{{ "s" if last_auto_run.tracks_affected != 1 }}
-      {%- if last_auto_run.undone_at %} &middot; undone {{ datetime_span(last_auto_run.undone_at) }}{% endif %}
-    </p>
-    {% if last_auto_run.undoable %}
-    <p class="warn small">Undo restores the whole grouping to how it was before that run, including
-      any review you have decided since. One level deep only.</p>
+    Server auto-group last ran {{ datetime_span(last_auto_run.finished_at) }} &middot;
+    {{ "{:,}".format(last_auto_run.groups or 0) }} group{{ "s" if last_auto_run.groups != 1 }},
+    {{ "{:,}".format(last_auto_run.tracks or 0) }} track{{ "s" if last_auto_run.tracks != 1 }}
+    {%- if last_auto_run.changed %} &middot; changed the shared groups{% endif %}
+    {% else %}
+    Server auto-group has not run yet.
     {% endif %}
-    {% endif %}
-  </div>
+  </p>
 
   <hr>
 

@@ -9,8 +9,11 @@ place only after the row counts match, so an interrupted run leaves no
 `catalog.db` for the app's startup check to mistake for a finished migration.
 Nothing it prints contains a secret or a token.
 
-AB2b adds the grouping conversion and the auto-group run (§5 step 6); this is the
-AB2 half.
+AB2b is the grouping conversion (§5 step 6, §9.7): the owner's groups, reviewed pairs,
+aliases and pins become the owner's own decisions, checked to replay to exactly what
+they were; auto-group runs over the catalog; the owner's decisions it fully agrees with
+are dropped (inherited instead), those it disagrees with are kept and reported, and the
+rest are shared; and the result is checked against the old state again.
 """
 
 import json
@@ -20,8 +23,12 @@ import shutil
 import sqlite3
 import sys
 
+import artists
+import canonical
+import canonical_autogroup
 import config
 import db
+import decisions
 import roundtrip
 import spotify_client
 from auth import store
@@ -31,10 +38,16 @@ from auth import store
 # owner made), and the guard still verifies name and owner live before every run.
 OLD_LOADER_ID = "3Sr9aUZKYT8DDmWdcRQh00"
 
-# D19 drops the auto-group run log and snapshot tables, but AB2 keeps them in the
-# account schema until AB2b replaces them (the auto-group code still writes them),
-# so they are copied like any other. AB2b fills this in.
-DROPPED_TABLES = frozenset()
+# D19: auto-group is the server's now, with its run log in the catalog and no undo, so
+# the account's run log and its three snapshot tables are not carried over. (The
+# catalog has an `auto_group_run` of its own, with other columns: this is why _copy
+# checks this set before it looks for a table of that name in symr.db.)
+DROPPED_TABLES = frozenset({
+    "auto_group_run",
+    "auto_group_snapshot_canonical_group",
+    "auto_group_snapshot_track_group",
+    "auto_group_snapshot_reviewed_pair",
+})
 
 # Rows of the old `meta` that mean nothing in an account file: the views-hash check
 # is gone (temp views are made per connection, §3.3).
@@ -123,8 +136,8 @@ def _copy(stage_catalog, stage_account, old_path):
             conn.execute("ATTACH DATABASE ? AS old", (_uri(old_path) + "?mode=ro",))
             old_tables = _tables(conn, "old")
             for table in sorted(tables):
-                if table not in old_tables:
-                    continue  # new in AB2 (catalog_meta, spotify_app): starts empty
+                if table not in old_tables or table in DROPPED_TABLES:
+                    continue  # new in AB2 (catalog_meta, spotify_app) or dropped: starts empty
                 old_cols = _columns(conn, "old", table)
                 new_cols = _columns(conn, "main", table)
                 lost = [c for c in old_cols if c not in new_cols]
@@ -157,6 +170,281 @@ def _copy(stage_catalog, stage_account, old_path):
         finally:
             conn.close()
     return report
+
+
+# -- Grouping (AB2b, §9.7) -------------------------------------------------------
+
+
+def _read_state(conn):
+    """The old, copied state, restricted to what the account can see: {track: (song,
+    version, recording, release)}, {(a, b): decided_at}, the alias state and the
+    pins. Pairs naming a track the catalog does not hold are returned apart, because
+    they can never be replayed and are reported, not silently lost."""
+    visible = {r["track_id"] for r in conn.execute("SELECT track_id FROM track")}
+    groups = {
+        r["track_id"]: (r["song_id"], r["version_id"], r["recording_id"], r["release_id"])
+        for r in conn.execute("SELECT track_id, song_id, version_id, recording_id, release_id FROM track_group")
+        if r["track_id"] in visible
+    }
+    pairs, orphan_pairs = {}, 0
+    for r in conn.execute("SELECT track_id_a, track_id_b, decided_at FROM reviewed_pair"):
+        if r["track_id_a"] in visible and r["track_id_b"] in visible:
+            pairs[(r["track_id_a"], r["track_id_b"])] = r["decided_at"]
+        else:
+            orphan_pairs += 1
+    pins = {
+        r["representative_track_id"]
+        for r in conn.execute(
+            "SELECT representative_track_id FROM canonical_group "
+            "WHERE tier = 'song' AND representative_track_id IS NOT NULL"
+        )
+        if r["representative_track_id"] in groups
+    }
+    return {"groups": groups, "pairs": pairs, "orphan_pairs": orphan_pairs,
+            "aliases": artists.load_state(conn), "pins": pins}
+
+
+def _unique_labels(track_id):
+    return {tier: f"{tier}:{track_id}" for tier in decisions._TIERS}
+
+
+def _convert_to_decisions(conn, state):
+    """Writes the owner's own decisions (§9.7.1): one per song group of two or more,
+    labelled by its current ids at all four tiers with the reviewed pairs inside it,
+    one per reviewed pair that crosses groups, labelling its two tracks apart, and one
+    per alias and per reviewed artist pair. Returns the number of grouping decisions."""
+    by_song = {}
+    for track_id, ids in state["groups"].items():
+        by_song.setdefault(ids[0], []).append(track_id)
+    song_of = {t: ids[0] for t, ids in state["groups"].items()}
+
+    planned = []  # (decided_at, labels, pairs)
+    inside = {}
+    cross = []
+    for pair, decided_at in state["pairs"].items():
+        a, b = pair
+        if song_of.get(a) is not None and song_of.get(a) == song_of.get(b):
+            inside.setdefault(song_of[a], []).append((pair, decided_at))
+        else:
+            cross.append((pair, decided_at))
+    for song_id, members in by_song.items():
+        if len(members) < 2:
+            continue
+        labels = {t: dict(zip(decisions._TIERS, map(str, state["groups"][t]))) for t in members}
+        pairs = inside.get(song_id, [])
+        decided_at = max((d for _p, d in pairs), default=None) or conn.execute(
+            "SELECT created_at FROM canonical_group WHERE id = ?", (song_id,)
+        ).fetchone()["created_at"]
+        planned.append((decided_at, labels, [p for p, _d in pairs]))
+    for (a, b), decided_at in cross:
+        planned.append((decided_at, {a: _unique_labels(a), b: _unique_labels(b)}, [(a, b)]))
+
+    for decided_at, labels, pairs in sorted(planned, key=lambda p: (p[0], sorted(p[1]))):
+        own_id = conn.execute("INSERT INTO grouping_decision (decided_at) VALUES (?)", (decided_at,)).lastrowid
+        conn.executemany(
+            "INSERT INTO grouping_decision_track (decision_id, track_id, song_label, version_label, "
+            "recording_label, release_label) VALUES (?, ?, ?, ?, ?, ?)",
+            [(own_id, *decisions._label_row(t, l)) for t, l in labels.items()],
+        )
+        conn.executemany(
+            "INSERT INTO grouping_decision_pair (decision_id, track_id_a, track_id_b) VALUES (?, ?, ?)",
+            [(own_id, a, b) for a, b in pairs],
+        )
+
+    aliases, reviewed = state["aliases"]["aliases"], state["aliases"]["reviewed"]
+    alias_rows = [(at, "same", a, c, c, 0) for a, (c, at) in aliases.items()]
+    alias_rows += [(at, "not_same", a, b, None, 1) for (a, b), at in reviewed.items()]
+    for decided_at, kind, a, b, canonical_id, mark in sorted(alias_rows):
+        own_id = conn.execute(
+            "INSERT INTO alias_decision (kind, artist_id_a, artist_id_b, canonical_artist_id, "
+            "mark_reviewed, decided_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (kind, a, b, canonical_id, mark, decided_at),
+        ).lastrowid
+        # Nothing auto-aliases, so every alias decision is shared (§9.3) -- and the
+        # server's auto-group reads the shared aliases only, so they go in first.
+        conn.execute(
+            "INSERT INTO catalog.shared_alias_decision (account_id, own_decision_id, kind, artist_id_a, "
+            "artist_id_b, canonical_artist_id, mark_reviewed, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (conn.account_id, own_id, kind, a, b, canonical_id, mark, decided_at),
+        )
+    conn.executemany(
+        "INSERT OR IGNORE INTO representative_pin (track_id, tier) VALUES (?, 'song')",
+        [(t,) for t in sorted(state["pins"])],
+    )
+    db.bump_shared_version(conn)
+    return len(planned)
+
+
+def _partitions(groups):
+    out = []
+    for index in range(4):
+        by_id = {}
+        for track_id, ids in groups.items():
+            by_id.setdefault(ids[index], set()).add(track_id)
+        out.append({frozenset(m) for m in by_id.values()})
+    return out
+
+
+def _check_replay(conn, old):
+    """§9.7.2: the own decisions alone must replay to exactly the old state. Run
+    before anything shared exists in the groups, so this tests the conversion and
+    nothing else."""
+    decisions.build(conn)
+    new = _read_state(conn)
+    problems = []
+    for tier, (o, n) in zip(decisions._TIERS, zip(_partitions(old["groups"]), _partitions(new["groups"]))):
+        if o != n:
+            problems.append(f"{tier} groups differ ({len(o ^ n)} groups)")
+    if old["pairs"].keys() != new["pairs"].keys():
+        problems.append(f"reviewed pairs differ ({len(old['pairs'].keys() ^ new['pairs'].keys())})")
+    if old["aliases"] != new["aliases"]:
+        problems.append("artist aliases or reviewed artist pairs differ")
+    sizes = {}
+    for ids in new["groups"].values():
+        sizes[ids[0]] = sizes.get(ids[0], 0) + 1
+    pinned_new = {
+        r["representative_track_id"]
+        for r in conn.execute("SELECT representative_track_id FROM canonical_group WHERE representative_track_id IS NOT NULL")
+    }
+    old_pins = {t for t in old["pins"] if sizes.get(new["groups"][t][0], 0) >= 2}
+    if old_pins != pinned_new & set(old["groups"]):
+        problems.append("pinned representatives differ")
+    if problems:
+        raise MigrationError("the converted decisions do not replay to today's state: " + "; ".join(problems))
+
+
+def _track_names(conn, track_ids):
+    rows = {
+        r["track_id"]: r["name"]
+        for r in conn.execute(
+            f"SELECT track_id, name FROM track WHERE track_id IN ({','.join('?' * len(track_ids))})", list(track_ids)
+        )
+    }
+    return [f"{rows.get(t, '?')} [{t}]" for t in sorted(track_ids)]
+
+
+def _sort_out_decisions(conn):
+    """§9.7.4: each own grouping decision, against the auto-group decisions just made:
+    fully covered and agreeing -> deleted (inherited instead); conflicting -> kept
+    own-only and listed; otherwise kept and contributed. Returns the counts and the
+    conflicts, as dicts the report prints."""
+    index = decisions.auto_index(conn)
+    by_auto = {}
+    for track_id, (auto_id, _release) in index.items():
+        by_auto.setdefault(auto_id, set()).add(track_id)
+    deleted = contributed = 0
+    conflicts = []
+    for d in decisions.own_decisions(conn):
+        labels = d["labels"]
+        held = {index[t][0] for t in labels if t in index}
+        if decisions.conflicts_with_auto(labels, index):
+            auto_ids = sorted({index[t][0] for t in labels if t in index})
+            conflicts.append({
+                "own": _track_names(conn, list(labels)),
+                "labels": {t: dict(l) for t, l in labels.items()},
+                "auto": [_track_names(conn, by_auto[a]) for a in auto_ids],
+            })
+            continue
+        if len(labels) >= 2 and len(held) == 1 and all(t in index for t in labels):
+            conn.execute("DELETE FROM grouping_decision WHERE id = ?", (d["id"],))
+            deleted += 1
+            continue
+        decisions._insert_shared(conn, conn.account_id, d["id"], d["decided_at"], labels, d["pairs"])
+        contributed += 1
+    db.bump_shared_version(conn)
+    return deleted, contributed, conflicts
+
+
+def _check_final(conn, old):
+    """§9.7.5: the built state after the migration is today's, except where auto-group
+    merged in tracks the owner never decided. Nothing the owner had grouped may be
+    split, no pair the owner separated or reviewed may now be merged, and aliases are
+    exactly as they were. Returns how many tracks and groups auto-group newly merged."""
+    new = _read_state(conn)
+    problems = []
+    for tier, index in zip(decisions._TIERS, range(4)):
+        old_by, new_by = {}, {}
+        for t, ids in old["groups"].items():
+            old_by.setdefault(ids[index], set()).add(t)
+        for t, ids in new["groups"].items():
+            new_by.setdefault(ids[index], set()).add(t)
+        split = [m for m in old_by.values() if len({new["groups"][t][index] for t in m if t in new["groups"]}) > 1]
+        if split:
+            problems.append(f"{len(split)} {tier} groups were split")
+        merged_pairs = [
+            (a, b) for (a, b) in old["pairs"]
+            if old["groups"][a][index] != old["groups"][b][index]
+            and new["groups"][a][index] == new["groups"][b][index]
+        ]
+        if merged_pairs:
+            problems.append(f"{len(merged_pairs)} pairs you had separated are merged at {tier}")
+    if not set(old["pairs"]) <= set(new["pairs"]):
+        problems.append("a reviewed pair was lost")
+    if old["aliases"] != new["aliases"]:
+        problems.append("artist aliases or reviewed artist pairs differ")
+    if problems:
+        raise MigrationError("the migrated state is not today's: " + "; ".join(problems))
+    old_songs, new_songs = {}, {}
+    for t, ids in old["groups"].items():
+        old_songs.setdefault(ids[0], set()).add(t)
+    for t, ids in new["groups"].items():
+        new_songs.setdefault(ids[0], set()).add(t)
+    old_multi = {t for m in old_songs.values() if len(m) > 1 for t in m}
+    new_multi = {t for m in new_songs.values() if len(m) > 1 for t in m}
+    grown = len(set(map(frozenset, new_songs.values())) - set(map(frozenset, old_songs.values())))
+    return len(new_multi - old_multi), grown
+
+
+def convert_grouping(account_id, out):
+    """§9.7 in order. Raises MigrationError on any check failing; the caller deletes
+    everything the migration made."""
+    conn = db.connect(account_id)
+    try:
+        # A track the old file never grouped (ingested since its last visit to a
+        # page that calls this) is a singleton, which is what replaying from nothing
+        # gives it: make that explicit first, so the comparison below is like for like.
+        canonical.ensure_track_groups(conn)
+        conn.commit()
+        old = _read_state(conn)
+        n_decisions = _convert_to_decisions(conn, old)
+        conn.commit()
+        _check_replay(conn, old)
+
+        cconn = db.connect_catalog()
+        try:
+            run = canonical_autogroup.run(cconn)
+        finally:
+            cconn.close()
+
+        deleted, contributed, conflicts = _sort_out_decisions(conn)
+        conn.commit()
+        decisions.build(conn)
+        newly, grown = _check_final(conn, old)
+        report = {
+            "decisions": n_decisions, "orphan_pairs": old["orphan_pairs"],
+            "auto_groups": run["groups"], "auto_tracks": run["tracks"],
+            "deleted": deleted, "contributed": contributed, "conflicts": conflicts,
+            "newly_grouped": newly, "groups_grown": grown,
+        }
+        return report
+    finally:
+        conn.close()
+
+
+def print_grouping_report(report, out):
+    out("Grouping:")
+    out(f"  converted into {report['decisions']:,} own decisions; replaying them reproduced the old state exactly")
+    out(f"  auto-group: {report['auto_groups']:,} groups over {report['auto_tracks']:,} tracks")
+    out(f"  deleted as inherited from auto-group: {report['deleted']:,}; kept and shared: {report['contributed']:,}")
+    out(f"  tracks auto-group newly grouped: {report['newly_grouped']:,} (in {report['groups_grown']:,} groups)")
+    if report["orphan_pairs"]:
+        out(f"  reviewed pairs naming a track the catalog lacks, not carried over: {report['orphan_pairs']:,}")
+    out(f"  kept as your own because auto-group disagrees: {len(report['conflicts']):,}")
+    for item in report["conflicts"]:
+        out("    yours:      " + "; ".join(item["own"]))
+        for auto in item["auto"]:
+            out("    auto-group: " + "; ".join(auto))
+
 
 
 def _unknown_old_tables(old_path):
@@ -242,6 +530,8 @@ def migrate(out=print):
         finally:
             conn.close()
 
+        grouping = convert_grouping(account_id, out)
+
         auth = store.connect(config.AUTH_DB)
         try:
             store.set_admin(auth, account_id)
@@ -260,6 +550,7 @@ def migrate(out=print):
     if DROPPED_TABLES:
         out(f"Dropped: {', '.join(sorted(DROPPED_TABLES))}")
     out("Spotify token: " + ("carried over." if token else "none found, reconnect in /settings."))
+    print_grouping_report(grouping, out)
     out(f"{old_path} was not touched.")
     return account_id
 

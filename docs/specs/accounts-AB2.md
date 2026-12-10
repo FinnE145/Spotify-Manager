@@ -20,11 +20,10 @@ copy of flow-auth, and this is custom work across ~15 modules. Guesses, to be co
 
 ## Where the implementation departed (AB2 implement, 2026-12-10)
 
-AB2b has not started; each entry is a place the code differs from what §1–§8 say, and why.
+Each entry is a place the code differs from what the spec says, and why. The AB2b list is below this one.
 
-1. **`auto_group_run` and the three `auto_group_snapshot_*` tables stay in the account schema** (§3.2
-   says they are dropped). The auto-group code still writes them until AB2b replaces them with the run
-   log in the catalog; dropping them now would break it. The migration copies them like any table.
+1. **`auto_group_run` and the three `auto_group_snapshot_*` tables stayed in the account schema** (§3.2
+   says they are dropped) until AB2b replaced them with the run log in the catalog. *Resolved by AB2b.*
 2. **The search index is per account, keyed on both files' `data_version`** (§3.1's measurement used one
    shared index). What an account may see differs (§8), so a shared index would either leak or need a
    per-query filter over every candidate.
@@ -62,6 +61,50 @@ AB2b has not started; each entry is a place the code differs from what §1–§8
     opens `symr.db` as `file:...?mode=ro`; the guard still judges the path inside.
 14. **`tests/golden.py` is left inert and marked pre-AB2**; the one-off `scripts/` still open the old
     `symr.db` and are records, not tools (the Codebase Map says so).
+
+## Where the implementation departed (AB2b implement, 2026-12-10)
+
+1. **Pairs belong to a decision independently of its labels.** `apply_partition`'s call and
+   `mark_reviewed_pairs`' call are one decision (§9.1), but the cross-artist queue's closing call marks
+   pairs and moves nothing, so a decision may hold pairs and no tracks. A replay applies its labels only
+   when two or more of its tracks are visible (§9.2) and its pairs whenever both tracks are.
+2. **Alias decisions.** A `same` decision stores the canonical id its author's scores chose, and a
+   `mark_reviewed` flag that is 0 only for an alias the migration found with no reviewed pair, so a replay
+   reproduces the table exactly. `not_same` is "mark reviewed" and nothing else. **An `unmerge` is not
+   contributed** (§9.3 says alias decisions always enter): with oldest-wins it would lose to the very
+   `same` it undoes, so it instead withdraws its author's shared `same` decisions for that artist. Its own
+   copy stays in the author's log and is replayed last.
+3. **Singletons keep their ids at the start of a build,** not only the groups restored at the end: a
+   build seeds a singleton group for each track whose four old groups were singletons, using the old ids,
+   and `_keep_old_ids` hands back the id of every other group whose members did not change. A group may
+   reuse one of its own members' old ids when its membership changed (that is `apply_partition`'s own rule);
+   it never takes an unchanged group's.
+4. **`apply_partition` gained `ensure=False`.** It ran `ensure_track_groups` (a scan of the visible
+   `track` view, 63 million visibility checks over a rebuild) once per call. A build ensures once and
+   skips it: **a full rebuild of the owner's account on the dev copy (15,674 tracks, 4,033 own decisions,
+   1,049 auto groups) is 1.1 s, 18 s before this.** Ids came back identical and nothing changed (§9.2's
+   "Implement measures" is this).
+5. **What makes an account stale** is the shared version moving, the inherit switch flipping, *or
+   `ensure_track_groups` inserting any row*: a track that has just become visible may already belong to a
+   shared decision, and nothing else would tell the account. A repeatable build failure is remembered by
+   the state that failed and not retried until it moves (scoring's `failed_fingerprint` rule).
+6. **Auto-group does not go through detection's candidate groups** (§9.5 left this open). It reads the
+   catalog's tracks directly and uses detection's pair rule and its component grouping
+   (`canonical_detect.auto_group_closable`). Checked on the dev copy: it closed 1,049 groups over 2,283
+   tracks, the migration deleted 1,048 of the owner's decisions as exactly agreed, and none disagreed,
+   so it closes every group today's run did.
+7. **A pin applies only while its group has company** (two or more members), reapplied by track after
+   every build: a track ungrouped since, or a group a shared decision has since changed, is never handed a
+   pin it no longer anchors.
+8. **Inherited alias decisions can widen what an account sees:** visibility reads the account's alias
+   table (§8), which now includes other accounts' merges, so a merge of an artist the account owns with
+   one it does not makes that artist's tracks visible. They are catalog facts the account is one alias
+   step from, nothing more.
+9. **The recheck of a queue item** (§9.4) is `GET /api/canonical/queue/check` (`shared=1` for an item from
+   the toggle, settled only by an own decision), called by the review page's JS before each next item.
+10. **Auto decisions store no pairs** (every pair inside one is reviewed, derived when it is applied), and
+    the account's `auto_group_*` tables are gone from the schema, so both schema versions are 2.
+11. **Measured on the dev copy:** the whole migration 37 s; an auto-group run 0.13 s.
 
 ## 1. What this step is
 

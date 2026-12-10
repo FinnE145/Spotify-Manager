@@ -153,6 +153,66 @@ CREATE TABLE IF NOT EXISTS catalog_meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+-- Grouping and alias decisions shared between accounts (accounts-AB2.md §9). Decisions,
+-- not partitions: each account builds its own groups from them (decisions.py). `hand`
+-- rows are what an account contributed, `auto` rows are the server's auto-group run,
+-- replaced wholesale by every run that changes them. No account's own state lives here.
+CREATE TABLE IF NOT EXISTS shared_group_decision (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    source          TEXT NOT NULL CHECK (source IN ('auto', 'hand')),
+    -- The contributing account, NULL for auto. Kept so a deleted account's decisions
+    -- can follow it out (AB4), and so an account never inherits its own.
+    account_id      INTEGER,
+    own_decision_id INTEGER,
+    decided_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS shared_group_decision_track (
+    decision_id     INTEGER NOT NULL REFERENCES shared_group_decision(id) ON DELETE CASCADE,
+    track_id        TEXT NOT NULL,
+    song_label      TEXT NOT NULL,
+    version_label   TEXT NOT NULL,
+    recording_label TEXT NOT NULL,
+    release_label   TEXT NOT NULL,
+    PRIMARY KEY (decision_id, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_shared_group_decision_track ON shared_group_decision_track(track_id);
+
+-- Reviewed pairs of a `hand` decision. An `auto` decision has none stored: every pair
+-- inside it is reviewed, derived when it is applied.
+CREATE TABLE IF NOT EXISTS shared_group_decision_pair (
+    decision_id INTEGER NOT NULL REFERENCES shared_group_decision(id) ON DELETE CASCADE,
+    track_id_a  TEXT NOT NULL,
+    track_id_b  TEXT NOT NULL,
+    PRIMARY KEY (decision_id, track_id_a, track_id_b)
+);
+
+-- Hand alias decisions only: nothing auto-aliases, and an unmerge withdraws its
+-- author's earlier rows instead of being stored (artists.py).
+CREATE TABLE IF NOT EXISTS shared_alias_decision (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id          INTEGER NOT NULL,
+    own_decision_id     INTEGER,
+    kind                TEXT NOT NULL CHECK (kind IN ('same', 'not_same')),
+    artist_id_a         TEXT NOT NULL,
+    artist_id_b         TEXT NOT NULL,
+    canonical_artist_id TEXT,
+    mark_reviewed       INTEGER NOT NULL DEFAULT 1,
+    decided_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- One row per server auto-group run (§9.5).
+CREATE TABLE IF NOT EXISTS auto_group_run (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    finished_at TEXT,
+    groups      INTEGER,
+    tracks      INTEGER,
+    changed     INTEGER,
+    error       TEXT
+);
 """
 
 # -- One account's file --------------------------------------------------------
@@ -278,49 +338,50 @@ CREATE TABLE IF NOT EXISTS pending_tier_review (
     track_id TEXT PRIMARY KEY
 );
 
--- One row per deterministic auto-group run (docs/specs/grouping-catch-up-E.md
--- §3). Kept after an undo, with undone_at set, as the record that it happened.
-CREATE TABLE IF NOT EXISTS auto_group_run (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    started_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-    finished_at     TEXT,
-    groups_closed   INTEGER,
-    tracks_affected INTEGER,
-    undone_at       TEXT
+-- Own decisions (accounts-AB2.md §9.1): what each apply_partition call (its labels) and
+-- its mark_reviewed_pairs call (its pairs) was given, in the order they were made.
+-- canonical_group / track_group / reviewed_pair above are the state built from these
+-- plus the shared ones (decisions.py); a rebuild replays them oldest first.
+CREATE TABLE IF NOT EXISTS grouping_decision (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    decided_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
--- Undo is a whole-table snapshot restored wholesale, deliberately blunt rather
--- than clever: recording per-track prior group ids would have to reason about
--- groups _cleanup_tier deleted and about tracks outside the run that shared a
--- prior group with one inside it. These three tables are ~48k rows and a few
--- MB, so copying them is the cheaper correctness.
---
--- Only the most recent run's snapshot is kept; a new run replaces it. No
--- foreign keys anywhere here -- these rows deliberately describe a state the
--- live tables no longer have.
-CREATE TABLE IF NOT EXISTS auto_group_snapshot_canonical_group (
-    run_id                  INTEGER NOT NULL,
-    id                      INTEGER NOT NULL,
-    tier                    TEXT,
-    representative_track_id TEXT,
-    created_at              TEXT,
-    auto_run_id             INTEGER
+CREATE TABLE IF NOT EXISTS grouping_decision_track (
+    decision_id     INTEGER NOT NULL REFERENCES grouping_decision(id) ON DELETE CASCADE,
+    track_id        TEXT NOT NULL,
+    song_label      TEXT NOT NULL,
+    version_label   TEXT NOT NULL,
+    recording_label TEXT NOT NULL,
+    release_label   TEXT NOT NULL,
+    PRIMARY KEY (decision_id, track_id)
 );
 
-CREATE TABLE IF NOT EXISTS auto_group_snapshot_track_group (
-    run_id       INTEGER NOT NULL,
-    track_id     TEXT NOT NULL,
-    song_id      INTEGER,
-    version_id   INTEGER,
-    recording_id INTEGER,
-    release_id   INTEGER
+CREATE TABLE IF NOT EXISTS grouping_decision_pair (
+    decision_id INTEGER NOT NULL REFERENCES grouping_decision(id) ON DELETE CASCADE,
+    track_id_a  TEXT NOT NULL,
+    track_id_b  TEXT NOT NULL,
+    PRIMARY KEY (decision_id, track_id_a, track_id_b)
 );
 
-CREATE TABLE IF NOT EXISTS auto_group_snapshot_reviewed_pair (
-    run_id     INTEGER NOT NULL,
-    track_id_a TEXT NOT NULL,
-    track_id_b TEXT NOT NULL,
-    decided_at TEXT
+-- One mark_same / mark_not_same / unmerge. `canonical_artist_id` is what mark_same
+-- chose from the scores of its day, kept so a replay does not depend on today's.
+-- `mark_reviewed` is 0 only for an alias the migration found with no reviewed pair.
+CREATE TABLE IF NOT EXISTS alias_decision (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind                TEXT NOT NULL CHECK (kind IN ('same', 'not_same', 'unmerge')),
+    artist_id_a         TEXT NOT NULL,
+    artist_id_b         TEXT,
+    canonical_artist_id TEXT,
+    mark_reviewed       INTEGER NOT NULL DEFAULT 1,
+    decided_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- A pinned representative, by track and tier, reapplied after every build because a
+-- rebuild creates the group rows it would otherwise live on.
+CREATE TABLE IF NOT EXISTS representative_pin (
+    track_id TEXT PRIMARY KEY,
+    tier     TEXT NOT NULL DEFAULT 'song' CHECK (tier = 'song')
 );
 
 -- Spotify issues more than one artist id for the same artist. Sparse: only
@@ -676,8 +737,8 @@ ENFORCE_VISIBILITY = True
 
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
-ACCOUNT_SCHEMA_VERSION = 1
-CATALOG_SCHEMA_VERSION = 1
+ACCOUNT_SCHEMA_VERSION = 2
+CATALOG_SCHEMA_VERSION = 2
 
 
 class _Visible:
@@ -929,3 +990,19 @@ def set_catalog_meta(conn, key, value):
 def get_catalog_meta(conn, key):
     row = conn.execute("SELECT value FROM catalog_meta WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else None
+
+
+def shared_version(conn):
+    """How many times the shared grouping/alias lists have changed. An account whose
+    built state is at another number rebuilds (decisions.py)."""
+    return int(get_catalog_meta(conn, "shared_version") or 0)
+
+
+def bump_shared_version(conn):
+    """One atomic statement, so two accounts contributing at once cannot both write
+    the same number and hide one change from every other account."""
+    conn.execute(
+        "INSERT INTO catalog_meta (key, value) VALUES ('shared_version', '1') "
+        "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+    )
+    return shared_version(conn)

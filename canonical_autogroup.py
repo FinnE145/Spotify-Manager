@@ -1,182 +1,192 @@
-"""The deterministic auto-group run (docs/specs/grouping-catch-up-E.md §3).
+"""The server's auto-group run (docs/specs/accounts-AB2.md §9.5; the rule itself is
+docs/specs/grouping-catch-up-E.md §3).
 
-Closes every unreviewed main-queue candidate group whose tracks are pairwise
-"same ISRC + identical normalized full title + duration within 2s", writing one
-shared song/version/recording group and a release group per album. Scored
-114/114 against the 491-pair reviewed baseline before adoption (corrected
-figures per grouping-catch-up-E.md's own post-implementation amendment; the
-pre-correction 116/116-against-503-pairs figure this docstring cited until
-P1-013, 2026-08-17, was superseded the same day E was written) -- re-score
-after any change to canonical_detect._auto_group_pair, because that baseline is
-the only ground truth in the project.
+Closes every candidate group whose tracks are pairwise "same ISRC + identical
+normalized full title + duration within 2s", as one shared decision per group: one
+song / version / recording and a release per album. Scored 114/114 against the
+491-pair reviewed baseline before adoption -- re-score after any change to
+canonical_detect._auto_group_pair, because that baseline is the only ground truth in
+the project.
 
-canonical_detect owns the rule (pure); this module owns the writing, the run
-log, and the whole-table undo snapshot. No Spotify requests: nothing here
-reads or writes the library.
+**A pure function of the catalog and the shared aliases.** It reads every track in
+`catalog.db` and the shared hand alias decisions, never any account's own aliases or
+reviewed pairs, so the result is the same whoever's ingest triggered it. Each run
+replaces the shared auto decisions wholesale, bumps `shared_version` only if they
+changed, and then takes out of the shared list any hand decision they now conflict
+with (D16). It is not a button: no preview, no undo.
 
-Unlike canonical.py, these functions *do* commit -- a run is one transaction
-per public call.
+It runs after anything that adds catalog tracks commits, through one coalescing
+worker (`request_run`): a job ending, a scrobble poll, and startup. No Spotify
+requests. Unlike canonical.py, these functions commit.
 """
 
-import canonical
+import logging
+import threading
+from collections import defaultdict
+
+import artists
 import canonical_detect
-import scoring
+import db
+import decisions
+import normalize
+
+log = logging.getLogger(__name__)
 
 _NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
 
-# (live table, snapshot table, columns). Order matters for the restore:
-# track_group carries REFERENCES canonical_group(id), so it is emptied first
-# and refilled last.
-_SNAPSHOT_TABLES = (
-    (
-        "canonical_group",
-        "auto_group_snapshot_canonical_group",
-        ("id", "tier", "representative_track_id", "created_at", "auto_run_id"),
-    ),
-    (
-        "reviewed_pair",
-        "auto_group_snapshot_reviewed_pair",
-        ("track_id_a", "track_id_b", "decided_at"),
-    ),
-    (
-        "track_group",
-        "auto_group_snapshot_track_group",
-        ("track_id", "song_id", "version_id", "recording_id", "release_id"),
-    ),
-)
+
+def _catalog_tracks(conn, alias_state):
+    """Every catalog track with the fields the rule reads. `conn` is the catalog
+    alone, so these are the real tables, with no visibility filter and no account's
+    alias view: credits resolve through the shared aliases only."""
+    aliases = alias_state["aliases"]
+    credits = defaultdict(set)
+    for row in conn.execute("SELECT track_id, artist_id FROM track_artist"):
+        credits[row["track_id"]].add(aliases[row["artist_id"]][0] if row["artist_id"] in aliases else row["artist_id"])
+    tracks = {}
+    for row in conn.execute(
+        "SELECT t.track_id, t.name, t.duration_ms, t.explicit, t.isrc, a.name AS album_name "
+        "FROM track t LEFT JOIN album a ON a.album_id = t.album_id"
+    ):
+        base, suffix = canonical_detect.normalize_title(row["name"])
+        tracks[row["track_id"]] = {
+            "base": base,
+            "suffix_norm": canonical_detect.normalize_suffix(suffix),
+            "artist_ids": credits.get(row["track_id"], set()),
+            "isrc": row["isrc"],
+            "duration_ms": row["duration_ms"],
+            "explicit": row["explicit"],
+            "album_norm": normalize.base_string(row["album_name"] or ""),
+        }
+    return tracks
 
 
-def preview(conn):
-    """What a run would do, without writing anything."""
-    closable, queue_total = canonical_detect.auto_group_candidates(conn)
+def compute(conn):
+    """The decisions a run would store, as {frozenset of (track_id, release label)}.
+    Writes nothing."""
+    tracks = _catalog_tracks(conn, artists.shared_alias_state(conn))
     return {
-        "groups_closed": len(closable),
-        "tracks_affected": sum(len(g["track_ids"]) for g in closable),
-        "queue_total": queue_total,
-        "remaining": queue_total - len(closable),
+        frozenset(
+            (tid, f"auto:release:{group['album_norms'][tid]}") for tid in group["track_ids"]
+        )
+        for group in canonical_detect.auto_group_closable(tracks)
     }
 
 
-def _take_snapshot(conn, run_id):
-    for live, snap, columns in _SNAPSHOT_TABLES:
-        # Only the most recent run's snapshot is kept -- undo is one level deep.
-        conn.execute(f"DELETE FROM {snap}")
-        column_list = ", ".join(columns)
-        conn.execute(
-            f"INSERT INTO {snap} (run_id, {column_list}) "
-            f"SELECT ?, {column_list} FROM {live}",
-            (run_id,),
-        )
+def _stored(conn):
+    held = defaultdict(set)
+    for row in conn.execute(
+        "SELECT t.decision_id, t.track_id, t.release_label FROM shared_group_decision_track t "
+        "JOIN shared_group_decision d ON d.id = t.decision_id WHERE d.source = 'auto'"
+    ):
+        held[row["decision_id"]].add((row["track_id"], row["release_label"]))
+    return {frozenset(members) for members in held.values()}
 
 
 def run(conn):
-    """Close every qualifying group, then commit. Returns the same shape as
-    preview(), plus the run id (None when there was nothing to do)."""
-    closable, queue_total = canonical_detect.auto_group_candidates(conn)
-    result = {
-        "groups_closed": len(closable),
-        "tracks_affected": sum(len(g["track_ids"]) for g in closable),
-        "queue_total": queue_total,
-        "remaining": queue_total - len(closable),
-        "run_id": None,
-    }
-    if not closable:
-        return result
-
-    canonical.ensure_track_groups(conn)
+    """One run, on a catalog connection (db.connect_catalog()); commits. Returns the
+    run's log row as a dict."""
     run_id = conn.execute("INSERT INTO auto_group_run DEFAULT VALUES").lastrowid
-    _take_snapshot(conn, run_id)
-
-    decided_group_ids = set()
-    for group in closable:
-        album_norms = group["album_norms"]
-        labels = {
-            track_id: {
-                "song": "auto:song",
-                "version": "auto:version",
-                "recording": "auto:recording",
-                "release": f"auto:release:{album_norms[track_id]}",
-            }
-            for track_id in group["track_ids"]
-        }
-        # cleanup=False: _cleanup_tier is a full canonical_group x track_group
-        # LEFT JOIN per tier and dominates the run (11.75s -> 1.15s). Paid once
-        # below instead.
-        applied = canonical.apply_partition(conn, labels, cleanup=False)
-        canonical.mark_reviewed(conn, group["track_ids"])
-        # The groups this run decided -- taken from what apply_partition
-        # actually wrote, which includes anything its closure pulled in.
-        #
-        # NOT "the ids absent from the snapshot": apply_partition *reuses* an
-        # existing group id whenever a part fully covers one, so a run creates
-        # almost no new canonical_group rows (this one shrinks the table by
-        # ~2,100) and an id-diff against the snapshot finds nothing at all.
-        for tiers in applied["tracks"].values():
-            decided_group_ids.update(tiers.values())
-
-    canonical.cleanup_all_tiers(conn)
-
-    # Chunked well under SQLITE_MAX_VARIABLE_NUMBER -- a full run decides a few
-    # thousand groups.
-    ids = sorted(decided_group_ids)
-    for start in range(0, len(ids), 500):
-        chunk = ids[start : start + 500]
-        placeholders = ",".join("?" for _ in chunk)
-        conn.execute(
-            f"UPDATE canonical_group SET auto_run_id = ? WHERE id IN ({placeholders})",
-            [run_id, *chunk],
-        )
-    conn.execute(
-        f"UPDATE auto_group_run SET finished_at = {_NOW}, groups_closed = ?, "
-        "tracks_affected = ? WHERE id = ?",
-        (result["groups_closed"], result["tracks_affected"], run_id),
-    )
     conn.commit()
-    scoring.recompute(conn)
-    result["run_id"] = run_id
-    return result
+    try:
+        wanted = compute(conn)
+        changed = wanted != _stored(conn)
+        if changed:
+            conn.execute("DELETE FROM shared_group_decision WHERE source = 'auto'")
+            for members in sorted(wanted, key=sorted):
+                decision_id = conn.execute(
+                    "INSERT INTO shared_group_decision (source) VALUES ('auto')"
+                ).lastrowid
+                # Song, version and recording are one label for the whole group; the
+                # release label is what tells the albums apart.
+                conn.executemany(
+                    "INSERT INTO shared_group_decision_track (decision_id, track_id, song_label, "
+                    "version_label, recording_label, release_label) VALUES (?, ?, 'auto:song', "
+                    "'auto:version', 'auto:recording', ?)",
+                    [(decision_id, tid, release) for tid, release in sorted(members)],
+                )
+            # Auto-group is what a hand decision must agree with to be shared, so a
+            # changed run can retire shared ones that were fine until now.
+            decisions.prune_shared_conflicts(conn)
+            db.bump_shared_version(conn)
+        conn.execute(
+            f"UPDATE auto_group_run SET finished_at = {_NOW}, groups = ?, tracks = ?, changed = ? "
+            "WHERE id = ?",
+            (len(wanted), sum(len(m) for m in wanted), int(changed), run_id),
+        )
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        conn.execute(
+            f"UPDATE auto_group_run SET finished_at = {_NOW}, error = ? WHERE id = ?",
+            (f"{type(exc).__name__}: {exc}"[:300], run_id),
+        )
+        conn.commit()
+        raise
+    return dict(conn.execute("SELECT * FROM auto_group_run WHERE id = ?", (run_id,)).fetchone())
 
 
 def last_run(conn):
-    """The most recent run, or None. `undoable` is the one thing the page
-    needs beyond display: only a finished, not-yet-undone run still has its
-    snapshot."""
+    """The most recent finished run, or None -- what /dev/canonical shows instead of
+    the old button."""
     row = conn.execute(
-        "SELECT id, started_at, finished_at, groups_closed, tracks_affected, undone_at "
-        "FROM auto_group_run ORDER BY id DESC LIMIT 1"
+        "SELECT * FROM auto_group_run WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1"
     ).fetchone()
-    if row is None:
-        return None
-    info = dict(row)
-    info["undoable"] = row["finished_at"] is not None and row["undone_at"] is None
-    return info
+    return dict(row) if row else None
 
 
-def undo(conn):
-    """Restore track_group, canonical_group and reviewed_pair wholesale from
-    the last run's snapshot.
+# -- The worker -----------------------------------------------------------------
 
-    Wholesale means wholesale: any review decided *since* that run is rolled
-    back too. That's the documented cost of one blunt snapshot, and the page
-    says so.
-    """
-    run_row = last_run(conn)
-    if run_row is None or not run_row["undoable"]:
-        raise ValueError("no auto-group run to undo")
-    run_id = run_row["id"]
+_lock = threading.Lock()
+_pending = False
+_alive = False
 
-    for live, _snap, _columns in reversed(_SNAPSHOT_TABLES):
-        conn.execute(f"DELETE FROM {live}")
-    for live, snap, columns in _SNAPSHOT_TABLES:
-        column_list = ", ".join(columns)
-        conn.execute(
-            f"INSERT INTO {live} ({column_list}) "
-            f"SELECT {column_list} FROM {snap} WHERE run_id = ?",
-            (run_id,),
-        )
-        conn.execute(f"DELETE FROM {snap}")
 
-    conn.execute(f"UPDATE auto_group_run SET undone_at = {_NOW} WHERE id = ?", (run_id,))
-    conn.commit()
-    scoring.recompute(conn)
-    return {"run_id": run_id}
+def request_run():
+    """Asks for a run and returns at once. Coalescing: asks that arrive during a run
+    are absorbed by one more pass, so a burst of job endings costs two runs."""
+    global _pending, _alive
+    with _lock:
+        _pending = True
+        if _alive:
+            return
+        _alive = True
+    try:
+        threading.Thread(target=_worker, daemon=True).start()
+    except Exception:
+        with _lock:
+            _alive = False
+        raise
+
+
+def _worker():
+    global _pending, _alive
+    try:
+        while True:
+            with _lock:
+                if not _pending:
+                    return
+                _pending = False
+            conn = db.connect_catalog()
+            try:
+                run(conn)
+            except Exception:
+                # run() has logged the failure on its own row. A deterministic failure
+                # must not spin: stop until the next ask.
+                log.exception("auto-group run failed")
+                return
+            finally:
+                conn.close()
+    finally:
+        # Cleared in one place, so any way out brings the flag down: a stuck one would
+        # mean auto-group never runs again, silently, for the life of the process.
+        with _lock:
+            _pending = False
+            _alive = False
+
+
+def reset_state():
+    global _pending, _alive
+    with _lock:
+        _pending = False
+        _alive = False

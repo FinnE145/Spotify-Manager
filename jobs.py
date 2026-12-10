@@ -86,6 +86,12 @@ def try_start(name, target, *args):
         finally:
             with _lock:
                 _active.pop(account_id, None)
+            # Every job can add catalog tracks, so the server's auto-group looks
+            # again once the slot is free (accounts-AB2.md §9.5). Imported here:
+            # canonical_autogroup reaches this module through scoring.
+            import canonical_autogroup
+
+            canonical_autogroup.request_run()
 
     threading.Thread(target=run, daemon=True).start()
     return True
