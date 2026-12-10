@@ -25,7 +25,7 @@ import scrobble
 import search
 import snapshot
 import spotify_client
-from auth import accounts as auth_accounts, flask_layer, gate, store as auth_store
+from auth import accounts as auth_accounts, api_keys, flask_layer, gate, store as auth_store
 from config import (
     APP_DEBUG,
     APP_PORT,
@@ -85,7 +85,7 @@ def create_app():
     # is one middleware over the whole app, so a route added later is gated
     # without anyone remembering to, and it replaces the cross-site-writes hook
     # (its origin check is the stricter one, §4.4).
-    flask_layer.init_app(app)
+    flask_layer.init_app(app, extensions=[api_keys])
 
     # Endpoints that exist to make the Spotify connection, plus the ones that
     # need nothing from it. The v1 Blueprint is exempt from require_spotify only
@@ -106,15 +106,13 @@ def create_app():
 
     def _request_account():
         """Whose library this request is (accounts-AB2.md §3.3): a signed-in
-        account's own; the dev sign-in and every v1 request act as the admin
-        account (D9); nobody's on a public path. The one place that decides it --
+        account's own, and so is an API key's (accounts-AB3.md §5); the dev
+        sign-in acts as the admin account; nobody's on a public path. The one place that decides it --
         everything below reads `g.account_id`."""
         who = flask_layer.principal()
-        if who is not None and who.kind == "user":
+        if who is not None and who.kind in ("user", "key"):
             return who.account_id
         if who is not None and who.kind == "dev":
-            return _admin_account_id()
-        if request.blueprint == "api":
             return _admin_account_id()
         return None
 
@@ -131,8 +129,8 @@ def create_app():
         # hand this one that account's quota and job slot. Reset in teardown.
         g.account_id = _request_account()
         g.account_token = api_log.account_context.set(g.account_id)
-        if g.account_id is None and (flask_layer.principal() is not None or request.blueprint == "api"):
-            # Signed in (the dev sign-in) or v1, with no admin account to act as.
+        if g.account_id is None and flask_layer.principal() is not None:
+            # The dev sign-in, with no admin account to act as.
             return api_error("no_admin_account", 503) if request.path.startswith("/api/") else abort(
                 503, description="No admin account exists yet."
             )

@@ -10,10 +10,10 @@ from auth_helpers import DEV_ORIGIN, PROD_ORIGIN, sign_in, sign_up
 from auth_fixtures import client_for, dev_settings, make_app, prod_settings
 
 #: The rule's short list, exactly (CLAUDE.md, Auth and public pages: "a test keeps it that short").
-#: Symr's additions (accounts-AB1.md §3.2): the static files the sign-in pages load, and
-#: v1 until AB3 gives desk-music a key (D2).
-PUBLIC = {"/health", "/login", "/forgot", "/api/v1"}
-PUBLIC_PREFIXES = ("/login/", "/reset/", "/auth/static/", "/static/", "/api/v1/")
+#: Symr's addition (accounts-AB1.md §3.2): the static files the sign-in pages load. v1 left
+#: the list in AB3 (§5): it answers for an API key or a sign-in.
+PUBLIC = {"/health", "/login", "/forgot"}
+PUBLIC_PREFIXES = ("/login/", "/reset/", "/auth/static/", "/static/")
 
 
 def _rules(app):

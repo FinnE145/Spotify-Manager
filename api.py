@@ -5,7 +5,9 @@ call a resources.py builder, jsonify.
 This deliberately departs from P3's "no blueprints" decision for this one
 surface (§2.1): a versioned API is a self-contained unit with its own
 conventions -- the param parser below, its own self-describing index, and the
-login-guard exemption of §4.1 (keyed on `request.blueprint == "api"`).
+login-guard exemption of §4.1 (keyed on `request.blueprint == "api"`). Who may call it at all is AB3's
+(docs/specs/accounts-AB3.md): the gate asks for an API key or a sign-in, and `_need` below asks a
+key's permission before a builder runs.
 
 **Params are declared once, as data** (`P`), and one parser reads that
 declaration while the index (GET /api/v1/) is built from the same one, so
@@ -24,6 +26,7 @@ from flask import Blueprint, current_app, jsonify, request
 import canonical
 import db
 import resources
+from auth import api_keys, flask_layer, gate
 from resources import ApiError
 
 bp = Blueprint("api", __name__)
@@ -172,10 +175,46 @@ def _body(*fields):
 # -- Hooks and errors ----------------------------------------------------------------
 
 
+def _need(what):
+    """accounts-AB3.md §4: the one place a v1 permission is asked, always before
+    a builder runs, so a refusal writes nothing and spends nothing."""
+    if not api_keys.permits(flask_layer.principal(), what):
+        if what == "spend":
+            raise ApiError("key_cannot_spend", 403, "this key may not make Spotify requests")
+        raise ApiError("key_read_only", 403, "this key may not change anything")
+
+
+def _same_site_only():
+    """accounts-AB3.md D6: with a cookie, an option that acts on a plain GET
+    (`spotify_request`, `queue_unowned`) is answered only for Symr's own pages
+    or a typed address. SameSite=Lax sends the cookie on another site's
+    top-level link, so without this a link elsewhere could spend a Spotify
+    request or write the queue. A key has no ambient credential to ride."""
+    who = flask_layer.principal()
+    if (who is not None and who.kind == "user"
+            and request.headers.get("Sec-Fetch-Site") not in ("same-origin", "none")):
+        raise ApiError("cross_site_request", 403, "this option is for Symr's own pages")
+
+
+def _check_options(a):
+    """The two options that spend or write on a GET, checked right after
+    `parse_args` (a malformed value is still its 400) and before anything runs."""
+    spend, queue = bool(a.get("spotify_request")), bool(a.get("queue_unowned"))
+    if spend:
+        _need("spend")
+    if queue:
+        _need("write")
+    if spend or queue:
+        _same_site_only()
+
+
 @bp.before_request
 def ensure_groups():
-    """§2.3: the grouping catch-up every page does, once for every v1 request so
-    no endpoint can forget it. An idempotent SELECT on the common case."""
+    """Permission for a write first (accounts-AB3.md §4), then §2.3: the
+    grouping catch-up every page does, once for every v1 request so no endpoint
+    can forget it. An idempotent SELECT on the common case."""
+    if request.method not in gate.SAFE_METHODS:
+        _need("write")
     conn = db.get_db()
     canonical.ensure_track_groups(conn)
     conn.commit()
@@ -187,6 +226,24 @@ def handle_api_error(e):
 
 
 # -- The index (§5.4) ------------------------------------------------------------------
+
+
+AUTHENTICATION = {
+    "header": "Authorization: Bearer symr_...",
+    "note": ("Every request needs an API key (made on the account page, shown once), or a signed-in "
+             "browser's own cookie, and acts as that key's or sign-in's account. A key reaches only "
+             "this API. Without credentials: 401 `unauthenticated`."),
+    "permissions": {
+        "access": "Read only, or read and write. Writes are the PATCH, POST and PUT routes and `queue_unowned=1`.",
+        "spotify_requests": "A separate switch, off by default: `spotify_request=1` needs it.",
+    },
+    "errors": {
+        "key_read_only": "403: a write with a read-only key.",
+        "key_cannot_spend": "403: `spotify_request=1` with a key that may not make Spotify requests.",
+        "cross_site_request": ("403: with a cookie, `spotify_request=1` or `queue_unowned=1` from "
+                               "anywhere but Symr's own pages."),
+    },
+}
 
 
 @bp.route("/")
@@ -215,6 +272,7 @@ def index():
         "defaults": {"tz": resources.DEFAULT_TZ, "per_page": resources.DEFAULT_PER_PAGE,
                      "max_per_page": resources.MAX_PER_PAGE},
         "shapes": {t: inspect.cleandoc(doc) for t, doc in resources.SHAPE_DOCS.items()},
+        "authentication": AUTHENTICATION,
         "endpoints": endpoints,
     })
 
@@ -405,6 +463,7 @@ def _make_detail_view(type_):
     def view(**kwargs):
         entity_id = kwargs[arg]
         a = parse_args(_PARAMS[f"{type_}_detail"])
+        _check_options(a)
         data = resources.detail(
             db.get_db(), type_, entity_id, _window(a),
             spotify_request=bool(a.get("spotify_request")), queue_unowned=bool(a.get("queue_unowned")),

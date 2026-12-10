@@ -646,6 +646,22 @@ def _make_owner(app, browser):
     return browser
 
 
+def make_api_key(app, account_id, name="test key", write=False, spend=False, days=None):
+    """An API key made straight through the module's own storage (the page that
+    makes one has its own tests); returns the raw key, as shown once."""
+    from auth import api_keys, keys
+    auth = app.extensions["auth"]
+    raw = api_keys.KEY_PREFIX + keys.new_token()
+    with closing(store.connect(auth.settings.db_path)) as c:
+        api_keys.insert_key(c, account_id, keys.digest(raw), name, write, spend,
+                            None if days is None else store.later(days * 86400))
+    return raw
+
+
+def bearer(raw):
+    return {"Authorization": f"Bearer {raw}"}
+
+
 @pytest.fixture
 def spotify_app(client):
     """The test account has a Spotify app of its own (accounts-AB2.md D5): an id

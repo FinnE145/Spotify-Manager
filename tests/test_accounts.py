@@ -32,8 +32,8 @@ UNAUTHENTICATED = {"error": "unauthenticated"}
 # `gate` -- a test that derives its expectation from the thing it tests moves
 # with a mutant. `/signup` is open here only because no account exists yet (D1)
 # and `/dev-login` only because the suite runs in dev mode.
-PUBLIC_EXACT = {"/health", "/login", "/forgot", "/api/v1", "/signup", "/dev-login"}
-PUBLIC_PREFIXES = ("/login/", "/reset/", "/static/", "/auth/static/", "/api/v1/", "/signup/")
+PUBLIC_EXACT = {"/health", "/login", "/forgot", "/signup", "/dev-login"}
+PUBLIC_PREFIXES = ("/login/", "/reset/", "/static/", "/auth/static/", "/signup/")
 
 
 def _is_public(path):
@@ -50,11 +50,10 @@ def _a_gate_refusal(resp):
 
 
 def test_the_allowlist_equals_the_specs_as_a_set():
-    # source: accounts-AB1.md §3.2 / Tests 1 -- "The allowlist equals the spec's, as a set"
-    assert gate.ALLOWED_ALWAYS == {"/health", "/login", "/forgot", "/api/v1"}
-    assert gate.ALLOWED_PREFIXES == (
-        "/login/", "/reset/", "/auth/static/", "/static/", "/api/v1/",
-    )
+    # source: accounts-AB3.md §5 / Tests -- the allowlist is exactly three exact paths
+    # and four prefixes, v1 gone from both (replaces AB1 §3.2's rows)
+    assert gate.ALLOWED_ALWAYS == {"/health", "/login", "/forgot"}
+    assert gate.ALLOWED_PREFIXES == ("/login/", "/reset/", "/auth/static/", "/static/")
     assert gate.DEV_PATHS == {"/dev-login"}
 
 
@@ -88,8 +87,9 @@ def test_every_catalog_route_refuses_a_stranger_unless_it_is_on_the_allowlist(
         seen_refused.add(path)
     # The scan saw both sides, not an empty catalog -- and the two routes whose
     # old exemption this replaces.
-    assert {"/health", "/login", "/api/v1/tracks"} <= seen_public
-    assert {"/callback", "/spotify/login", "/", "/api/snapshot/status", "/account"} <= seen_refused
+    assert {"/health", "/login"} <= seen_public
+    assert {"/callback", "/spotify/login", "/", "/api/snapshot/status", "/account",
+            "/api/v1/tracks", "/api/v1/", "/api/v1/status"} <= seen_refused
 
 
 def test_an_unknown_path_answers_exactly_like_a_gated_known_one(anon_client):
@@ -252,7 +252,7 @@ def test_health_and_the_account_pages_need_no_spotify_connection(client, monkeyp
     assert client.get("/no/such/page").status_code == 404
 
 
-def test_v1_reads_still_get_the_score_backstop(anon_client, admin_account, monkeypatch):
+def test_v1_reads_still_get_the_score_backstop(client, monkeypatch):
     # source: accounts-AB1.md §4.1 -- refresh_scores is unchanged: it runs for v1,
     # whose reads need fresh scores, even though require_spotify skips v1. (An
     # exemption "following require_spotify's" would leave v1 serving stale ones.)
@@ -261,21 +261,19 @@ def test_v1_reads_still_get_the_score_backstop(anon_client, admin_account, monke
     calls = []
     monkeypatch.setattr(scoring, "ensure_fresh", lambda: calls.append(True))
 
-    anon_client.get("/api/v1/tracks")
+    client.get("/api/v1/tracks")
 
     assert calls == [True]
 
 
-def test_v1_answers_anonymously_and_does_not_ask_for_the_spotify_client(
-    anon_client, admin_account, monkeypatch
-):
-    # source: accounts-AB1.md D2 / §4.3 / Tests 4 -- "v1 answers anonymously", and
-    # still before get_spotify_client(), which a v1 request must never cause.
+def test_v1_does_not_ask_for_the_spotify_client(client, monkeypatch):
+    # source: accounts-AB1.md §4.3 / Tests 4 -- v1 never asks for get_spotify_client(),
+    # which can fire a token-refresh POST a v1 request must never cause.
     asked = []
     monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: asked.append(True))
 
-    assert anon_client.get("/api/v1/tracks").status_code == 200
-    assert anon_client.get("/api/v1/").status_code == 200
+    assert client.get("/api/v1/tracks").status_code == 200
+    assert client.get("/api/v1/").status_code == 200
     assert asked == []
 
 

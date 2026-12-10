@@ -438,6 +438,9 @@ _AUTH = (
     ("auth.revoke_invite", "POST", "/account/invites/1/revoke"),
     ("auth.sign_out_everywhere", "POST", "/account/sign-ins/revoke-all"),
     ("auth.sign_out_one", "POST", "/account/sign-ins/1/revoke"),
+    ("auth.keys_page", "GET", "/account/keys"),
+    ("auth.make_key", "POST", "/account/keys"),
+    ("auth.revoke_api_key", "POST", "/account/keys/1/revoke"),
 )
 CASES = CASES + tuple(Case(e, m, path, golden=False) for e, m, path in _AUTH)
 
@@ -481,14 +484,17 @@ def golden_cases(conn):
     return [c for c in cases_for(conn) if c.method == "GET" and c.golden]
 
 
-def issue(client, case):
+def issue(client, case, headers=None):
     """Sends one case through a Flask test client."""
     kwargs = {}
     if case.json is not None:
         kwargs["json"] = case.json
     if case.form is not None:
         kwargs["data"] = case.form
-    return client.open(case.path, method=case.method, **kwargs)
+    # Sec-Fetch-Site as Symr's own pages send it: v1's two GET options (spotify_request,
+    # queue_unowned) are refused for a cookie otherwise (accounts-AB3.md D6).
+    return client.open(case.path, method=case.method,
+                       headers={"Sec-Fetch-Site": "same-origin", **(headers or {})}, **kwargs)
 
 
 def app_rules(app):

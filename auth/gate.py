@@ -1,7 +1,7 @@
 """Who a request is, and whether it may go on.
 
 Invariants: never runs SQL (it calls store.py). `resolve_principal` is the one
-place a request becomes a principal; a new kind (a machine token, an OAuth
+place a request becomes a principal; a new kind (an API key, an OAuth
 client) is added there through `register_bearer`, nowhere else. The framework
 layer calls `decide` for every request, before routing, so a route added later
 is gated without anyone remembering to, and an unknown path answers exactly
@@ -24,17 +24,18 @@ FRESH_SECONDS = 600
 # -- what answers without a principal (this repo edits these) -------------------
 
 #: Exact paths. Everything else, a path that doesn't exist included, is gated.
-ALLOWED_ALWAYS = frozenset({"/health", "/login", "/forgot", "/api/v1"})
+ALLOWED_ALWAYS = frozenset({"/health", "/login", "/forgot"})
 #: `/static/` is open because the sign-in pages need Bootstrap and everything
-#: under it is in the public repo. `/api/v1/` is open until AB3 gives desk-music
-#: a key (AB1 D2): TEMPORARY, and its writes still pass the origin check.
-ALLOWED_PREFIXES = ("/login/", "/reset/", "/auth/static/", "/static/", "/api/v1/")
+#: under it is in the public repo.
+ALLOWED_PREFIXES = ("/login/", "/reset/", "/auth/static/", "/static/")
 SIGNUP_PATH = "/signup"
 DEV_PATHS = frozenset({"/dev-login"})
 #: Only an account's own sign-in may reach these: no token, no dev sign-in.
 ACCOUNT_PATH = "/account"
 #: Under this prefix a refused request always gets 401 JSON, never a redirect.
 API_PREFIX = "/api/"
+#: The only place an API key reaches (accounts-AB3.md D4).
+V1_PATH = "/api/v1"
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 #: Where a sign-in never goes back to.
@@ -143,8 +144,8 @@ BEARER_KINDS = {}
 
 
 def register_bearer(prefix, resolver):
-    """A kind of bearer token, told apart by its prefix (a machine token's
-    `tok_`, say). The prefix also makes a leaked token easy to search for."""
+    """A kind of bearer token, told apart by its prefix (an API key's
+    `symr_`). The prefix also makes a leaked token easy to search for."""
     BEARER_KINDS[prefix] = resolver
 
 
@@ -152,6 +153,10 @@ def register_bearer(prefix, resolver):
 
 def is_account_path(path):
     return path == ACCOUNT_PATH or path.startswith(ACCOUNT_PATH + "/")
+
+
+def is_v1_path(path):
+    return path == V1_PATH or path.startswith(V1_PATH + "/")
 
 
 def signup_open(auth):
@@ -257,6 +262,10 @@ def decide(auth, method, path, headers, cookies):
             return "login", None
         return "unauthenticated", None
     if is_account_path(path) and principal.kind != "user":
+        return "forbidden", principal
+    # Decided here, not in each route, so a route added later is closed to keys
+    # by default (accounts-AB3.md D4).
+    if principal.kind == "key" and not is_v1_path(path):
         return "forbidden", principal
     return "go", principal
 

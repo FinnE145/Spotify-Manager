@@ -176,19 +176,25 @@ def test_an_invisible_track_page_is_byte_identical_to_an_unknown_ones(app, clien
 
 def test_every_get_route_answers_for_another_account_without_the_first_ones_data(app, client, conn):
     """A sweep, not a sample: a route added later is covered by default because the
-    catalog is checked against `app.url_map` both ways. v1 is exempt on purpose: it
-    acts as the admin account whoever calls it (D9)."""
+    catalog is checked against `app.url_map` both ways. Every v1 GET is swept with
+    account B's API key, which acts as B (AB3 §5)."""
     # source: accounts-AB2.md Tests -- "every route in routes_catalog.py answers for
     # account B without any of account A's ids, names or counts"
     _library_of_a(conn)
-    cases = [c for c in routes_catalog.cases_for(conn)
-             if c.method == "GET" and not c.path.startswith("/api/v1")]
+    cases = [c for c in routes_catalog.cases_for(conn) if c.method == "GET"]
     other = _second(app)
+    key = conftest.bearer(conftest.make_api_key(app, B))
     db.ENFORCE_VISIBILITY = True
     seen = 0
     for case in cases:
-        resp = routes_catalog.issue(other, case)
+        if case.path.startswith("/api/v1"):
+            # A bearer request is decided by the key alone, never the browser's cookie.
+            resp = routes_catalog.issue(conftest._browser(app), case, headers=key)
+        else:
+            resp = routes_catalog.issue(other, case)
         assert resp.status_code < 500, f"{case.slug} -> {resp.status_code}"
+        if case.path.startswith("/api/v1"):
+            assert resp.status_code != 401, case.slug  # the key was accepted, so this swept B's view
         body = resp.get_data(as_text=True)
         # An id the request itself named may come back (a 404 saying what it could
         # not find); any other of A's ids in the body came from A's data.
@@ -408,15 +414,30 @@ def test_a_recompute_for_one_account_leaves_the_other_accounts_status_alone(conn
 # -- Admin and the v1 API ------------------------------------------------------------
 
 
-def test_v1_reads_the_admin_accounts_library_whoever_signs_in(app, client, conn):
-    # source: accounts-AB2.md D9 -- v1 acts as the admin account, for any caller
+def test_a_key_reads_only_its_own_accounts_library(app, client, conn):
+    # source: accounts-AB3.md §5 / Tests -- replaces AB2 D9 ("v1 acts as the admin"): a key
+    # acts as its own account, so B's key can't see A's track and A's (the admin's) can
+    _library_of_a(conn)
+    other = _second(app)
+    keyless = conftest._browser(app)
+    db.ENFORCE_VISIBILITY = True
+    assert other.get("/track/t-zebra-1").status_code == 404
+    b_key = conftest.bearer(conftest.make_api_key(app, B))
+    a_key = conftest.bearer(conftest.make_api_key(app, A))
+    assert keyless.get("/api/v1/tracks/t-zebra-1", headers=b_key).status_code == 404
+    resp = keyless.get("/api/v1/tracks/t-zebra-1", headers=a_key)
+    assert resp.status_code == 200
+    assert resp.get_json()["name"] == "Zebra Anthem"
+
+
+def test_v1_through_the_cookie_is_the_signed_in_accounts_library_not_the_admins(app, client, conn):
+    # source: accounts-AB3.md §5 -- the v1 fallback to the admin is removed: B's cookie on v1
+    # is B's library
     _library_of_a(conn)
     other = _second(app)
     db.ENFORCE_VISIBILITY = True
-    assert other.get("/track/t-zebra-1").status_code == 404
-    resp = other.get("/api/v1/tracks/t-zebra-1")
-    assert resp.status_code == 200
-    assert resp.get_json()["name"] == "Zebra Anthem"
+    assert other.get("/api/v1/tracks/t-zebra-1").status_code == 404
+    assert client.get("/api/v1/tracks/t-zebra-1").status_code == 200
 
 
 def test_a_non_admin_cannot_make_an_invite(app, monkeypatch):

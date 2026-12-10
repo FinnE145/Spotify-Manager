@@ -40,7 +40,8 @@ def cheap_hashing(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def clean_registries(monkeypatch):
     # An extension registers itself in module-level tables; each test starts
-    # from the core's own. (None ships in AB1; AB3's v1 keys are the next.)
+    # from the core's own. (AB3's api_keys extension registers its bearer kind and account
+    # link when create_app() installs it.)
     monkeypatch.setattr(gate, "BEARER_KINDS", {})
     monkeypatch.setattr(flows, "ACCOUNT_LINKS", [])
     monkeypatch.setattr(flows, "MESSAGES", dict(flows.MESSAGES))

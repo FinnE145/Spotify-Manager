@@ -1,0 +1,46 @@
+{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
+{% block title %}API keys{% endblock %}
+{% block col %}col-12 col-lg-10 col-xl-8{% endblock %}
+{% block head %}<script src="{{ url_for('auth.static', filename='copy.js') }}" defer></script>{% endblock %}
+{% block frame %}
+{{ p.note(message) }}{{ p.problem(problem) }}
+{% if new_key %}
+<section class="card mb-3"><div class="card-body">
+<p class="mb-2">Copy the key now. It is not shown again.</p>
+<div class="input-group">
+<code class="form-control text-break" id="new-key">{{ new_key }}</code>
+<button type="button" class="btn btn-outline-secondary" data-copy="#new-key"><i class="bi bi-clipboard me-1"></i>Copy</button>
+</div>
+</div></section>
+{% endif %}
+
+<section class="card mb-3"><div class="card-body"><h2 class="h5 card-title">Keys</h2>
+{% if keys %}
+<div class="table-responsive"><table class="table table-sm align-middle">
+<thead><tr><th>Name</th><th>Access</th><th>Spotify requests</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead><tbody>
+{% for k in keys %}<tr><td>{{ k.name }}</td>
+<td>{{ "Read and write" if k.can_write else "Read only" }}</td>
+<td>{{ "Yes" if k.can_spend else "No" }}</td>
+<td>{{ p.when(k.created_at) }}</td><td>{{ p.when(k.last_used_at) if k.last_used_at else "Never" }}</td>
+<td>{% if k.expired %}Expired{% elif k.expires_at %}{{ p.when(k.expires_at) }}{% else %}Never{% endif %}</td>
+<td class="text-end"><form method="post" action="/account/keys/{{ k.id }}/revoke"><button class="btn btn-sm btn-outline-secondary">Revoke</button></form></td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="mb-0">No keys.</p>{% endif %}
+</div></section>
+
+<section class="card mb-3"><div class="card-body"><h2 class="h5 card-title">Make a key</h2>
+<form method="post" action="/account/keys">
+<div class="mb-3"><label class="form-label" for="key-name">Name</label><input class="form-control" id="key-name" type="text" name="name" maxlength="100" required></div>
+<fieldset class="mb-3"><legend class="form-label fs-6">Access</legend>
+<div class="form-check"><input class="form-check-input" type="radio" name="access" id="access-read" value="read" checked><label class="form-check-label" for="access-read">Read only</label></div>
+<div class="form-check"><input class="form-check-input" type="radio" name="access" id="access-write" value="write"><label class="form-check-label" for="access-write">Read and write</label></div>
+</fieldset>
+<div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="spend" id="key-spend" value="1"><label class="form-check-label" for="key-spend">Can make Spotify requests</label></div>
+<div class="mb-3"><label class="form-label" for="key-expiry">Expires</label><select class="form-select" id="key-expiry" name="expiry">
+{% for e in expiries %}<option value="{{ e }}">{{ {"never": "Never", "30": "30 days", "90": "90 days", "365": "1 year"}[e] }}</option>{% endfor %}
+</select></div>
+<button class="btn btn-primary">Make key</button>
+</form>
+</div></section>
+<p><a href="/account">Account</a></p>
+{% endblock %}

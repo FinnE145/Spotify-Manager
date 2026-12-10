@@ -22,6 +22,9 @@ from fakes import spotify_album, spotify_artist, spotify_track
 
 import routes_catalog
 
+# What Symr's own pages send: the cookie may use the two GET options only then (AB3 D6).
+SAME_ORIGIN = {"Sec-Fetch-Site": "same-origin"}
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -134,7 +137,7 @@ def test_spotify_request_fetches_once_on_an_unattempted_album(client, conn, fake
     build(conn)
     fake_spotify.add_album(spotify_album("al-z", tracks={"items": [spotify_track("t-zeb")], "next": None}))
 
-    resp = client.get("/api/v1/albums/al-z?spotify_request=1")
+    resp = client.get("/api/v1/albums/al-z?spotify_request=1", headers=SAME_ORIGIN)
 
     assert resp.status_code == 200
     assert fetch_spy == [("album", "al-z")]
@@ -157,7 +160,7 @@ def test_spotify_request_refetches_even_when_the_page_would_not(client, conn, fa
     conn.commit()
     fake_spotify.add_album(spotify_album("al-z", tracks={"items": [spotify_track("t-zeb")], "next": None}))
 
-    resp = client.get("/api/v1/albums/al-z?spotify_request=1")
+    resp = client.get("/api/v1/albums/al-z?spotify_request=1", headers=SAME_ORIGIN)
 
     assert resp.status_code == 200
     assert fetch_spy == [("album", "al-z")]
@@ -171,7 +174,7 @@ def test_spotify_request_on_an_artist_fetches_once_and_stores_the_image(client, 
     build(conn)
     fake_spotify.add_artist(spotify_artist("ar-alpha", images=[{"url": "big", "width": 640, "height": 640}]))
 
-    resp = client.get("/api/v1/artists/ar-alpha?spotify_request=1")
+    resp = client.get("/api/v1/artists/ar-alpha?spotify_request=1", headers=SAME_ORIGIN)
 
     assert resp.status_code == 200
     assert fetch_spy == [("artist", "ar-alpha")]
@@ -186,8 +189,8 @@ def test_spotify_request_with_no_client_is_a_503_and_stamps_nothing(client, conn
     # spotify_not_authenticated, and nothing stamped"; neither a 200 nor a 401.
     build(conn)
 
-    album = client.get("/api/v1/albums/al-z?spotify_request=1")
-    artist = client.get("/api/v1/artists/ar-alpha?spotify_request=1")
+    album = client.get("/api/v1/albums/al-z?spotify_request=1", headers=SAME_ORIGIN)
+    artist = client.get("/api/v1/artists/ar-alpha?spotify_request=1", headers=SAME_ORIGIN)
 
     for resp in (album, artist):
         assert resp.status_code == 503
@@ -204,8 +207,8 @@ def test_spotify_request_that_fails_is_a_502_and_stamps_the_attempt(client, conn
     fake_spotify.fail("album", RuntimeError("boom"))
     fake_spotify.fail("artist", RuntimeError("bang"))
 
-    album = client.get("/api/v1/albums/al-z?spotify_request=1")
-    artist = client.get("/api/v1/artists/ar-alpha?spotify_request=1")
+    album = client.get("/api/v1/albums/al-z?spotify_request=1", headers=SAME_ORIGIN)
+    artist = client.get("/api/v1/artists/ar-alpha?spotify_request=1", headers=SAME_ORIGIN)
 
     assert (album.status_code, artist.status_code) == (502, 502)
     assert album.get_json()["error"] == "spotify_request_failed"
@@ -255,7 +258,7 @@ def test_queueing_unowned_uris_is_opt_in(client, conn):
     client.get("/api/v1/albums/al-z")
     assert conn.execute("SELECT COUNT(*) FROM wanted_uri").fetchone()[0] == 0
 
-    client.get("/api/v1/albums/al-z?queue_unowned=1")
+    client.get("/api/v1/albums/al-z?queue_unowned=1", headers=SAME_ORIGIN)
     rows = conn.execute("SELECT uri, source, album_id FROM wanted_uri").fetchall()
     assert [tuple(r) for r in rows] == [("spotify:track:t-unowned", "album", "al-z")]
 
@@ -268,7 +271,7 @@ def test_spotify_request_and_queue_unowned_combine_fetch_first(client, conn, fak
     fake_spotify.add_album(spotify_album(
         "al-z", tracks={"items": [spotify_track("t-zeb"), spotify_track("t-unowned")], "next": None}))
 
-    resp = client.get("/api/v1/albums/al-z?spotify_request=1&queue_unowned=1")
+    resp = client.get("/api/v1/albums/al-z?spotify_request=1&queue_unowned=1", headers=SAME_ORIGIN)
 
     assert resp.status_code == 200
     assert [r[0] for r in conn.execute("SELECT uri FROM wanted_uri")] == ["spotify:track:t-unowned"]
