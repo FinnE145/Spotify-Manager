@@ -255,7 +255,9 @@ import api_log  # noqa: E402
 import app as app_module  # noqa: E402
 import backfill  # noqa: E402
 import builders  # noqa: E402
+import canonical_autogroup  # noqa: E402
 import db  # noqa: E402
+import decisions  # noqa: E402
 import entities  # noqa: E402
 import fakes  # noqa: E402
 import jobs  # noqa: E402
@@ -362,6 +364,8 @@ def _reset_module_state():
     api_log.account_context.set(None)
 
     scoring.reset_state()
+    decisions.reset_state()
+    canonical_autogroup.reset_state()
 
     # search.py's own name-index cache carries exactly scoring's checker problem
     # (better-search-L.md §4.2): an open handle to the wiped file, plus a cached
@@ -540,6 +544,31 @@ def recompute_calls(monkeypatch):
     # Only the *count* is meaningful -- request_recompute() takes no arguments,
     # so there is nothing about a call worth recording but that it happened.
     monkeypatch.setattr(scoring, "request_recompute", lambda: calls.append(True))
+    return calls
+
+
+# The real ones, for the tests of the workers themselves.
+REAL_REQUEST_BUILD = decisions.request_build
+REAL_REQUEST_RUN = canonical_autogroup.request_run
+
+
+@pytest.fixture(autouse=True)
+def build_calls(monkeypatch):
+    """Records decisions.request_build() calls instead of spawning a worker, for the
+    reason recompute_calls does: decisions.ensure_built runs in a before_request hook,
+    so without this every route test would race a real build thread."""
+    calls = []
+    monkeypatch.setattr(decisions, "request_build", lambda: calls.append(True))
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def autogroup_calls(monkeypatch):
+    """Records canonical_autogroup.request_run() calls (every job's end, every poll
+    that inserts) instead of spawning the server's auto-group worker. A test that
+    wants a run calls canonical_autogroup.run(conn) itself, on a catalog connection."""
+    calls = []
+    monkeypatch.setattr(canonical_autogroup, "request_run", lambda: calls.append(True))
     return calls
 
 

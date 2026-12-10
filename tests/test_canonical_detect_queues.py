@@ -538,9 +538,8 @@ def test_a_group_closes_only_when_every_pair_matches(conn):
     make(conn, "tb", "Willow", isrc="ISRC-SAME", duration_ms=200_000, album="Album Two")
     make(conn, "tc", "Willow", isrc="ISRC-SAME", duration_ms=230_000, album="Album Three")
 
-    closable, queue_total = detect.auto_group_candidates(conn)
+    closable = detect.auto_group_closable(detect._fetch_tracks(conn))
 
-    assert queue_total == 1
     assert closable == []
 
 
@@ -551,27 +550,28 @@ def test_a_fully_matching_group_is_closable(conn):
     make(conn, "ta", "Willow", isrc="ISRC-SAME", duration_ms=200_000)
     make(conn, "tb", "Willow", isrc="ISRC-SAME", duration_ms=200_000, album="Album Two")
 
-    closable, queue_total = detect.auto_group_candidates(conn)
+    closable = detect.auto_group_closable(detect._fetch_tracks(conn))
 
-    assert queue_total == 1
     assert [g["track_ids"] for g in closable] == [["ta", "tb"]]
     assert closable[0]["album_norms"] == {"ta": "album one", "tb": "album two"}
 
 
-def test_a_reviewed_group_is_not_a_candidate(conn):
-    # source: auto_group_candidates' docstring -- it closes "unreviewed
-    # main-queue candidate groups", so an already-decided group is neither
-    # closable nor counted in the queue total.
+def test_a_reviewed_group_is_closable_all_the_same(conn):
+    # source: accounts-AB2.md §9.5 -- the run ignores every account's reviewed
+    # state: "it is a pure function of the catalog". (Before AB2b an already-decided
+    # group was neither closable nor counted.)
     make(conn, "ta", "Willow", isrc="ISRC-SAME", duration_ms=200_000)
     make(conn, "tb", "Willow", isrc="ISRC-SAME", duration_ms=200_000, album="Album Two")
     canonical.mark_reviewed(conn, ["ta", "tb"])
     conn.commit()
 
-    assert detect.auto_group_candidates(conn) == ([], 0)
+    closable = detect.auto_group_closable(detect._fetch_tracks(conn))
+
+    assert [g["track_ids"] for g in closable] == [["ta", "tb"]]
 
 
 def test_cross_artist_candidates_are_never_closable(conn):
-    # source: auto_group_candidates' docstring -- "Cross-artist candidates are
+    # source: auto_group_closable's docstring -- "Cross-artist candidates are
     # never considered; none of them close under this rule anyway." Built so
     # the rule *would* match if they were considered, which is what makes the
     # exclusion visible.
@@ -588,7 +588,7 @@ def test_cross_artist_candidates_are_never_closable(conn):
 
     tracks = detect._fetch_tracks(conn)
     assert detect._auto_group_pair(tracks, "ta", "tb")  # the rule agrees...
-    assert detect.auto_group_candidates(conn) == ([], 0)  # ...and it is still not offered
+    assert detect.auto_group_closable(tracks) == []  # ...and it is still not offered
 
 
 # -- Pending tier review (E §4.5/§4.6) --------------------------------------

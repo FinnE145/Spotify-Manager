@@ -170,15 +170,16 @@ CASES = (
     Case("settings_spotify_disconnect", "POST", "/settings/spotify/disconnect"),
     Case("settings_playlist", "POST", "/settings/playlist", form={"playlist": ""}),
     Case("settings_scrobbler", "POST", "/settings/scrobbler", form={"enabled": "1"}),
+    Case("settings_shared", "POST", "/settings/shared", form={"inherit": "1"}),
     Case("song_by_track", "GET", "/song/by-track/{track}"),
     Case("version_by_track", "GET", "/version/by-track/{track}"),
     Case("recording_by_track", "GET", "/recording/by-track/{track}"),
     Case("release_by_track", "GET", "/release/by-track/{track}"),
     # -- Canonical API ----------------------------------------------------
     Case("api_canonical_queue", "GET", "/api/canonical/queue"),
+    Case("api_canonical_queue_check", "GET", "/api/canonical/queue/check?tracks={track},{track}"),
     Case("api_canonical_cross", "GET", "/api/canonical/cross"),
     Case("api_canonical_cross_listing", "GET", "/api/canonical/cross/listing"),
-    Case("api_canonical_autogroup_preview", "GET", "/api/canonical/autogroup/preview"),
     Case(
         "api_canonical_apply",
         "POST",
@@ -191,8 +192,6 @@ CASES = (
         "/api/canonical/cross/apply",
         json={"track_ids": ["{track}"], "assignments": {}},
     ),
-    Case("api_canonical_autogroup", "POST", "/api/canonical/autogroup"),
-    Case("api_canonical_autogroup_undo", "POST", "/api/canonical/autogroup/undo"),
     Case("api_canonical_pin", "POST", "/api/canonical/pin", json={"track_id": "{track}"}),
     # -- Search API (better-search-L.md §5) --------------------------------
     Case("api_search", "GET", "/api/search?q=ab"),

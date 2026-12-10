@@ -341,29 +341,14 @@ def test_pinning_without_a_track_id_is_rejected(conn, client):
     assert client.post("/api/canonical/pin", json={}).status_code == 400
 
 
-def test_the_autogroup_endpoints_recompute_synchronously(conn, client, route_recompute_calls):
-    # source: async-recompute-N.md §4.3 / app.py's comment on the autogroup
-    # route -- it "deliberately keeps inline" the closing recompute, because
-    # it is "one deliberate click, the button reports its own progress, and
-    # the page reloads onto score-ordered content when it returns". So the
-    # async worker is never asked.
-    make(conn, "ta", "Willow", isrc="ISRC-SAME", duration_ms=200_000)
-    make(conn, "tb", "Willow", isrc="ISRC-SAME", duration_ms=200_000, album="Album Two")
-
-    assert client.get("/api/canonical/autogroup/preview").get_json()["groups_closed"] == 1
-    assert client.post("/api/canonical/autogroup").status_code == 200
-
-    assert route_recompute_calls == []
-    assert canonical.groups_for_track(conn, "ta")["song"] == canonical.groups_for_track(
-        conn, "tb"
-    )["song"]
-
-
-def test_undoing_with_no_run_is_a_400_not_a_500(conn, client):
-    # source: app.py's autogroup-undo handler -- canonical_autogroup.undo's
-    # ValueError is translated, so a stale page's Undo click is a clean
-    # rejection rather than an error page.
-    assert client.post("/api/canonical/autogroup/undo").status_code == 400
+def test_no_autogroup_button_endpoint_remains(conn, client):
+    # source: accounts-AB2.md §9.5 -- "It is not a button: no preview, no undo." A
+    # POST is the one a stale page's button would send; the origin check lets it
+    # through, so a 404 is the route's absence, not a refusal.
+    for method, path in (("get", "/api/canonical/autogroup/preview"),
+                         ("post", "/api/canonical/autogroup"),
+                         ("post", "/api/canonical/autogroup/undo")):
+        assert getattr(client, method)(path).status_code == 404, path
 
 
 # -- The unfiltered listing cap (app.py:31) ---------------------------------

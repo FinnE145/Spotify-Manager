@@ -28,9 +28,10 @@ def _sha(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def _build_legacy():
+def _build_legacy(extra=None):
     """Library in the test account -> one pre-AB2 file at config.DB_PATH, with the
-    new files removed, since the migration refuses to run beside them."""
+    new files removed, since the migration refuses to run beside them. `extra(conn)`
+    adds more of the library first."""
     conn = db.connect(conftest.TEST_ACCOUNT_ID)
     builders.make_playlist(conn, "pl-1", "Finn All")
     builders.make_track(conn, "t-1", "First Song", album_id=builders.make_album(conn, "al-1", "An Album"),
@@ -39,6 +40,8 @@ def _build_legacy():
     builders.make_membership(conn, "pl-1", "t-1")
     builders.make_membership(conn, "pl-1", "t-2", removed_at="2026-01-02T00:00:00+00:00")
     builders.make_play(conn, "t-1")
+    if extra:
+        extra(conn)
     conn.execute("INSERT INTO meta (key, value) VALUES ('views_hash', 'abc')")
     conn.execute("INSERT INTO meta (key, value) VALUES ('last_full_pull_at', '2026-01-01T00:00:00+00:00')")
     conn.execute("DELETE FROM meta WHERE key = ?", (roundtrip.LOADER_META_KEY,))
@@ -63,10 +66,9 @@ def _build_legacy():
     shutil.rmtree(config.ACCOUNTS_DIR)
 
 
-@pytest.fixture
-def legacy(tmp_path, monkeypatch):
+def _legacy(tmp_path, monkeypatch, extra=None):
     """A pre-AB2 layout, one account in auth.db, an environment app, a token."""
-    _build_legacy()
+    _build_legacy(extra)
     keys.load_or_create_secret(config.AUTH_KEY_FILE)
     store.migrate(config.AUTH_DB)
     with closing(store.connect(config.AUTH_DB)) as auth:
@@ -77,6 +79,11 @@ def legacy(tmp_path, monkeypatch):
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-client-secret-value")
     monkeypatch.setenv("SYMR_SPOTIPY_CACHE", str(cache))
     return account_id
+
+
+@pytest.fixture
+def legacy(tmp_path, monkeypatch):
+    return _legacy(tmp_path, monkeypatch)
 
 
 def _nothing_new_exists():
@@ -110,6 +117,8 @@ def test_meta_drops_the_views_hash_and_gains_the_round_trip_playlist(legacy):
     migrate_accounts.migrate(out=lambda line: None)
     with closing(sqlite3.connect(db.account_path(legacy))) as acct:
         meta = dict(acct.execute("SELECT key, value FROM meta").fetchall())
+    built = meta.pop("shared_built_version")  # AB2b: the account leaves built (§9.6)
+    assert built.isdigit()
     assert meta == {"last_full_pull_at": "2026-01-01T00:00:00+00:00",
                     "roundtrip_playlist_id": "3Sr9aUZKYT8DDmWdcRQh00"}
 
@@ -298,3 +307,184 @@ def test_a_row_pointing_at_nothing_is_refused_and_nothing_is_left(legacy):
     with pytest.raises(migrate_accounts.MigrationError, match="point at nothing"):
         migrate_accounts.migrate(out=lambda line: None)
     _nothing_new_exists()
+
+
+# -- Grouping (AB2b, §9.7) ----------------------------------------------------------
+
+TIERS = ("song", "version", "recording", "release")
+
+
+def _grouped_library(conn):
+    """What the owner had decided by hand before the migration, written the way the
+    pre-AB2 code wrote it (apply_partition, mark_reviewed, a pin on the group row):
+    - g1,g2   auto-groupable, and grouped by hand exactly as auto-group would
+    - h1,h2   grouped by hand, nothing auto-groupable about them
+    - c1,c2   auto-groupable, but the owner reviewed them apart
+    - n1,n2   auto-groupable and never touched by the owner
+    - ar-y    merged into ar-x
+    """
+    import canonical
+    from test_canonical_detect_rules import make
+
+    for a, b, title, isrc in (("g1", "g2", "Willow", "I-G"), ("c1", "c2", "Cardigan", "I-C"),
+                              ("n1", "n2", "Betty", "I-N")):
+        make(conn, a, title, isrc=isrc, duration_ms=200_000, artists=("ar-x",), album="Album One")
+        make(conn, b, title, isrc=isrc, duration_ms=200_000, artists=("ar-x",), album="Album Two")
+    make(conn, "h1", "Home", isrc="I-H1", artists=("ar-x",), album="Album Three")
+    make(conn, "h2", "Home", isrc="I-H2", artists=("ar-x",), album="Album Four")
+    builders.make_artist(conn, "ar-y", name="Other Id")
+    canonical.ensure_track_groups(conn)
+    for ids, release in ((("g1", "g2"), ("r1", "r2")), (("h1", "h2"), ("r3", "r4"))):
+        canonical.apply_partition(conn, {
+            t: {"song": "s", "version": "v", "recording": "r", "release": rel}
+            for t, rel in zip(ids, release)})
+        canonical.mark_reviewed(conn, ids)
+    canonical.mark_reviewed_pairs(conn, [("c1", "c2")])  # reviewed, kept apart
+    conn.execute("UPDATE canonical_group SET representative_track_id = 'h2' WHERE id = ?",
+                 (canonical.groups_for_track(conn, "h1")["song"],))
+    conn.execute("INSERT INTO artist_alias (artist_id, canonical_artist_id, decided_at) "
+                 "VALUES ('ar-y', 'ar-x', '2026-03-01T00:00:00Z')")
+    conn.execute("INSERT INTO reviewed_artist_pair (artist_id_a, artist_id_b, decided_at) "
+                 "VALUES ('ar-x', 'ar-y', '2026-03-01T00:00:00Z')")
+    conn.commit()
+
+
+@pytest.fixture
+def grouped(tmp_path, monkeypatch):
+    return _legacy(tmp_path, monkeypatch, _grouped_library)
+
+
+def _song(conn, t):
+    import canonical
+    return canonical.groups_for_track(conn, t)["song"]
+
+
+def test_the_owners_groups_survive_and_auto_group_adds_what_they_never_decided(grouped):
+    # source: §9.7.5 -- "the owner's built state after the migration equals today's,
+    # except where auto-group merged in tracks the owner never decided"
+    lines = []
+    migrate_accounts.migrate(out=lines.append)
+
+    with closing(db.connect(grouped)) as conn:
+        assert _song(conn, "g1") == _song(conn, "g2")          # held by auto-group now
+        assert _song(conn, "h1") == _song(conn, "h2")          # held by the owner's own decision
+        assert _song(conn, "c1") != _song(conn, "c2")          # the owner's separation beats auto-group
+        assert _song(conn, "n1") == _song(conn, "n2")          # newly grouped by auto-group
+        assert conn.execute("SELECT representative_track_id FROM canonical_group WHERE id = ?",
+                            (_song(conn, "h1"),)).fetchone()[0] == "h2"
+        assert dict(conn.execute("SELECT artist_id, canonical_artist_id FROM artist_alias").fetchall()) == {
+            "ar-y": "ar-x"}
+    assert any("tracks auto-group newly grouped: 2 (in 1 groups)" in line for line in lines)
+
+
+def test_a_decision_auto_group_agrees_with_is_deleted_and_still_holds_by_inheritance(grouped):
+    # source: §9.7.4 -- "fully covered by auto-group and agreeing -> deleted
+    # (inherited instead)"; otherwise kept, and shared unless it conflicts
+    migrate_accounts.migrate(out=lambda line: None)
+
+    with closing(db.connect(grouped)) as conn:
+        owned = {r[0] for r in conn.execute("SELECT track_id FROM grouping_decision_track")}
+        shared = {r[0] for r in conn.execute(
+            "SELECT t.track_id FROM shared_group_decision_track t "
+            "JOIN shared_group_decision d ON d.id = t.decision_id WHERE d.source = 'hand'")}
+        assert "g1" not in owned and "g2" not in owned
+        assert {"h1", "h2"} <= owned and {"h1", "h2"} <= shared
+        assert {"c1", "c2"} <= owned and not ({"c1", "c2"} & shared)   # conflicts: own-only
+        assert conn.execute("SELECT COUNT(*) FROM reviewed_pair WHERE track_id_a = 'g1'").fetchone()[0] == 1
+
+
+def test_a_disagreement_is_printed_with_both_groupings(grouped):
+    # source: §9.7.6 -- "The report: every disagreement, with track names, the owner's
+    # grouping and auto-group's"
+    lines = []
+    migrate_accounts.migrate(out=lines.append)
+
+    text = "\n".join(lines)
+    assert "kept as your own because auto-group disagrees: 1" in text
+    assert "yours:      Title c1 [c1]; Title c2 [c2]" not in text  # names are the tracks' own
+    assert "yours:      Cardigan [c1]; Cardigan [c2]" in text
+    assert "auto-group: Cardigan [c1]; Cardigan [c2]" in text
+    assert "kept and shared: 1" in text and "deleted as inherited from auto-group: 1" in text
+
+
+def test_the_converted_decisions_replay_to_the_old_state_exactly(grouped):
+    # source: §9.7.2 -- "replaying only those own decisions reproduces today's
+    # partition at all four tiers and today's reviewed pairs and aliases exactly"
+    import decisions
+    migrate_accounts.migrate(out=lambda line: None)
+    with closing(db.connect(grouped)) as conn:
+        # Own decisions alone, with auto-group out of the picture: what the owner had.
+        for table in ("shared_group_decision",):
+            conn.execute(f"DELETE FROM {table}")
+        decisions.set_inherit(conn, False)
+        conn.commit()
+        decisions.build(conn)
+        assert _song(conn, "h1") == _song(conn, "h2")
+        assert _song(conn, "c1") != _song(conn, "c2")
+
+
+def test_a_conversion_that_loses_a_decision_fails_and_leaves_nothing(grouped, monkeypatch):
+    # source: §9.7.2 -- "The migration fails otherwise"; §5 step 7 -- "Any failure
+    # deletes what it made and exits non-zero"
+    real = migrate_accounts._convert_to_decisions
+
+    def lossy(conn, state):
+        n = real(conn, state)
+        conn.execute("DELETE FROM grouping_decision WHERE id = (SELECT MIN(id) FROM grouping_decision "
+                     "WHERE id IN (SELECT decision_id FROM grouping_decision_track))")
+        return n
+
+    monkeypatch.setattr(migrate_accounts, "_convert_to_decisions", lossy)
+
+    with pytest.raises(migrate_accounts.MigrationError, match="do not replay to today's state"):
+        migrate_accounts.migrate(out=lambda line: None)
+
+    _nothing_new_exists()
+
+
+@pytest.mark.parametrize("track, expected", [
+    ("h1", "song groups were split"),                       # the owner's own grouping is lost
+    ("c1", "pairs you had separated are merged at song"),   # auto-group overrides a separation
+])
+def test_a_result_that_splits_or_merges_what_the_owner_decided_fails(grouped, monkeypatch, track, expected):
+    # source: §9.7.5 -- nothing the owner decided may change: no group split, no pair
+    # the owner separated merged. Each case drops only the one decision that causes it.
+    real = migrate_accounts._sort_out_decisions
+
+    def drops_one(conn):
+        result = real(conn)
+        conn.execute("DELETE FROM grouping_decision WHERE id IN "
+                     "(SELECT decision_id FROM grouping_decision_track WHERE track_id = ?)", (track,))
+        return result
+
+    monkeypatch.setattr(migrate_accounts, "_sort_out_decisions", drops_one)
+
+    with pytest.raises(migrate_accounts.MigrationError, match="not today's") as err:
+        migrate_accounts.migrate(out=lambda line: None)
+
+    assert expected in str(err.value)
+    _nothing_new_exists()
+
+
+def test_the_old_run_log_and_snapshot_tables_are_not_carried_over(tmp_path, monkeypatch):
+    # source: §3.2 / D19 -- "auto_group_run and the three auto_group_snapshot_* tables
+    # are dropped"; symr.db may still hold them, and the migration must not refuse them
+    legacy_id = _legacy(tmp_path, monkeypatch)
+    old = sqlite3.connect(config.DB_PATH)
+    old.execute("DROP TABLE auto_group_run")  # the fixture's file has the new, catalog-shaped one
+    old.execute("CREATE TABLE auto_group_run (id INTEGER PRIMARY KEY, started_at TEXT, finished_at TEXT, "
+                "groups_closed INTEGER, tracks_affected INTEGER, undone_at TEXT)")
+    old.execute("INSERT INTO auto_group_run (id, groups_closed) VALUES (1, 5)")
+    old.execute("CREATE TABLE auto_group_snapshot_reviewed_pair (run_id INTEGER, track_id_a TEXT, "
+                "track_id_b TEXT, decided_at TEXT)")
+    old.commit()
+    old.close()
+
+    migrate_accounts.migrate(out=lambda line: None)
+
+    with closing(sqlite3.connect(config.CATALOG_DB)) as cat:
+        # one row: the migration's own run, not the old log's
+        assert cat.execute("SELECT COUNT(*) FROM auto_group_run").fetchone()[0] == 1
+    with closing(sqlite3.connect(db.account_path(legacy_id))) as acct:
+        assert "auto_group_snapshot_reviewed_pair" not in {
+            r[0] for r in acct.execute("SELECT name FROM sqlite_master")}

@@ -674,7 +674,7 @@ def test_detection_writes_nothing(conn):
         lambda: (
             detect.candidate_groups(conn),
             detect.cross_buckets(conn),
-            detect.auto_group_candidates(conn),
+            detect.auto_group_closable(detect._fetch_tracks(conn)),
             detect.stale_recording_groups(conn),
         ),
     )

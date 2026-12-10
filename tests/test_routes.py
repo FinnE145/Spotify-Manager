@@ -1404,8 +1404,8 @@ def test_the_auto_group_status_line_and_badge_come_from_the_run_record(client, c
     # would be a new cycle (P3_refactor.md §4.1.1) -- so this is the only
     # place the wiring is visible at all.
     conn.execute(
-        "INSERT INTO auto_group_run (id, started_at, finished_at, groups_closed, tracks_affected) "
-        "VALUES (7, '2026-08-01T00:00:00Z', '2026-08-01T00:01:00Z', 3, 9)"
+        "INSERT INTO auto_group_run (id, started_at, finished_at, groups, tracks, changed) "
+        "VALUES (7, '2026-08-01T00:00:00Z', '2026-08-01T00:01:00Z', 3, 9, 1)"
     )
     conn.execute(
         "UPDATE canonical_group SET auto_run_id = 7 WHERE id = ?", (corpus["groups"]["song"],)
