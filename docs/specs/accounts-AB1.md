@@ -38,6 +38,11 @@ and a suite whose every request now needs a signed-in client):
   did: a re-run replaces a mistyped key, or keeps the one in the file on an empty answer. It still refuses before
   changing anything on a dev-only variable, a wrong `SPOTIFY_REDIRECT_URI` or `SYMR_DB_PATH`, or a `data/` not
   owned by `svc`.
+- **Symr runs as its own account, `symr` (2011), not `svc`** (decided at Verify, after the deploy): `data/` now
+  holds password hashes and the key that decrypts second-factor secrets, which SERVER.md's first rule for a
+  separate account covers, since every `svc` service can read every other's data. The container, `data/`,
+  `/var/backups/symr` and the backup unit moved with `review/symr-AB1-account.sh`; §3.1 and §8's `svc` read as
+  `symr` from then on.
 - **`tests/auth/conftest.py` is `tests/auth/auth_fixtures.py`** (§4.7): two modules named `conftest` can't both
   be imported, so `tests/conftest.py` imports the fixtures from it and `pytest.ini` puts `tests/auth` on the
   path. `tmp_path` is shadowed in the root conftest so flow's databases sit under the run's temp directory,

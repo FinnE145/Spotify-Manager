@@ -1,16 +1,17 @@
 # docs/specs/host-on-fe-pro-Q.md §7.2. Install to /etc/systemd/system/,
 # paired with symr-backup.timer (which triggers this; do not `enable` this
-# unit directly). Runs as svc (2003), which owns symr.db on the host (SERVER.md,
-# "Accounts").
+# unit directly). Runs as symr (2011), which owns symr.db and auth.db on the
+# host (SERVER.md, "Accounts").
 [Unit]
 Description=Symr database backup (VACUUM INTO, 30-day retention)
 
 [Service]
 Type=oneshot
-User=svc
-Group=svc
+User=symr
+Group=symr
 ExecStart=/srv/stacks/symr/repo/deploy/backup.sh
-# Backups are 640 svc:svc; finne reads them through the svc group (deploy.sh's pull).
+# Backups are 640 symr:symr: auth.db is in them, so nothing outside symr reads them
+# but root.
 UMask=0027
 
 # It reads the database and writes one file. data/ has to be writable, not read-only:
