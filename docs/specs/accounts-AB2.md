@@ -87,6 +87,8 @@ The owner's calls, from the plan session (2026-12-10):
   migration then runs auto-group, deletes the owner's decisions auto-group fully agrees with (the
   owner inherits those), keeps and shares the rest, and prints the ones that disagree. That list is
   migration output only, read with the agent; nothing in the app keeps it.
+- **D22 — a stable link to a group,** by one of its tracks (§8.1), since group ids are per account
+  and retired by merges.
 
 ## 3. Storage (AB2)
 
@@ -295,6 +297,20 @@ tracks.
   account's own tracks.
 - The set is derived, never stored, and cached per account on both files' data versions.
 
+### 8.1 Stable links to a group (D22)
+
+Group ids (`/song/<id>` and the other three tiers) are an account's own row numbers: a merge retires
+one, and after the split the same number names a different group, or none, in another account. So
+each tier gains a link that names a group by one of its tracks, a Spotify id that never changes and
+is the same for everyone:
+
+- `/song/by-track/<track id>`, `/version/by-track/…`, `/recording/by-track/…`, `/release/by-track/…`
+  redirect (302) to the group holding that track at that tier, in the viewer's own account. A track
+  the viewer can't see, or that isn't in the catalog, answers exactly as an unknown id does.
+- v1's `url` for a song, version, recording or release uses this form, built from the group's
+  representative track, so a link the desk dashboard keeps survives a merge.
+- Pages keep linking by id for everyday browsing; `entity_link` is unchanged.
+
 ## 9. Shared grouping and aliases (AB2b)
 
 ### 9.1 Decisions, not partitions
@@ -450,6 +466,10 @@ written, changed or not). Account: the own grouping decisions, own alias decisio
   a play, a wanted uri, same album, same artist through an alias) admits exactly its tracks; the
   rule is **one step** — a track reachable only through two steps is invisible; an invisible id's
   response is byte-identical to an unknown id's.
+- **Stable links (§8.1):** each tier's `by-track` route redirects to the group holding the track in the
+  viewer's account — two accounts with different groupings of one track land on different ids; after
+  a merge the link still lands on the merged group; an invisible or unknown track answers as an
+  unknown id does; v1's group `url`s use the form.
 - **Schemas:** the catalog and account schemas share no table name; no account table carries a
   `REFERENCES` to a catalog table.
 - **Two writers:** two accounts' jobs writing the catalog at once both finish; the same for two
