@@ -106,6 +106,36 @@ Each entry is a place the code differs from what the spec says, and why. The AB2
     the account's `auto_group_*` tables are gone from the schema, so both schema versions are 2.
 11. **Measured on the dev copy:** the whole migration 37 s; an auto-group run 0.13 s.
 
+## Fixed at Verify (2026-12-10)
+
+Bugs and gaps the verify pass found in both parts, each fixed with a test that fails without the fix.
+
+1. **The round-trip's recheck (§6.5) dropped the whole ISRC arm.** It dropped every uri that resolved, and
+   the third work-list arm is resolved tracks with no ISRC. A uri is now dropped only when its track has an
+   ISRC or is settled in `track_isrc_absent`.
+2. **The round-trip writes only to the playlist its guard verified** (`_guard` records the id on the run's
+   connection; `_verified` reads it). Every write used to re-read the setting, which `/settings` can change
+   mid-run (§10).
+3. **Inherited artist merges showed other accounts' artists.** Visibility added both sides of every alias
+   row, and the alias table holds merges inherited from other accounts. Now a visible artist brings only
+   the artist it was merged into (§8). `/artist/<id>`'s alias redirect, the merged-id lists (page and v1)
+   and `/dev/artists`' merges are filtered to visible artists too.
+4. **`/settings`' two switches could not be turned back on:** a hidden `0` before each checkbox was read
+   first. The hidden inputs are gone; an unchecked box sends nothing, which is off.
+5. **`/settings` problems are fixed keys**, like its messages: `?problem=` no longer prints free text.
+6. **The three coalescing workers** (scoring's recompute, the grouping build, auto-group) lower `alive`
+   under the lock that decides to exit. Lowered later, an ask landing in between was cleared unrun.
+7. **A hand decision and the artist writers take the write lock before reading** (`db.begin_write`), so a
+   background rebuild cannot replace the group ids or aliases they read before they write.
+8. **Auto-group also runs after a shared alias decision commits** (§9.5): it reads the shared aliases, and
+   nothing else would have asked it to look again until the next job ended.
+
+Equivalent mutants, left untested on purpose: the `track_artist` view's filter (a track crediting a
+visible artist is itself visible, one step), `len(labels) >= 1` in a replay (a one-track partition is a
+no-op), and `LoggingSession()` without an account (it falls back to the thread's, the same account on
+every path that builds a client). `IMMEDIATE` is tested by two writers taking the files in opposite
+orders.
+
 ## 1. What this step is
 
 Today every table in `symr.db` is one person's library. After AB2 each account has its own library,
@@ -341,7 +371,8 @@ app up. v1 keeps its exemption (it acts as the admin, D9).
 
 `LOADER_ID` goes; the id is the account's setting. The guard is unchanged in substance and is now the
 only thing standing between a typo'd id and someone's real playlist: name equals `LOADER_NAME` and
-owner equals the account's own Spotify user, both read live, zero writes if either fails. No setting
+owner equals the account's own Spotify user, both read live, zero writes if either fails. Every write
+of a run goes to the id its guard verified, never the setting re-read (Fixed at Verify 2). No setting
 means the round-trip refuses to start, with that reason on the page.
 
 ### 6.5 Rechecks against a shared catalog
@@ -349,7 +380,8 @@ means the round-trip refuses to start, with that reason on the page.
 What another account fetched can arrive between queueing and running. Nothing changes live on a page
 (the owner's call: page load and run time are enough), but:
 - the round-trip drops, just before each batch, every uri that now resolves through
-  `played_uri_track`;
+  `played_uri_track` to a track with an ISRC, or one settled in `track_isrc_absent` (resolving alone
+  is not done: the ISRC arm's uris resolve by definition — Fixed at Verify 1);
 - the backfill re-derives an album's missing count just before fetching it, and skips an album whose
   tracklist another account has stored since (zero requests);
 - `entities.fetch_album_tracklist` / `fetch_artist_image` keep "first view only" against the shared
@@ -373,7 +405,8 @@ its plays resolve to through `played_uri_track`, and every track in its `wanted_
 Its **visible tracks**: its own tracks, plus every catalog track on the same album as one of them,
 plus every catalog track crediting an artist (alias-resolved, the account's own aliases) credited on
 one of them. **One step out, never chained.** Its visible albums and artists are those of its visible
-tracks.
+tracks, plus the artist a visible artist was merged into (never the reverse, and never from an alias
+row alone: inherited merges name other accounts' artists — Fixed at Verify 3).
 
 - Search, every entity page (`/track`, `/album`, `/artist`, the four group tiers), every listing and
   every v1 representation show only visible things. Anything not visible answers exactly as an
@@ -466,7 +499,8 @@ auto-group run, any shared hand decision that now conflicts is removed from the 
   account's own aliases, so its result is the same for everyone), ignoring every account's reviewed
   state: it is a pure function of the catalog.
 - It runs after anything that adds catalog tracks commits (a pull, the round-trip, a scrobble, the
-  album backfill, a history import), through one coalescing worker. Each run replaces the shared auto
+  album backfill, a history import) and after any shared alias decision commits, through one
+  coalescing worker. Each run replaces the shared auto
   decisions wholesale and bumps `shared_version` only if they changed.
 - `/dev/canonical` loses the auto-group button, preview and undo; it shows the last server run's time
   and count instead. `canonical_autogroup.py`'s undo and snapshot go.

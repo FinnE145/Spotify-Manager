@@ -57,7 +57,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
-| `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
+| `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
 | `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
 
 ---
@@ -198,7 +198,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► Z1 (the v1 JSON API — entities, search, lists, generations, plays) ✅
   ──► AC (play context — what each scrobbled play was played from) ✅
   ──► AB1 (accounts + login — the Switchyard port) ✅
-  ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist)
+  ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist) ✅
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens)
   ──► AE (Symr for everyone — settings, feature flags, automation)
   ──► AF (dev mode + the admin portal)
@@ -221,12 +221,13 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC and AB1 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1 and AB2 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
-built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09. Their
+built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
+(with AB2b) verified and merged 2026-12-10. Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -1693,7 +1694,7 @@ for the eventual `/flow plan` session, not decided here.
 
 ## AB — Accounts and real authentication (split into AB1–AB4)
 
-**AB1 done (`docs/specs/accounts-AB1.md`); AB2–AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
+**AB1 done (`docs/specs/accounts-AB1.md`), AB2 done (`docs/specs/accounts-AB2.md`); AB3–AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
 must be reachable from claude.ai, whose connectors call from Anthropic's servers. That means a URL
 reachable from outside the tailnet, which is exactly Q §12's tripwire: *"real authentication becomes
 a prerequisite, not a follow-up, and it becomes its own roadmap step."* This is that step.
@@ -1778,7 +1779,21 @@ access is AB3's.
   `/login`/`/callback` Spotify OAuth round-trip keeps its canonical-host redirect and state check
   (T §1).
 
-### AB2 — Per-account data, with a shared catalog
+### AB2 — Per-account data, with a shared catalog ✅ DONE
+
+**✅ DONE → `docs/specs/accounts-AB2.md`**, which is authoritative for what shipped: its two departures lists
+(AB2, AB2b) and its *Fixed at Verify* list are the record of where it differs from what is written below and
+in its own body. Verified and merged 2026-12-10 (local); the production migration follows by the spec's §12
+script. **Took**, from commit times, all on fe-pro the same day: plan to 17:30 UTC (its start is not in the
+history), implement ~55m for AB2 and ~30m for AB2b, verify ~1h55m to the merge (19:09 to ~21:05 UTC), against
+an estimate of 3–4 h, 2–3 h and ~3 h. Hands-on before the merge was ~15m: the verify decisions and the dev
+round (connecting Spotify on dev, the settings page). The estimate was high for implement and about right for
+verify. Verify's first mutation pass killed only 32 of 58 and the review found four real bugs (the round-trip's
+recheck silently emptied the ISRC arm; the settings switches could not be turned back on; inherited artist
+merges showed other accounts' artists; the round-trip re-read its playlist id mid-run) plus three racing
+workers; after the fixes, 70 of 76. The lesson for the next big step: its tests were written against helpers
+and hand-built requests, never the real run path or what a browser posts, which is where every one of the
+four bugs was.
 
 **Specced 2026-12-10 → `docs/specs/accounts-AB2.md`**, which settles everything left open below (per-account
 files, grouping and `wanted_uri`, the job slot, alias and grouping sharing — now no voting, auto-group on the
