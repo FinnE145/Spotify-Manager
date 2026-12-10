@@ -30,3 +30,19 @@ Each note goes under a dated heading saying where it came from (the step and pha
   so the service account could not run `backup.sh` and the image copied unreadable code. Use `umask 022` and make
   the secret files 600 explicitly. A repair needs `chmod go+rX` (capital X), not `go+r`, or an executable stays
   unexecutable for others. Proposed home: the same place, as a trap.
+
+## 2026-12-10 — Symr, AB3 implement
+
+- **A permission model for machine keys on an API that can spend an external quota** (replaces the
+  `machine_tokens` example's three areas for repos like this): two permissions per key, *access* (read-only or
+  read-and-write, where "write" includes any option that writes on a GET) and a **separate** "may spend the
+  external quota" switch, off by default, since spending a shared third-party quota is not the same risk as
+  writing local data. One function, `permits(principal, need)`, decides it, always asked before the handler runs.
+- **A GET with a side effect must refuse a cookie arriving cross-site.** SameSite=Lax sends the cookie on another
+  site's top-level link, so `?spotify_request=1` on a plain GET could be fired by a link elsewhere. Guard it on
+  `Sec-Fetch-Site` being `same-origin` or `none` (an absent header is refused). A bearer key needs no such guard,
+  having no ambient credential.
+- **Confine a key to one prefix in the gate, not in each route.** `decide()` answers 403 for a key principal on
+  any path outside the API prefix, so a route added later is closed to keys by default, and "a key can't make,
+  list or revoke keys" follows from `/account` admitting only a sign-in. Match the prefix as the exact path or the
+  path plus `/` (`/api/v1x` must not pass).

@@ -13,6 +13,17 @@ AB2's lesson that its tests missed the real request path:
   desk-bridge repo (D8), ~40m wall and ~10m of the owner's, and must be deployed **before** this
   step's production round.
 
+**Where the implementation departed (2026-12-10).**
+- `permits` raises `ValueError` for a `need` other than `read`, `write` or `spend`, so a typo at a call site
+  fails loudly rather than reading as a refusal.
+- D6's cross-site check applies to the `user` principal only. The dev sign-in's cookie (dev mode only) is
+  exempt, as §4's table gives `dev` every permission.
+- The "Can make Spotify requests" checkbox sends `1`; any other value is a 400 like an out-of-list choice.
+- `tests/routes_catalog.py`'s `issue()` sends `Sec-Fetch-Site: same-origin` on every case, as Symr's own pages
+  do, so the sweep's `queue_unowned=1` variant still reaches its builder for a cookie.
+- `/srv/fe-pro/services/symr.md` and `SERVER.md` are left for Verify's deploy: they describe the box, which
+  does not change until `deploy.sh` runs.
+
 ## 1. What this step is
 
 v1 (`/api/v1`, `docs/specs/api-Z1.md`) stops being open. Today it is on the gate's allowlist (AB1 D2)

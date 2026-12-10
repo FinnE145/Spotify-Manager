@@ -121,6 +121,8 @@ round-trip, per §3.2).
 
 ### 4.1 The login guard exempts the whole v1 Blueprint
 
+> **Access to v1 is AB3's** (`docs/specs/accounts-AB3.md`): since it, the gate answers v1 only for an API key or a sign-in. This section is about the Spotify-token guard, and that part stands.
+
 `require_login` 401s every non-public endpoint when there is no valid cached Spotify token. **The
 rule being replaced:** every non-public request requires a valid cached Spotify token. **The new
 rule:** a request whose endpoint belongs to the `api` Blueprint is exempt, **reads and writes
