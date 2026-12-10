@@ -200,7 +200,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AC (play context — what each scrobbled play was played from) ✅
   ──► AB1 (accounts + login — the Switchyard port) ✅
   ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist) ✅
-  ──► AB3 (per-account v1 API keys — Switchyard's machine tokens)
+  ──► AB3 (per-account v1 API keys — Switchyard's machine tokens) ✅
   ──► AE (Symr for everyone — settings, feature flags, automation)
   ──► AF (dev mode + the admin portal)
   ──► F (listening stats data — the totals, top lists and rollups G draws)
@@ -222,13 +222,13 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1 and AB2 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2 and AB3 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
-(with AB2b) verified and merged 2026-12-10. Their
+(with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10. Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -1695,7 +1695,7 @@ for the eventual `/flow plan` session, not decided here.
 
 ## AB — Accounts and real authentication (split into AB1–AB4)
 
-**AB1 done (`docs/specs/accounts-AB1.md`), AB2 done (`docs/specs/accounts-AB2.md`); AB3 specced (`docs/specs/accounts-AB3.md`); AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
+**AB1 done (`docs/specs/accounts-AB1.md`), AB2 done (`docs/specs/accounts-AB2.md`), AB3 done (`docs/specs/accounts-AB3.md`); AB4 not specced.** Added 2026-09-29, at Finn's call, as the prerequisite for **AA**: the MCP server
 must be reachable from claude.ai, whose connectors call from Anthropic's servers. That means a URL
 reachable from outside the tailnet, which is exactly Q §12's tripwire: *"real authentication becomes
 a prerequisite, not a follow-up, and it becomes its own roadmap step."* This is that step.
@@ -1855,7 +1855,17 @@ touches nearly every query in the codebase. Measure both against the real querie
 act on every account (catalog maintenance, invite codes, the accounts themselves). AB2 can leave
 them behind an admin check on Finn's account; **AF** gives them a proper place.
 
-### AB3 — Per-account v1 API keys
+### AB3 — Per-account v1 API keys ✅ DONE
+
+**✅ DONE → `docs/specs/accounts-AB3.md`**, which is authoritative for what shipped (its departures list is the
+record of where it differs from the plan). Verified and merged 2026-12-10 (local); the owner deploys and makes
+desk-music's key after (the spec's §10). **Took**, from commit times, all on fe-pro the same day: plan to 21:35
+UTC (its start is not in the history), implement ~10m to 21:44 UTC, verify ~30m to the merge (~21:55 to
+~22:25 UTC), against an estimate of ~45m and ~1h30m. Hands-on before the merge was one decision. Verify's
+mutation pass killed 56 of 60; the four survivors were all on the keys page, one of them real (nothing checked
+that the Spotify checkbox's own value is one the server accepts, since every test posted `spend=1` by hand);
+three tests later, 7 of 7. One thing accepted rather than changed: `GET /api/v1/status` may refresh the token
+for a key without the Spotify switch (spec §8). desk-bridge's side shipped first as its step Y.
 
 **Specced 2026-12-10 → `docs/specs/accounts-AB3.md`**, which settles everything below. In short: two
 permissions per key (read-only or read-and-write, where `queue_unowned=1` counts as a write, plus a separate
