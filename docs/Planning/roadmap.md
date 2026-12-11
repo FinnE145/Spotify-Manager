@@ -57,6 +57,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
+| `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "other people's playlists count as yours" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
 | `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
@@ -201,7 +202,8 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AB1 (accounts + login — the Switchyard port) ✅
   ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist) ✅
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens) ✅
-  ──► AE (Symr for everyone — settings, feature flags, automation)
+  ──► AE1 (Symr for everyone — generations as a choice, whose playlists count, scoring without tenure)
+  ──► AE2 (Symr for everyone — automatic library refresh, a looser auto-group)
   ──► AF (dev mode + the admin portal)
   ──► F (listening stats data — the totals, top lists and rollups G draws)
   ──► G (the visual stats pages over F's data — Wrapped-style, charts, covers — plus the site-wide UI: navbar, shell)
@@ -1713,7 +1715,7 @@ time. That is four pieces of work of very different sizes, so it is four steps, 
 - **AB4** — go public: exposure, invite-only sign-up, hardening. **Last, by construction** — anything
   reachable from outside before AB2 has separated the data would show every account Finn's library.
 
-Between AB3 and AB4 come **AE** and **AF** (generalising Symr's Finn-specific setup), **F**, **G**
+Between AB3 and AB4 come **AE** (split into AE1 and AE2) and **AF** (generalising Symr's Finn-specific setup), **F**, **G**
 and **G2** (the stats data, the stats pages and the site's UI) and **AD** (onboarding), which finish the "ready for someone who isn't Finn" work; see
 their sections.
 
@@ -1925,32 +1927,43 @@ What becomes reachable from outside the tailnet, and how — read against Q §3.
 
 ## AE — Symr for everyone: settings, feature flags, automation
 
-**Not specced.** Own `/flow plan` session, after **AB3**. Added 2026-12-08, Finn's call. Symr is built
+**Split into AE1 and AE2 while planning (owner's call, 2026-12-10)**, both on `feat/everyone-settings-AE`, each
+with its own spec and three phases:
+
+- **AE1 — specced: `docs/specs/everyone-settings-AE1.md`**, which is authoritative for its scope: the generations
+  switch, hand-picked generations with a suggestion pattern, the score without tenure, the memberships
+  half-value derived per account, "other people's playlists count as yours", the album backfill without
+  generations, creating the round-trip playlist, and the navbar changes. Its §9 makes a copy of the owner's
+  production library for measurement, which AE2 reuses.
+- **AE2 — not specced.** Automatic library refresh (below) and loosening auto-group (below), measured on AE1's
+  production copy; AE2's Verify deletes that copy.
+
+Added 2026-12-08, Finn's call. Symr is built
 around Finn's own conventions and habits, many of which will not be true for anyone else. This step
 finds them and makes each one a setting, a feature flag, or automatic.
 
 Finn's starting list:
 
-- **Feature flags for conventions not everyone has.** Generations first: not everyone keeps
+- **(AE1) Feature flags for conventions not everyone has.** Generations first: not everyone keeps
   semver-named current-favs playlists. **Scoring depends on this** — tenure is a scoring input
   (H), so an account with generations off needs a score that is still on the same absolute scale
   without it; that is a scoring question, not a UI one.
-- **Customisable generation detection**, or simply letting an account pick its generations by hand
+- **(AE1) Customisable generation detection**, or simply letting an account pick its generations by hand
   from all its playlists, instead of `generations.py`'s `vXX.Y.Z` confirm-on-pull rule.
-- **Automatic library refresh**, on a schedule, in addition to the manual one — per account, and
+- **(AE2) Automatic library refresh**, on a schedule, in addition to the manual one — per account, and
   spending that account's own quota (R's reasoning about recurring unattended spend applies).
 - ~~Running the auto-group automatically~~ — **moved to AB2b** (`docs/specs/accounts-AB2.md` §9.5, owner's
   call 2026-12-10): the server runs it over the whole catalog when new tracks appear, and its button and undo
   are gone.
-- **Loosening what has to be grouped by hand**, so more is auto-grouped. Detection's rules were
+- **(AE2) Loosening what has to be grouped by hand**, so more is auto-grouped. Detection's rules were
   tuned for Finn sitting at the review queue; someone who won't do that needs a better default.
   **Measure it against the owner's own groupings:** AB2b's migration compares auto-group with every hand
   grouping the owner made (§9.7); reuse that comparison to score a looser rule, then delete the owner's own
   decisions the new rule agrees with, so the owner inherits auto-group everywhere it is right.
 
-Anything else of the same kind found while planning belongs here too — the ATG and CI/CL playlists,
-the "Finn All" master playlist and the other conventions in `docs/library_spec.md` (TBD) are the
-obvious places to look.
+Anything else of the same kind found while planning belongs here too. AE1's planning found that Finn All, ATG
+and CI/CL appear nowhere in the running code (every feature built on them is still a feature idea), so they
+need no flag yet; each such feature ships behind its own setting when built (`feature_ideas.md`).
 
 ---
 
@@ -1981,6 +1994,26 @@ that make Symr usable by someone who has never seen it.
   its credentials; signing in to Spotify through it; requesting the GDPR extended streaming history
   from Spotify and importing it when it arrives (it takes days); creating the round-trip loader
   playlist and entering it; and whatever else AB2/AE leave as a per-account setting.
+- **A setup quiz sets every per-account setting** (owner, 2026-12-10, planning AE1): page by page, following a
+  branching flow chart, so an account is configured one way or the other from the start and no default really
+  matters. AE1 and AE2 build the settings; the quiz only sets them, through the same writers `/settings` uses.
+  The owner's draft:
+  - *"What do you do with the songs you like right now?"* Add them to Liked Songs / add them to a specific
+    playlist / add them to playlists by mood, genre, etc. / just queue or play them, no playlist.
+  - If one of the first three: *"What do you do when you get tired of them?"* They stay there forever anyway /
+    I create a new playlist with all the songs I still like / I remove them from the playlist(s) / I delete the
+    playlist(s). The second answer, and usually the fourth (a deleted playlist keeps its history in Symr, and
+    unfollowed playlists can be picked as generations), turn **generations** on.
+  - *"Do other people's playlists count as yours?"* with subtext like "Should we use followed playlists that
+    aren't yours to determine your taste?" (AE1's switch).
+  - *"Do you have Spotify Premium?"* first, with subtext like "Do you or your family pay for Spotify?", since a
+    developer app needs it.
+  - As features land they add their own questions: *"Do you have a catch-all playlist you never remove
+    from?"* (then pick it) for the Finn All dedup and cross-checks; *"Do you have a playlist of songs you've
+    been meaning to listen to?"* (then pick it) for CI/CL features.
+  - The memberships half-value is **measured, not asked** (AE1 derives it per account); a quiz asks only what a
+    user can answer about themselves.
+- **The round-trip playlist's "Create it for me" button** (AE1, on `/settings`) moves into onboarding.
 - **Offer to turn the scrobbler off.** AB2 starts it on for every account (owner's call, 2026-12-10);
   onboarding is where a new person chooses.
 - **A walkthrough of the site:** what each page does, what to click, and in what order on day one —

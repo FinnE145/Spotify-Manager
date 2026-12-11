@@ -2,6 +2,12 @@
 
 Living list of features surfaced during planning. Not yet specced unless linked to a `docs/specs/<feature>.md`. Ordering is rough priority, not commitment.
 
+**Features built on the owner's own conventions ship behind a per-account setting** (owner's call, 2026-12-10,
+planning AE1, `docs/specs/everyone-settings-AE1.md`). Finn All (the append-only catch-all), ATG, CI/CL and the
+`vXX.Y.Z` generations are habits other accounts don't share. A feature that needs one picks the playlist from a
+setting (never a name or id in code), disappears when the setting is off, and adds its question to onboarding's
+setup quiz (roadmap AD).
+
 ## Built
 - **Library snapshot** — `docs/specs/snapshot.md`. Playlists, tracks, memberships → SQLite.
 - **Org canvas** — `docs/specs/org-canvas.md`. Later tiers still open: album/song/artist cards, download export, refresh reconciliation.
@@ -56,7 +62,7 @@ The ordered plan lives in **`docs/Planning/roadmap.md`** — the standing roadma
 - **AI / dodgy-artist cross-check** — compile community-made AI-artist lists (later maybe release-cadence heuristics), cross-check the library, flag candidates for moral removal.
 
 ## Version engine (verification, not auto-edit) — an Audit sub-section
-Lives under the **Audit** page (`/audit`), not its own nav entry.
+Lives under the **Audit** page (`/audit`, whose stub was removed in AE1 until it is built), not its own nav entry.
 - Detect adds via `added_at`; propose a **minor bump** based on day boundaries or an N-hour gap between adds. Propose the playlist rename. Track the major-version lifecycle (new playlist = new major; minor/patch = rename of the active playlist). Verification-only for now; automate later if reliable.
 
 ## Organization
