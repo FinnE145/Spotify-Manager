@@ -348,6 +348,20 @@ def test_a_pull_records_who_owns_each_playlist_and_whether_it_is_collaborative(c
     assert rows["shared"] == ("someone-else", 1)
 
 
+def test_a_pull_fills_the_owner_of_a_playlist_stored_before_it_was_recorded(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §4.1 / §10 -- every playlist already stored
+    # at deploy has no owner until the first Refresh after it, which reaches it
+    # through the upsert's UPDATE branch, not its INSERT.
+    builders.make_playlist(conn, "theirs", name="Theirs", owner_id=None, collaborative=None)
+    conn.commit()
+    fake_spotify.add_playlist("theirs", "Theirs", owner_id="someone-else", collaborative=True)
+
+    snapshot._run_pull(force_all=False)
+
+    row = conn.execute("SELECT owner_id, collaborative FROM snapshot WHERE playlist_id = 'theirs'").fetchone()
+    assert (row["owner_id"], row["collaborative"]) == ("someone-else", 1)
+
+
 def test_a_pull_never_writes_to_the_spotify_library(conn, library):
     """`snapshot.py` is read-only with respect to Spotify. The fake's only
     write method is `playlist_replace_items`, so an empty write log is the

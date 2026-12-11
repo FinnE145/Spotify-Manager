@@ -882,13 +882,16 @@ def test_the_score_buttons_preview_what_the_job_would_queue(conn):
     # albums, request estimate and queued-uri count either way.
     _score_library(conn)
 
-    rows = {r["songs"]: r for r in backfill.previews_songs(conn, 0, counts=(1, 2))}
+    rows = {r["songs"]: r for r in backfill.previews_songs(conn, 99, counts=(1, 2))}
 
     for n in (1, 2):
         expected = backfill.work_list_songs(conn, n)
         assert rows[n]["album_count"] == len(expected["albums"])
         assert rows[n]["requests_estimate"] == expected["requests_estimate"]
         assert rows[n]["queued_uris"] == expected["queued_uris"]
+        # small-fixes-T.md §2.3: the round-trip figure is for the queue as it
+        # would stand after this Add, so it includes what the button queues.
+        assert rows[n]["roundtrip_estimate"] == roundtrip.requests_estimate(99 + expected["queued_uris"])
     assert rows[1]["requests_estimate"] == 2  # two unfetched one-page albums
     assert rows[1]["queued_uris"] == 2        # total_tracks = tracks + 1, per album
 
@@ -933,6 +936,9 @@ def test_the_start_endpoint_offers_one_kind_of_button_per_switch(client, conn, f
     assert client.post("/api/backfill/start", json={"generations": 2}).status_code == 400
     assert client.post("/api/backfill/start", json={"songs": 7}).status_code == 400
     assert client.post("/api/backfill/start", json={"songs": 50}).status_code == 200
+    # The job that ran is the score button's, and its status says which (§6).
+    status = backfill.get_status()
+    assert (status["songs"], status["generations"]) == (50, None)
 
 
 def test_the_backfill_box_shows_the_buttons_of_the_current_switch(client, conn):

@@ -1347,6 +1347,62 @@ def test_an_answer_with_no_id_is_a_failure_not_a_saved_blank(conn, fake_spotify,
     assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == before
 
 
+def test_an_answer_whose_id_is_not_a_playlist_id_is_a_failure(conn, fake_spotify, monkeypatch):
+    # source: everyone-settings-AE1.md §7.1 -- nothing is saved unless Spotify
+    # returned a playlist id; a string that is not one (a URI, say) is refused
+    # like a missing one, since the setting holds bare 22-character ids only.
+    monkeypatch.setattr(
+        fake_spotify, "current_user_playlist_create",
+        lambda *a, **k: {"id": "spotify:playlist:0123456789abcdefABCDEF"},
+    )
+    before = db.get_meta(conn, roundtrip.LOADER_META_KEY)
+
+    with pytest.raises(roundtrip.CreateLoaderError):
+        roundtrip.create_loader(conn)
+
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == before
+
+
+def test_a_failure_that_is_not_spotifys_answer_is_still_a_create_error(conn, fake_spotify, monkeypatch):
+    # source: everyone-settings-AE1.md §7.1 -- "a failure shows on the card ...
+    # never silently": a dropped connection has no status, and is still refused
+    # as a CreateLoaderError the route turns into a message, never a 500.
+    def drop(*a, **k):
+        raise ConnectionError("reset")
+
+    monkeypatch.setattr(fake_spotify, "current_user_playlist_create", drop)
+    before = db.get_meta(conn, roundtrip.LOADER_META_KEY)
+
+    with pytest.raises(roundtrip.CreateLoaderError) as caught:
+        roundtrip.create_loader(conn)
+
+    assert caught.value.status is None
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == before
+    monkeypatch.setattr(roundtrip, "get_spotify_client", lambda account_id=None: None)
+    with pytest.raises(roundtrip.CreateLoaderError):
+        roundtrip.create_loader(conn)
+
+
+def test_without_a_spotify_connection_there_is_no_button_and_nothing_is_created(
+    client, conn, fake_spotify, spotify_app, monkeypatch
+):
+    # source: everyone-settings-AE1.md §7.1 -- the button shows "when the
+    # account has a Spotify connection"; a post without one says so and makes
+    # no request.
+    import app as app_module
+
+    conn.execute("UPDATE spotify_app SET token_enc = NULL")
+    conn.commit()
+    assert "Create it for me" not in client.get("/settings").get_data(as_text=True)
+
+    for module in (app_module, roundtrip):
+        monkeypatch.setattr(module, "get_spotify_client", lambda account_id=None: None)
+    text = client.post("/settings/playlist/create", follow_redirects=True).get_data(as_text=True)
+
+    assert "Connect to Spotify first." in text
+    assert fake_spotify.created == []
+
+
 def test_creating_replaces_a_setting_already_there_without_touching_the_old_playlist(conn, fake_spotify):
     # source: everyone-settings-AE1.md §7.1 -- "creating replaces the setting and
     # never touches the old playlist".
@@ -1363,16 +1419,19 @@ def test_creating_replaces_a_setting_already_there_without_touching_the_old_play
 def test_the_settings_button_creates_saves_and_reports(client, conn, fake_spotify, spotify_app):
     # source: everyone-settings-AE1.md §7.1 -- one click makes the playlist, saves
     # its id and re-renders the card; a failure shows Spotify's status.
-    import spotify_client
-
     conn.execute("UPDATE spotify_app SET token_enc = 'x'")
     conn.commit()
     assert "Create it for me" in client.get("/settings").get_data(as_text=True)
+    # The spotify_app fixture already sets a round-trip playlist, so "an id is
+    # saved and shown" would pass with the old one: it has to be the new one.
+    before = db.get_meta(conn, roundtrip.LOADER_META_KEY)
 
     ok = client.post("/settings/playlist/create", follow_redirects=True)
     assert "Round-trip playlist created and saved." in ok.get_data(as_text=True)
     saved = db.get_meta(conn, roundtrip.LOADER_META_KEY)
-    assert saved and saved in ok.get_data(as_text=True)
+    assert saved != before
+    assert saved == fake_spotify.playlists[-1]["id"]
+    assert saved in ok.get_data(as_text=True)
 
     fake_spotify.fail("current_user_playlist_create", fakes.SpotifyException(403, -1, "no", headers={}))
     bad = client.post("/settings/playlist/create", follow_redirects=True)

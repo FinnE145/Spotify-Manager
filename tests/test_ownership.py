@@ -177,12 +177,26 @@ def test_history_import_coverage_counts_in_your_library_through_the_switch(conn)
     conn.commit()
 
     off = history_import.coverage_counts(conn)
-    assert (off["in_library_uris"], off["library_tracks_total"]) == (1, 4)
+    assert (off["in_library_uris"], off["in_library_plays"], off["library_tracks_total"]) == (1, 1, 4)
 
     db.set_count_others(conn, True)
     conn.commit()
     on = history_import.coverage_counts(conn)
-    assert (on["in_library_uris"], on["library_tracks_total"]) == (2, 5)
+    assert (on["in_library_uris"], on["in_library_plays"], on["library_tracks_total"]) == (2, 2, 5)
+
+
+def test_history_import_never_played_counts_only_counted_library_tracks(conn):
+    # source: everyone-settings-AE1.md §4.2 -- "in your library" counts. Only
+    # t-mine is played, so t-theirs is an unplayed track that is not yours with
+    # the switch off: 3 unplayed (shared, unknown, liked), and 4 with it on.
+    library(conn)
+    builders.make_play(conn, "t-mine")
+    conn.commit()
+
+    assert history_import.coverage_counts(conn)["tracks_never_played"] == 3
+    db.set_count_others(conn, True)
+    conn.commit()
+    assert history_import.coverage_counts(conn)["tracks_never_played"] == 4
 
 
 def test_the_round_trips_resolved_count_treats_someone_elses_playlist_as_not_yours(conn):
@@ -211,6 +225,7 @@ def test_the_v1_playlists_section_and_memberships_metric_follow_the_switch(clien
 
     half = client.get("/api/v1/tracks/t-half").get_json()
     assert half["playlists"] == []
+    assert half["memberships"] == []
     listing = client.get("/api/v1/tracks?sort=-memberships&per_page=4").get_json()
     # half•alive is held only by someone else's playlist: 0 with the switch off.
     assert {i["name"]: i["metrics"]["memberships"] for i in listing["items"]}["Aardvark"] == 1
@@ -220,7 +235,9 @@ def test_the_v1_playlists_section_and_memberships_metric_follow_the_switch(clien
 
     db.set_count_others(conn, True)
     conn.commit()
-    assert [p["id"] for p in client.get("/api/v1/tracks/t-half").get_json()["playlists"]] == ["theirs"]
+    half_on = client.get("/api/v1/tracks/t-half").get_json()
+    assert [p["id"] for p in half_on["playlists"]] == ["theirs"]
+    assert [m["playlist"]["id"] for m in half_on["memberships"]] == ["theirs"]
     on = client.get("/api/v1/tracks?sort=-memberships&per_page=4").get_json()
     assert {i["name"]: i["metrics"]["memberships"] for i in on["items"]}["half•alive"] == 1
 
@@ -285,3 +302,77 @@ def test_detection_live_counts_follow_the_switch(conn):
     db.set_count_others(conn, True)
     conn.commit()
     assert canonical_detect._fetch_tracks(conn)["t-theirs"]["live_count"] == 1
+
+
+def test_the_finer_tiers_own_inputs_ignore_a_playlist_that_does_not_count(conn):
+    # source: everyone-settings-AE1.md §4.2 -- scoring's memberships input, which
+    # the recording/release/track own score reads separately from the version's
+    # (scoring-H.md §6). The same t-theirs as above: off, no membership and
+    # exposure from its play; on, one membership and 200 days of exposure.
+    library(conn)
+    builders.make_group(conn, ["t-theirs"])
+    conn.execute("UPDATE membership SET added_at = ? WHERE playlist_id = 'theirs'", (builders.days_ago(200),))
+    builders.make_play(conn, "t-theirs", ts=builders.days_ago(1))
+    conn.commit()
+    now = scoring.datetime.now(scoring.timezone.utc)
+
+    off = scoring._fetch_own_inputs(conn, "track", False, now, [])["t-theirs"]
+    db.set_count_others(conn, True)
+    conn.commit()
+    on = scoring._fetch_own_inputs(conn, "track", False, now, [])["t-theirs"]
+
+    assert (off["M"], on["M"]) == (0, 1)
+    assert on["R"] < off["R"]
+
+
+def test_an_account_file_from_before_ae1_gains_the_ownership_columns_and_keeps_its_rows():
+    # source: everyone-settings-AE1.md §10 -- additive schema only: an existing
+    # account file (schema version 2, no owner_id/collaborative) gains both
+    # columns on its next connection, its playlists kept with the owner unknown,
+    # which counts as the account's own (§4.1).
+    import sqlite3
+    from contextlib import closing
+
+    account = conftest.TEST_ACCOUNT_ID + 6
+    db.connect(account).close()
+    with closing(sqlite3.connect(db.account_path(account))) as raw:
+        # The version-2 shape: snapshot as it was, without the two columns.
+        # (DROP COLUMN refuses this table: it trips on the comment after the last column.)
+        kept = [r[1] for r in raw.execute("PRAGMA table_info(snapshot)") if r[1] not in ("owner_id", "collaborative")]
+        raw.execute(f"CREATE TABLE snapshot_v2 AS SELECT {', '.join(kept)} FROM snapshot")
+        raw.execute("DROP TABLE snapshot")
+        raw.execute("ALTER TABLE snapshot_v2 RENAME TO snapshot")
+        raw.execute("INSERT INTO snapshot (playlist_id, name) VALUES ('old', 'Old')")
+        raw.execute("PRAGMA user_version = 2")
+        raw.commit()
+
+    with closing(db.connect(account)) as migrated:
+        columns = {r[1] for r in migrated.execute("PRAGMA table_info(snapshot)")}
+        assert {"owner_id", "collaborative"} <= columns
+        row = migrated.execute("SELECT owner_id, collaborative FROM snapshot WHERE playlist_id = 'old'").fetchone()
+        assert (row["owner_id"], row["collaborative"]) == (None, None)
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == db.ACCOUNT_SCHEMA_VERSION
+
+
+def test_the_representative_tie_break_reads_counted_added_dates(conn):
+    # source: everyone-settings-AE1.md §4.2 -- the representative election's
+    # oldest-added tie-break says "in the library since". Two unscored tracks in
+    # one song: t-old has been in my playlist 30 days, t-new 20 days but someone
+    # else's playlist for 300. Off, t-old is the oldest counted; on, t-new. The
+    # ids sort t-new first, so the last tie-break alone would also say t-new.
+    conn.execute("INSERT OR REPLACE INTO spotify_app (id, client_id, spotify_user_id) VALUES (1, 'c', 'me')")
+    builders.make_playlist(conn, "mine", owner_id="me", collaborative=0)
+    builders.make_playlist(conn, "theirs", owner_id="someone", collaborative=0)
+    song = builders.make_group(conn, ["t-old", "t-new"])["song"]
+    builders.make_membership(conn, "mine", "t-old", added_at=builders.days_ago(30))
+    builders.make_membership(conn, "mine", "t-new", position=1, added_at=builders.days_ago(20))
+    builders.make_membership(conn, "theirs", "t-new", added_at=builders.days_ago(300))
+    conn.commit()
+    import resources
+
+    assert canonical.representative(conn, song) == "t-old"
+    assert resources.group_representatives(conn, "song", [song]) == {song: "t-old"}
+    db.set_count_others(conn, True)
+    conn.commit()
+    assert canonical.representative(conn, song) == "t-new"
+    assert resources.group_representatives(conn, "song", [song]) == {song: "t-new"}

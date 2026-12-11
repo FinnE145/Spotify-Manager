@@ -1060,6 +1060,14 @@ def test_set_settings_refuses_an_empty_or_overlong_pattern_and_writes_nothing(co
     assert generations.current_pattern(conn) == "v#.#.#"
 
 
+def test_set_settings_keeps_a_pattern_of_exactly_one_hundred_characters(conn):
+    # source: everyone-settings-AE1.md §3.2 -- refused only when *longer* than
+    # 100 characters.
+    generations.set_settings(conn, pattern="x" * 100)
+
+    assert generations.current_pattern(conn) == "x" * 100
+
+
 def test_set_settings_defaults_and_roundtrip(conn):
     # source: everyone-settings-AE1.md §3.1 -- generations on, suggestions on,
     # pattern v#.#.# until changed; absent keys are the defaults.
@@ -1150,6 +1158,28 @@ def test_add_generation_later_than_all_is_appended(conn):
 
     assert generations.add_generation(conn, "p-dec") == 4
     assert _order(conn) == ["p-jan", "p-jun", "p-sep", "p-dec"]
+
+
+def test_add_generation_lands_before_the_first_of_several_later_ones(conn):
+    # source: everyone-settings-AE1.md §3.3 -- placed by start date, every later
+    # ordinal shifting up one. March is earlier than two existing generations
+    # (June and September), so it takes June's place, not September's.
+    _chain(conn)
+    builders.make_playlist(conn, "p-mar", name="Spring")
+    builders.make_membership(conn, "p-mar", "t-mar", added_at="2026-03-01T00:00:00Z")
+
+    assert generations.add_generation(conn, "p-mar") == 2
+    assert _order(conn) == ["p-jan", "p-mar", "p-jun", "p-sep"]
+
+
+def test_move_generation_refuses_a_step_other_than_one(conn):
+    # source: everyone-settings-AE1.md §3.3 -- reorder moves one place up or
+    # down; a two-place step is not a reorder this offers.
+    _chain(conn)
+
+    with pytest.raises(ValueError):
+        generations.move_generation(conn, "p-jan", 2)
+    assert _order(conn) == ["p-jan", "p-jun", "p-sep"]
 
 
 def test_add_generation_that_is_already_one_changes_nothing(conn):

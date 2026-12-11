@@ -342,12 +342,13 @@ class FakeSpotify:
         return {"snapshot_id": f"snap-{len(self.replacements)}"}
 
     def current_user_playlist_create(self, name, public=True, collaborative=False, description=""):
-        """`POST /me/playlists`. Answers with the full playlist object Spotify's
-        reference documents for it (id, name, public, collaborative, owner, an
-        empty items list), and registers the playlist as the current user's so a
-        later listing and a guard read both find it. Shaped from the reference
-        (Feb 2026 migration guide); Verify's one real creation compares it with
-        what Spotify actually sent (everyone-settings-AE1.md §7.3)."""
+        """`POST /me/playlists`. Answers with the object Spotify sent for the one real
+        creation (2026-12-11, everyone-settings-AE1.md §7.3, recorded in
+        docs/spotify_constraints.md): the playlist with its items as an empty
+        page under `items` (no `tracks` key), no images, the description as sent
+        (an empty string, not null) and an owner whose display_name is null.
+        Registers the playlist as the current user's, so a later listing and a
+        guard read both find it."""
         self._record(
             "current_user_playlist_create", name,
             public=public, collaborative=collaborative, description=description,
@@ -356,10 +357,34 @@ class FakeSpotify:
                              "description": description})
         playlist_id = f"newpl{len(self.created):017d}"
         self.add_playlist(playlist_id, name=name, owner_id=self.user["id"], collaborative=collaborative)
-        created = dict(self.playlists[-1])
-        created["public"] = public
-        created["description"] = description or None
-        return created
+        owner_id = self.user["id"]
+        return {
+            "collaborative": collaborative,
+            "description": description,
+            "external_urls": {"spotify": f"https://open.spotify.com/playlist/{playlist_id}"},
+            "followers": {"href": None, "total": 0},
+            "href": f"https://api.spotify.com/v1/playlists/{playlist_id}",
+            "id": playlist_id,
+            "images": [],
+            "items": {
+                "href": f"https://api.spotify.com/v1/playlists/{playlist_id}/items",
+                "items": [], "limit": 100, "next": None, "offset": 0, "previous": None, "total": 0,
+            },
+            "name": name,
+            "owner": {
+                "display_name": None,
+                "external_urls": {"spotify": f"https://open.spotify.com/user/{owner_id}"},
+                "href": f"https://api.spotify.com/v1/users/{owner_id}",
+                "id": owner_id,
+                "type": "user",
+                "uri": f"spotify:user:{owner_id}",
+            },
+            "primary_color": None,
+            "public": public,
+            "snapshot_id": f"snap-{playlist_id}",
+            "type": "playlist",
+            "uri": f"spotify:playlist:{playlist_id}",
+        }
 
     def track(self, track_id):
         self._record("track", track_id)
