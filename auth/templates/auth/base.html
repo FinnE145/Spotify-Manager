@@ -15,15 +15,18 @@
 <link rel="stylesheet" href="/static/css/vendor/bootstrap.min.css">
 <link rel="stylesheet" href="/static/css/vendor/bootstrap-icons.css">
 <link rel="stylesheet" href="/static/css/style.css">
-{% set signed_in = auth_principal is defined and auth_principal and auth_principal.kind == 'user' %}
-{% if signed_in %}
+{# Not `signed_in`: a top-level set here is visible in every page's blocks, and the dev
+   sign-in page has its own `signed_in`, which this one silently replaced (always false for
+   the dev sign-in, so its Sign out button never showed). #}
+{% set shell_navbar = auth_principal is defined and auth_principal and auth_principal.kind == 'user' %}
+{% if shell_navbar %}
 <script defer src="/static/js/vendor/bootstrap.bundle.min.js"></script>
 <script src="/static/js/theme.js"></script>
 {% endif %}
 {% block head %}{% endblock %}
 </head>
 <body>
-{% if signed_in %}{% set navbar_search = false %}{% include "_navbar.html" %}{% endif %}
+{% if shell_navbar %}{% set navbar_search = false %}{% include "_navbar.html" %}{% endif %}
 <main class="container py-4 py-md-5">
 <div class="row justify-content-center">
 <div class="{% block col %}col-12 col-sm-10 col-md-8 col-lg-6 col-xl-5{% endblock %}">

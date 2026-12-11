@@ -571,7 +571,8 @@ def test_the_account_menu_signs_out_the_current_sign_in(client, conn):
 
 def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
     # source: accounts-AB1.md §4.6 -- "With the dev sign-in (dev checkout only) the
-    # icon shows a plain dev label instead, since /account refuses it."
+    # icon shows a plain dev label instead, since /account refuses it."; owner at AE1
+    # verify, 2026-12-11 -- the label links to the dev sign-in page, where it signs out
     from conftest import _browser
 
     dev = _browser(app)
@@ -580,7 +581,7 @@ def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
 
     page = dev.get("/dev").get_data(as_text=True)
 
-    assert '<span class="nav-icon">dev</span>' in page
+    assert '<a class="nav-icon" href="/dev-login" title="Dev sign-in">dev</a>' in page
     assert 'href="/account"' not in page
     assert "/revoke" not in page
 

@@ -46,7 +46,8 @@
               <button type="submit" class="dropdown-item">Sign out</button></form></li>
           </ul>
           {% else %}
-          <span class="nav-icon">dev</span>
+          {# A link to the dev sign-in's own page, which is where it signs out. #}
+          <a class="nav-icon" href="/dev-login" title="Dev sign-in">dev</a>
           {% endif %}
         </div>
         {% endif %}

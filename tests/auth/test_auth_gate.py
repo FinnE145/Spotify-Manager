@@ -85,6 +85,26 @@ def test_the_dev_sign_in_is_dev_only(prod_client, dev_client, tmp_path):
     assert dev_client.get("/api/things").get_json() == {"kind": "dev", "account": None}
 
 
+def test_the_dev_sign_in_page_offers_sign_out_while_signed_in_and_links_to_the_sign_in_page(
+    dev_client, tmp_path
+):
+    # source: login-O "Principals" -- the dev page shows a signed-in dev sign-in its sign-out;
+    # owner at AE1 verify, 2026-12-11 -- it was always drawn signed out (auth/base.html's own
+    # `signed_in` shadowed the page's), and it links to the regular sign-in page
+    secret = open(tmp_path / "dev" / "login-secret").read().strip()
+    signed_out = dev_client.get("/dev-login").get_data(as_text=True)
+    assert 'value="signout"' not in signed_out and 'name="secret"' in signed_out
+    assert 'href="/login"' in signed_out
+
+    dev_client.post("/dev-login", data={"secret": secret})
+    signed_in = dev_client.get("/dev-login").get_data(as_text=True)
+    assert 'value="signout"' in signed_in and 'name="secret"' not in signed_in
+
+    dev_client.post("/dev-login", data={"action": "signout"})
+    assert dev_client.get("/api/things").status_code == 401
+    assert 'name="secret"' in dev_client.get("/dev-login").get_data(as_text=True)
+
+
 def test_the_dev_principal_never_reaches_an_account_page(dev_client, tmp_path):
     # source: login-O "The gate after O" -- account pages need an account's own sign-in; dev gets 403
     secret = open(tmp_path / "dev" / "login-secret").read().strip()
