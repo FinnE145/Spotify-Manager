@@ -43,6 +43,7 @@
   {{ play_stats(stats) }}
   <div>{{ played_from_stats(context_stats) }}</div>
 
+  {% if generations_on %}
   <hr>
 
   <h2>Generations</h2>
@@ -52,6 +53,7 @@
   </div>
   {% else %}
   <p class="empty">Never present in a generation.</p>
+  {% endif %}
   {% endif %}
 
   <hr>

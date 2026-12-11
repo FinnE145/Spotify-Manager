@@ -7,7 +7,12 @@ route, nothing more. No chaining into the round-trip or auto-group.
 Nothing here is checkpointed (§4.2): "settled" and "handled" are derived
 fresh from track/wanted_uri/generation_presence every time, so clearing the
 backfill queue is a free, complete undo, and re-clicking a button after a
-partial run simply picks up wherever it left off."""
+partial run simply picks up wherever it left off.
+
+Since AE1 (docs/specs/everyone-settings-AE1.md §6) an account with generations
+off gets two other buttons, scoped by score: the albums of its top 50 or top 200
+songs. Both modes go through the same `_derive`-shaped arithmetic, so what a
+button promises and what the job queues cannot disagree in either."""
 
 import json
 from collections import defaultdict
@@ -19,6 +24,7 @@ import entities
 import generations
 import jobs
 import roundtrip
+import scoring
 from jobs import RateLimited
 from spotify_client import get_spotify_client
 
@@ -26,6 +32,7 @@ _status = jobs.AccountStatus(
     "backfill",
     phase=None,  # "working" | "done" | "stopped" | "error"
     generations=None,  # which button was clicked (2 or 7); survives into the terminal state
+    songs=None,  # ... or, with generations off, which score button (50 or 200)
     ordinals=None,  # the ordinals actually chosen, for display
     albums_total=0,
     albums_done=0,
@@ -46,8 +53,15 @@ def get_status():
     return status
 
 
-def start(n_generations):
-    return jobs.try_start("backfill", _run, n_generations)
+# The score buttons' sizes, with generations off (spec §6, D9). Module constants:
+# their request cost is measured at Verify and may be revisited.
+TOP_SONG_COUNTS = (50, 200)
+
+
+def start(n_generations=None, n_songs=None):
+    """Starts the job for one button: `n_generations` (generations on) or
+    `n_songs` (off). Exactly one is given."""
+    return jobs.try_start("backfill", _run, n_generations, n_songs)
 
 
 # -- The derived model (§4.2) -------------------------------------------
@@ -165,7 +179,12 @@ def _derive(conn, n_generations, settled, unhandled):
     from one pass over them (§4.6) -- the two differ only in how many
     ordinals they take."""
     chosen = unhandled[:n_generations]
-    album_ids = _albums_for_ordinals(conn, chosen)
+    return _derive_albums(conn, _albums_for_ordinals(conn, chosen), settled, chosen)
+
+
+def _derive_albums(conn, album_ids, settled, chosen=()):
+    """The part both modes share: from the albums a button reaches, the
+    unsettled ones, what queuing them would add and what fetching them costs."""
     unsettled = sorted(a for a in album_ids if settled.get(a, 1) > 0)
     # T2 (docs/specs/small-fixes-T.md §2.2): exactly how many URIs an Add
     # would queue, free arithmetic off the missing map above.
@@ -196,6 +215,52 @@ def work_list(conn, n_generations):
     _refresh(conn)
     settled = _settled_map(conn)
     return _derive(conn, n_generations, settled, _unhandled_ordinals_desc(conn, settled))
+
+
+def _top_songs_albums(conn, n):
+    """Every album any track of the account's top `n` songs is on (spec §6): songs
+    ranked by all-time score aggregated at query time, an id tie-break so equal
+    scores cannot reorder between the preview and the run."""
+    song_ids = [r[0] for r in conn.execute("SELECT DISTINCT song_id FROM track_group WHERE song_id IS NOT NULL")]
+    scores = scoring.song_scores(conn, song_ids)
+    top = sorted(song_ids, key=lambda sid: (-scores.get(sid, {}).get("all_time", 0.0), sid))[:n]
+    if not top:
+        return set()
+    placeholders = ",".join("?" for _ in top)
+    return {
+        r[0]
+        for r in conn.execute(
+            f"SELECT DISTINCT t.album_id FROM track_group tg JOIN track t ON t.track_id = tg.track_id "
+            f"WHERE tg.song_id IN ({placeholders}) AND t.album_id IS NOT NULL",
+            top,
+        )
+    }
+
+
+def work_list_songs(conn, n_songs):
+    """work_list's counterpart for the score buttons; `ordinals` is empty."""
+    _refresh(conn)
+    return _derive_albums(conn, _top_songs_albums(conn, n_songs), _settled_map(conn))
+
+
+def previews_songs(conn, remaining_uris, counts=TOP_SONG_COUNTS):
+    """previews() for the score buttons: one row per button, `songs` in place of
+    `generations`, no range label."""
+    _refresh(conn)
+    settled = _settled_map(conn)
+    rows = []
+    for n in counts:
+        wl = _derive_albums(conn, _top_songs_albums(conn, n), settled)
+        rows.append(
+            {
+                "songs": n,
+                "album_count": len(wl["albums"]),
+                "requests_estimate": wl["requests_estimate"],
+                "queued_uris": wl["queued_uris"],
+                "roundtrip_estimate": roundtrip.requests_estimate(remaining_uris + wl["queued_uris"]),
+            }
+        )
+    return rows
 
 
 def previews(conn, remaining_uris, counts=(7, 2)):
@@ -252,21 +317,28 @@ def _fetch_full_tracklist(conn, sp, album_id):
     )
 
 
-def _run(n_generations):
+def _run(n_generations=None, n_songs=None):
     account_id = api_log.current_account()
     conn = db.connect(account_id)
     sp = get_spotify_client(account_id)
     try:
-        _status.reset(phase="working", started_at=jobs.now_iso(), generations=n_generations)
+        _status.reset(
+            phase="working", started_at=jobs.now_iso(), generations=n_generations, songs=n_songs
+        )
         if sp is None:
             raise RuntimeError("not_authenticated")
 
-        wl = work_list(conn, n_generations)
+        if n_songs is not None:
+            wl = work_list_songs(conn, n_songs)
+            scope = f"the top {n_songs} songs"
+        else:
+            wl = work_list(conn, n_generations)
+            scope = f"generations {_format_ordinal_range(wl['ordinals']) or 'none'}"
         albums = wl["albums"]
         _status.set(albums_total=len(albums), ordinals=wl["ordinals"])
         _status.log(
-            f"Backfill started — {len(albums)} album(s) across generations "
-            f"{_format_ordinal_range(wl['ordinals']) or 'none'}, ~{wl['requests_estimate']} requests."
+            f"Backfill started — {len(albums)} album(s) across {scope}, "
+            f"~{wl['requests_estimate']} requests."
         )
 
         stopped = False

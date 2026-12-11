@@ -162,8 +162,8 @@ def test_a_cross_site_form_post_is_refused_and_confirms_nothing(client, confirms
     # source: accounts-AB1.md §4.4 -- the gate answers 403 for a page's form
     # post too (JSON: the gate has no error page), and the generation is never confirmed.
     resp = client.post(
-        "/dev/generations/confirm",
-        data={"playlist_id": "p1", "decision": "yes", "return_to": "dev_generations"},
+        "/generations/confirm",
+        data={"playlist_id": "p1", "decision": "yes", "return_to": "generations_page"},
         headers={"Origin": "https://evil.example"},
     )
 
@@ -175,13 +175,13 @@ def test_a_same_origin_form_post_still_confirms(client, confirms):
     # source: accounts-AB1.md §4.4 -- the plain HTML form POST from Symr's own
     # page must keep working.
     resp = client.post(
-        "/dev/generations/confirm",
-        data={"playlist_id": "p1", "decision": "yes", "return_to": "dev_generations"},
+        "/generations/confirm",
+        data={"playlist_id": "p1", "decision": "yes", "return_to": "generations_page"},
         headers={"Origin": ORIGIN},
     )
 
     assert resp.status_code == 302
-    assert resp.headers["Location"].endswith("/dev/generations")
+    assert resp.headers["Location"].endswith("/generations")
     assert confirms == ["p1"]
 
 

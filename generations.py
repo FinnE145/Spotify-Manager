@@ -9,19 +9,105 @@ snapshot.generation_declined -- callers commit those.
 
 Nothing here is materialized: tenure keys on version_id, which changes every
 time a group is reviewed in the canonical queue, so this is all derived at
-query time."""
+query time.
 
-import re
+Since AE1 (docs/specs/everyone-settings-AE1.md §3) generations are a per-account
+choice: three settings (whether generations exist for the account, whether new
+playlists are suggested, and the name pattern the suggestion uses), generations
+picked by hand, and an ordinal that is a generation's *position* ordered by
+start date. This module is the one writer of those settings and of the
+`generation` table. It never recomputes scores (scoring imports this module, so
+the return edge would be a cycle): a caller that changes a generation or the
+switch commits and then calls scoring.recompute, as app.py's routes do."""
+
 from collections import defaultdict
 from datetime import datetime
 
+import db
 import jobs
 
 TIER_COLUMN = {"version": "version_id", "song": "song_id"}
 
-# Only the modern vXX.Y.Z scheme -- every future generation uses it, and the
-# historical naming schemes are handled by scripts/seed_generations.py.
-_GENERATION_NAME_RE = re.compile(r"^v(\d+)\.\d+\.\d+$")
+# The settings live in the account's own `meta`; an absent key is the default,
+# so nothing needs a migration or a row per account.
+SETTING_ENABLED = "generations_enabled"
+SETTING_SUGGEST = "generation_suggest"
+SETTING_PATTERN = "generation_pattern"
+DEFAULT_PATTERN = "v#.#.#"
+MAX_PATTERN_LENGTH = 100
+
+
+def enabled(conn):
+    """Whether this account has generations at all (D2: on until switched off)."""
+    return db.get_meta(conn, SETTING_ENABLED) != "0"
+
+
+def suggesting(conn):
+    """Whether a pull's new playlists are checked against the pattern."""
+    return db.get_meta(conn, SETTING_SUGGEST) != "0"
+
+
+def current_pattern(conn):
+    return db.get_meta(conn, SETTING_PATTERN) or DEFAULT_PATTERN
+
+
+def check_pattern(text):
+    """The pattern as it would be stored, or ValueError saying why not. Trimmed;
+    empty and over-long are refused (spec §3.2)."""
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("The pattern is empty.")
+    if len(text) > MAX_PATTERN_LENGTH:
+        raise ValueError(f"The pattern is longer than {MAX_PATTERN_LENGTH} characters.")
+    return text
+
+
+def matches(pat, name):
+    """Whether the whole of `name` fits `pat`, ignoring case: `*` any run of
+    characters (none included), `#` one or more digits, `?` exactly one
+    character, everything else itself (spec §3.2, D17).
+
+    **Not a regular expression.** The spec said to compile to one with
+    everything else escaped; a table walk gives the same answers and cannot
+    backtrack catastrophically, which fifty `*`s in a hundred-character pattern
+    would make a `re` do on a playlist name that almost fits. The user's text
+    never reaches `re` at all."""
+    pat, name = pat.lower(), name.lower()
+    # ok[j]: the pattern so far matches name[:j].
+    ok = [True] + [False] * len(name)
+    for ch in pat:
+        new = [False] * (len(name) + 1)
+        if ch == "*":
+            new[0] = ok[0]
+        for j in range(1, len(name) + 1):
+            c = name[j - 1]
+            if ch == "*":
+                new[j] = ok[j] or new[j - 1]
+            elif ch == "#":
+                new[j] = c in "0123456789" and (ok[j - 1] or new[j - 1])
+            elif ch == "?":
+                new[j] = ok[j - 1]
+            else:
+                new[j] = c == ch and ok[j - 1]
+        ok = new
+    return ok[len(name)]
+
+
+def set_settings(conn, on=None, suggest=None, pattern=None):
+    """The one writer of the three settings; `None` leaves one alone. Raises
+    ValueError for a pattern check_pattern refuses, before anything is written.
+    Returns True when the switch changed, which is a scoring input, so the
+    caller commits and recomputes. Caller commits."""
+    stored = check_pattern(pattern) if pattern is not None else None
+    changed = False
+    if on is not None:
+        changed = enabled(conn) != bool(on)
+        db.set_meta(conn, SETTING_ENABLED, "1" if on else "0")
+    if suggest is not None:
+        db.set_meta(conn, SETTING_SUGGEST, "1" if suggest else "0")
+    if stored is not None:
+        db.set_meta(conn, SETTING_PATTERN, stored)
+    return changed
 
 
 def _tier_column(tier):
@@ -33,7 +119,9 @@ def _tier_column(tier):
 
 def generation_spans(conn):
     """Ordered per-generation rows with the tiled span: started_at is the
-    earliest live added_at in the generation's own playlist, ended_at is the
+    earliest added_at in the generation's own playlist, **removed rows
+    included** (AE1, owner's call: an unfollowed playlist's memberships are all
+    ended, and a generation is the history of its playlist), ended_at is the
     next generation's started_at (None for the active one, whose span is
     still open). Tier-independent -- used directly by callers that just need
     the ordinal/name list (e.g. the tenure strip), and internally by
@@ -42,7 +130,7 @@ def generation_spans(conn):
         """
         SELECT g.ordinal, g.playlist_id, s.name, s.image_url,
                (SELECT MIN(m.added_at) FROM membership m
-                WHERE m.playlist_id = g.playlist_id AND m.removed_at IS NULL) AS started_at
+                WHERE m.playlist_id = g.playlist_id) AS started_at
         FROM generation g
         JOIN snapshot s ON s.playlist_id = g.playlist_id
         ORDER BY g.ordinal
@@ -238,44 +326,127 @@ def generation_view(conn, ordinal, tier, track_ids):
     }
 
 
+def start_date(conn, playlist_id):
+    """When a playlist's history begins: its earliest added_at, removed rows
+    included, or None for a playlist that never held a dated track."""
+    return conn.execute(
+        "SELECT MIN(added_at) FROM membership WHERE playlist_id = ?", (playlist_id,)
+    ).fetchone()[0]
+
+
+def _by_start(rows):
+    """Oldest start first, a playlist with none last, name as the tie-break so
+    the order never depends on row order."""
+    return sorted(rows, key=lambda r: (r["started_at"] is None, r["started_at"] or "", r["name"]))
+
+
+def addable_playlists(conn):
+    """Every playlist of the account that is not a generation, unfollowed ones
+    included (§3.5), each with its start date; newest start first, undated last."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT s.playlist_id, s.name, s.unfollowed_at,
+                   (SELECT MIN(m.added_at) FROM membership m WHERE m.playlist_id = s.playlist_id) AS started_at
+            FROM snapshot s
+            WHERE s.playlist_id NOT IN (SELECT playlist_id FROM generation)
+            """
+        )
+    ]
+    dated = sorted((r for r in rows if r["started_at"] is not None), key=lambda r: (r["started_at"], r["name"]), reverse=True)
+    return dated + sorted((r for r in rows if r["started_at"] is None), key=lambda r: r["name"])
+
+
 def pending_new_generation(conn):
-    """The lowest-major vX.Y.Z playlist that looks like an undeclared new
-    generation, or None. Only one is ever surfaced at a time; if several
-    exist, the rest come up in turn as each is resolved."""
-    existing = {row["ordinal"] for row in conn.execute("SELECT ordinal FROM generation")}
-    candidates = []
-    for row in conn.execute(
-        "SELECT playlist_id, name FROM snapshot WHERE generation_declined = 0"
-    ):
-        match = _GENERATION_NAME_RE.match(row["name"])
-        if not match:
-            continue
-        major = int(match.group(1))
-        if major in existing:
-            continue
-        candidates.append({"ordinal": major, "playlist_id": row["playlist_id"], "name": row["name"]})
-    if not candidates:
+    """The undeclared playlist that looks most like a new generation, or None.
+    A candidate is any playlist that is not a generation, was not declined and
+    whose name fits the account's pattern; the one with the oldest start date is
+    offered, and the rest come up in turn as each is resolved. Nothing is
+    offered while generations or suggestions are off."""
+    if not enabled(conn) or not suggesting(conn):
         return None
-    candidates.sort(key=lambda c: c["ordinal"])
-    return candidates[0]
+    pat = current_pattern(conn)
+    candidates = _by_start(
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT s.playlist_id, s.name,
+                   (SELECT MIN(m.added_at) FROM membership m WHERE m.playlist_id = s.playlist_id) AS started_at
+            FROM snapshot s
+            WHERE s.generation_declined = 0
+              AND s.playlist_id NOT IN (SELECT playlist_id FROM generation)
+            """
+        )
+        if matches(pat, r["name"])
+    )
+    return candidates[0] if candidates else None
+
+
+def add_generation(conn, playlist_id):
+    """Makes the playlist a generation at the position its start date gives
+    (§3.3): before the first generation that started later, else last; every
+    later ordinal moves up one. A playlist with no start date goes last. Clears a
+    decline, since adding is the owner's own statement. Returns the new ordinal;
+    adding a playlist that already is one changes nothing and returns its
+    ordinal. Caller commits."""
+    row = conn.execute("SELECT 1 FROM snapshot WHERE playlist_id = ?", (playlist_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"no snapshot row for playlist {playlist_id}")
+    have = conn.execute("SELECT ordinal FROM generation WHERE playlist_id = ?", (playlist_id,)).fetchone()
+    if have is not None:
+        return have["ordinal"]
+    started = start_date(conn, playlist_id)
+    ordinal = conn.execute("SELECT COALESCE(MAX(ordinal), 0) + 1 FROM generation").fetchone()[0]
+    if started is not None:
+        later = [s["ordinal"] for s in generation_spans(conn) if s["started_at"] is not None and s["started_at"] > started]
+        if later:
+            ordinal = min(later)
+            # Two steps through negatives: an UPDATE moving a primary key up by one
+            # collides with the row it is about to move, in rowid order.
+            conn.execute("UPDATE generation SET ordinal = -ordinal - 1 WHERE ordinal >= ?", (ordinal,))
+            conn.execute("UPDATE generation SET ordinal = -ordinal WHERE ordinal < 0")
+    conn.execute("INSERT INTO generation (ordinal, playlist_id) VALUES (?, ?)", (ordinal, playlist_id))
+    conn.execute("UPDATE snapshot SET generation_declined = 0 WHERE playlist_id = ?", (playlist_id,))
+    return ordinal
 
 
 def confirm_generation(conn, playlist_id):
-    """Inserts the generation, deriving its ordinal from the playlist's own
-    current name rather than trusting a client-submitted value. Caller
-    commits."""
-    row = conn.execute(
-        "SELECT name FROM snapshot WHERE playlist_id = ?", (playlist_id,)
-    ).fetchone()
+    """The suggestion's yes: the same insert as adding by hand (§3.4), whose
+    position comes from the playlist's start date and never from its name.
+    Caller commits."""
+    add_generation(conn, playlist_id)
+
+
+def remove_generation(conn, playlist_id):
+    """Deletes the generation, closes the gap above it and marks the playlist
+    declined so the suggestion never offers it again (§3.3). A playlist that is
+    not a generation is left alone. Caller commits."""
+    row = conn.execute("SELECT ordinal FROM generation WHERE playlist_id = ?", (playlist_id,)).fetchone()
     if row is None:
-        raise ValueError(f"no snapshot row for playlist {playlist_id}")
-    match = _GENERATION_NAME_RE.match(row["name"])
-    if not match:
-        raise ValueError(f"{row['name']!r} does not match the vX.Y.Z generation naming scheme")
-    conn.execute(
-        "INSERT OR IGNORE INTO generation (ordinal, playlist_id) VALUES (?, ?)",
-        (int(match.group(1)), playlist_id),
-    )
+        return
+    conn.execute("DELETE FROM generation WHERE playlist_id = ?", (playlist_id,))
+    # Ascending, so each row moves into the place the one before just left.
+    conn.execute("UPDATE generation SET ordinal = ordinal - 1 WHERE ordinal > ?", (row["ordinal"],))
+    decline_generation(conn, playlist_id)
+
+
+def move_generation(conn, playlist_id, direction):
+    """Swaps the generation with its neighbour, `direction` -1 (earlier) or +1
+    (later). Does nothing at either end or for a playlist that is not one.
+    Caller commits."""
+    if direction not in (-1, 1):
+        raise ValueError("direction must be -1 or 1")
+    row = conn.execute("SELECT ordinal FROM generation WHERE playlist_id = ?", (playlist_id,)).fetchone()
+    if row is None:
+        return
+    here, there = row["ordinal"], row["ordinal"] + direction
+    other = conn.execute("SELECT playlist_id FROM generation WHERE ordinal = ?", (there,)).fetchone()
+    if other is None:
+        return
+    conn.execute("UPDATE generation SET ordinal = 0 WHERE ordinal = ?", (here,))
+    conn.execute("UPDATE generation SET ordinal = ? WHERE ordinal = ?", (here, there))
+    conn.execute("UPDATE generation SET ordinal = ? WHERE ordinal = 0", (there,))
 
 
 def decline_generation(conn, playlist_id):

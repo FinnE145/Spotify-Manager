@@ -297,9 +297,9 @@ def test_api_search_more_rejects_a_type_outside_the_whitelist(client, corpus):
     assert resp.status_code == 400
 
 
-def test_dev_generations_renders_generation_names(client, corpus):
-    # source: generations-B.md '/dev/generations -- the generation list'.
-    resp = client.get("/dev/generations")
+def test_generations_page_renders_generation_names(client, corpus):
+    # source: generations-B.md '/generations -- the generation list'.
+    resp = client.get("/generations")
     assert resp.status_code == 200
     assert "v1.0.0" in resp.get_data(as_text=True)
 
@@ -656,12 +656,12 @@ def test_the_tenure_page_rejects_an_unwhitelisted_sort_instead_of_using_it(clien
     # source: app.py -- `sort` is looked up in _TENURE_SORT_KEYS and falls back
     # to "tenure", never interpolated into the ORDER BY. The assertion is that
     # a SQL fragment as `sort` renders the page rather than reaching SQLite.
-    resp = client.get("/dev/generations/tenure?sort=;drop table generation")
+    resp = client.get("/generations/tenure?sort=;drop table generation")
 
     assert resp.status_code == 200
     # The table is still there afterwards, which a successful injection would
     # have changed.
-    assert client.get("/dev/generations").status_code == 200
+    assert client.get("/generations").status_code == 200
 
 
 def test_the_tenure_page_clamps_page_zero_and_a_missing_page_to_one(client, conn, monkeypatch):
@@ -688,8 +688,8 @@ def test_the_tenure_page_clamps_page_zero_and_a_missing_page_to_one(client, conn
     # assertions below to mean what they say.
     assert g1["version"] < g2["version"]
 
-    assert "Page 1 of 2" in client.get("/dev/generations/tenure?page=0").get_data(as_text=True)
-    assert "Page 1 of 2" in client.get("/dev/generations/tenure").get_data(as_text=True)
+    assert "Page 1 of 2" in client.get("/generations/tenure?page=0").get_data(as_text=True)
+    assert "Page 1 of 2" in client.get("/generations/tenure").get_data(as_text=True)
 
 
 # -- The entity pages' 404 branches -----------------------------------------
@@ -1212,8 +1212,8 @@ def test_the_tenure_tier_toggle_rolls_two_versions_into_one_song(client, conn):
     # row. The rendered total is what the toggle changes.
     _one_generation_with_two_versions_of_one_song(conn)
 
-    version = client.get("/dev/generations/tenure?tier=version").get_data(as_text=True)
-    song = client.get("/dev/generations/tenure?tier=song").get_data(as_text=True)
+    version = client.get("/generations/tenure?tier=version").get_data(as_text=True)
+    song = client.get("/generations/tenure?tier=song").get_data(as_text=True)
 
     # The count moved into the pager line when the intro copy was deleted
     # (ui-framework-W.md); it is still the one thing on the page the toggle
@@ -1232,8 +1232,8 @@ def test_the_generations_list_tier_toggle_counts_songs_not_versions(client, conn
     # helper, so this is what stops the list page's half going unobserved.
     _one_generation_with_two_versions_of_one_song(conn)
 
-    version = client.get("/dev/generations?tier=version").get_data(as_text=True)
-    song = client.get("/dev/generations?tier=song").get_data(as_text=True)
+    version = client.get("/generations?tier=version").get_data(as_text=True)
+    song = client.get("/generations?tier=song").get_data(as_text=True)
 
     assert version != song
 
@@ -1266,8 +1266,8 @@ def test_the_tenure_sort_actually_reorders_the_table(client, conn):
     scoring.recompute(conn)
     conn.commit()
 
-    by_tenure = client.get("/dev/generations/tenure?sort=tenure").get_data(as_text=True)
-    by_score = client.get("/dev/generations/tenure?sort=score").get_data(as_text=True)
+    by_tenure = client.get("/generations/tenure?sort=tenure").get_data(as_text=True)
+    by_score = client.get("/generations/tenure?sort=score").get_data(as_text=True)
 
     assert by_tenure.index("Veteran Track") < by_tenure.index("Newcomer Track")
     assert by_score.index("Newcomer Track") < by_score.index("Veteran Track")
@@ -1294,8 +1294,8 @@ def test_the_tenure_page_paginates_at_a_hundred_rows(client, conn):
     canonical.ensure_track_groups(conn)
     conn.commit()
 
-    page1 = client.get("/dev/generations/tenure?page=1").get_data(as_text=True)
-    page2 = client.get("/dev/generations/tenure?page=2").get_data(as_text=True)
+    page1 = client.get("/generations/tenure?page=1").get_data(as_text=True)
+    page2 = client.get("/generations/tenure?page=2").get_data(as_text=True)
 
     assert "Page 1 of 2" in page1
     assert "Paged Track 000" in page1
@@ -1708,14 +1708,14 @@ def test_a_500_renders_the_exception_in_a_danger_alert(app, client):
     assert "RuntimeError: kaboom" in body
 
 
-def test_a_coming_soon_page_names_itself_and_says_so(client):
-    # source: ui-framework-W.md 9.20 -- the page name is the heading and the
-    # status is the line under it, the same shape as every other page. The
-    # four stubs share one template, so one route stands for all of them.
-    body = client.get("/audit").get_data(as_text=True)
+def test_the_four_stub_pages_are_gone_and_the_navbar_no_longer_links_them(client):
+    # source: everyone-settings-AE1.md §8 -- Audit, Cover Library, Folder
+    # Structure and Analytics leave the navbar, and their routes are deleted.
+    nav = client.get("/").get_data(as_text=True)
 
-    assert "<h1>Audit</h1>" in body
-    assert "Coming soon." in body
+    for path in ("/audit", "/covers", "/folders", "/analytics"):
+        assert client.get(path).status_code == 404, path
+        assert f'href="{path}"' not in nav, path
 
 
 # -- Cover cells and the dev index (ui-framework-W.md 9.11, 9.18, 9.19, gear) --
@@ -1788,7 +1788,7 @@ def test_the_generations_page_draws_each_playlists_cover(client, conn):
     builders.make_generation(conn, ordinal=1, playlist_id=pictured)
     builders.make_generation(conn, ordinal=2, playlist_id=bare)
 
-    body = client.get("/dev/generations").get_data(as_text=True)
+    body = client.get("/generations").get_data(as_text=True)
 
     assert body.count('<img class="cover" src="https://img/gen"') == 1
     assert body.count("bi-music-note-beamed") == 1
@@ -1808,11 +1808,11 @@ def test_the_dev_index_and_the_gear_menu_list_every_dev_page(client, app):
             url_for(endpoint)
             for endpoint in (
                 "dev_snapshot", "dev_canonical", "dev_artists", "dev_import",
-                "dev_roundtrip", "dev_generations", "dev_scoring", "dev_scrobble",
+                "dev_roundtrip", "dev_scoring", "dev_scrobble",
             )
         ]
     for href in hrefs:
         assert body.count(f'href="{href}"') == 2, href
     # Only the gear's menu: the account menu beside it has dropdown items of its own.
     gear = body.split('class="nav-dev dropdown"')[1]
-    assert gear.count('class="dropdown-item') == 8
+    assert gear.count('class="dropdown-item') == 7

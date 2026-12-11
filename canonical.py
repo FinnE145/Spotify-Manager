@@ -296,7 +296,7 @@ def representative(conn, group_id):
         f"""
         SELECT tg.track_id,
                COALESCE(sc.all_time, 0.0) AS score,
-               (SELECT MIN(added_at) FROM membership m WHERE m.track_id = tg.track_id) AS oldest_added
+               (SELECT MIN(added_at) FROM counted_membership m WHERE m.track_id = tg.track_id) AS oldest_added
         FROM track_group tg
         LEFT JOIN score sc ON sc.tier = 'track' AND sc.group_id = tg.track_id
         WHERE tg.{column} = ?
@@ -437,7 +437,7 @@ def track_display(conn, track_id):
         (track_id,),
     ).fetchone()
     live_count = conn.execute(
-        "SELECT COUNT(*) FROM membership WHERE track_id = ? AND removed_at IS NULL", (track_id,)
+        "SELECT COUNT(*) FROM counted_membership WHERE track_id = ? AND removed_at IS NULL", (track_id,)
     ).fetchone()[0]
     info = dict(row)
     info["artists"] = _artist_display(conn, track_id)

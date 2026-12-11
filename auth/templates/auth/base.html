@@ -1,5 +1,7 @@
-{#- The auth pages' frame: Symr's look (Bootstrap, then style.css) with none of the
-    site's navbar, search or banner, none of which works without a sign-in. Paths are
+{#- The auth pages' frame: Symr's look (Bootstrap, then style.css). With nobody signed in
+    it has none of the site's navbar, search or banner, none of which works without a
+    sign-in; for a signed-in account (the account pages, the credential steps) it carries
+    the navbar and its two scripts (docs/specs/everyone-settings-AE1.md §8). Paths are
     literal, not url_for, so a test app with no `static` endpoint still renders it.
     A page sets its width in `col` and, if it is not one form, replaces `frame`. -#}
 <!doctype html>
@@ -13,9 +15,15 @@
 <link rel="stylesheet" href="/static/css/vendor/bootstrap.min.css">
 <link rel="stylesheet" href="/static/css/vendor/bootstrap-icons.css">
 <link rel="stylesheet" href="/static/css/style.css">
+{% set signed_in = auth_principal is defined and auth_principal and auth_principal.kind == 'user' %}
+{% if signed_in %}
+<script defer src="/static/js/vendor/bootstrap.bundle.min.js"></script>
+<script src="/static/js/theme.js"></script>
+{% endif %}
 {% block head %}{% endblock %}
 </head>
 <body>
+{% if signed_in %}{% set navbar_search = false %}{% include "_navbar.html" %}{% endif %}
 <main class="container py-4 py-md-5">
 <div class="row justify-content-center">
 <div class="{% block col %}col-12 col-sm-10 col-md-8 col-lg-6 col-xl-5{% endblock %}">

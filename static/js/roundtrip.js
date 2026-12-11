@@ -400,7 +400,7 @@
       api("/api/backfill/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ generations: parseInt(btn.dataset.backfillAdd, 10) }),
+        body: JSON.stringify({ [btn.dataset.backfillKind]: parseInt(btn.dataset.backfillAdd, 10) }),
       })
         .then((data) => {
           if (data.error) {

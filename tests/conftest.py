@@ -694,6 +694,16 @@ def client(app):
 
 
 @pytest.fixture
+def todays_formula(monkeypatch):
+    """Pins recompute() to H's formula (tenure from generations), which a
+    fixture with no generations would otherwise leave: such an account has
+    none in use, so it scores on the generation-free one (AE1 §5.5). For the
+    tests of H's own arithmetic; which formula an account gets is
+    tests/test_scoring_generation_free.py's."""
+    monkeypatch.setattr(scoring, "_profile", lambda conn, rows: scoring._TODAY)
+
+
+@pytest.fixture
 def run_jobs_inline(monkeypatch):
     """Runs a job on the calling thread instead of spawning one (§4.5).
 

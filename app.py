@@ -244,7 +244,6 @@ def create_app():
         ("dev_import", "Play History", "Import a streaming-history export and check its coverage."),
         ("dev_roundtrip", "Round-trip",
          "Resolve played-but-unknown URIs. Writes to Spotify."),
-        ("dev_generations", "Generations", "Browse the current-favs playlists and their tenure."),
         ("dev_scoring", "Scoring", "Inspect materialized scores and recompute them."),
         ("dev_scrobble", "Scrobble", "Check polling status and the last 50 plays."),
     ]
@@ -252,6 +251,14 @@ def create_app():
     @app.context_processor
     def inject_dev_pages():
         return {"dev_pages": _DEV_PAGES}
+
+    # The navbar's Generations link exists only while the account has generations
+    # (AE1 §3.5). A page with no account (an error before the gate, say) has none.
+    @app.context_processor
+    def inject_generations_on():
+        if g.get("account_id") is None:
+            return {"generations_on": False}
+        return {"generations_on": generations.enabled(db.get_db())}
 
     # Who the gate let through, for base.html's account menu (AB1 D6): a
     # `gate.Principal`, or None on a public path.
@@ -317,26 +324,6 @@ def create_app():
     @app.route("/canvas")
     def canvas():
         return render_template("canvas.html", active="canvas")
-
-    @app.route("/audit")
-    def audit():
-        return render_template("coming_soon.html", active="audit", page_name="Audit")
-
-    @app.route("/covers")
-    def covers():
-        return render_template(
-            "coming_soon.html", active="covers", page_name="Cover Library"
-        )
-
-    @app.route("/folders")
-    def folders():
-        return render_template(
-            "coming_soon.html", active="folders", page_name="Folder Structure"
-        )
-
-    @app.route("/analytics")
-    def analytics():
-        return render_template("coming_soon.html", active="analytics", page_name="Analytics")
 
     # -- Entity pages (docs/specs/entity-pages-K.md) ---------------------
     #
@@ -544,7 +531,14 @@ def create_app():
             # Server-rendered, no Spotify calls (spec M §4.6) -- the numbers
             # beside the Add buttons are the whole budget control, no
             # preview-then-confirm step.
-            backfill_previews=backfill.previews(conn, rt_counts["remaining_uris"]),
+            # With generations off the two buttons are scoped by score instead
+            # (AE1 §6); `backfill_by_songs` tells the template which it holds.
+            backfill_by_songs=not generations.enabled(conn),
+            backfill_previews=(
+                backfill.previews(conn, rt_counts["remaining_uris"])
+                if generations.enabled(conn)
+                else backfill.previews_songs(conn, rt_counts["remaining_uris"])
+            ),
         )
 
     @app.route("/dev/scrobble", endpoint="dev_scrobble")
@@ -876,35 +870,44 @@ def create_app():
         )
 
     # -- Generations & tenure -------------------------------------------
+    # Real pages since AE1 (docs/specs/everyone-settings-AE1.md §3.5), and each of
+    # them answers 404 while the account has generations off (§3.6).
+
+    def _generations_or_404(conn):
+        if not generations.enabled(conn):
+            abort(404, description="Generations are off.")
 
     def _generations_tier_arg():
         tier = request.args.get("tier", "version")
         return tier if tier in ("version", "song") else "version"
 
-    @app.route("/dev/generations", endpoint="dev_generations")
-    def dev_generations_index():
+    @app.route("/generations", endpoint="generations_page")
+    def generations_index():
         conn = db.get_db()
+        _generations_or_404(conn)
         canonical.ensure_track_groups(conn)
         conn.commit()
 
         tier = _generations_tier_arg()
         return render_template(
             "generations.html",
-            active="dev_generations",
+            active="generations_page",
             tier=tier,
             gens=generations.generations(conn, tier=tier),
             pending_generation=generations.pending_new_generation(conn),
+            addable=generations.addable_playlists(conn),
         )
 
-    @app.route("/dev/generations/tenure", endpoint="dev_generations_tenure")
-    def dev_generations_tenure():
+    @app.route("/generations/tenure", endpoint="generations_tenure")
+    def generations_tenure():
         conn = db.get_db()
+        _generations_or_404(conn)
         canonical.ensure_track_groups(conn)
         conn.commit()
 
         return render_template(
             "generations_tenure.html",
-            active="dev_generations",
+            active="generations_page",
             # In entities.py rather than generations.py: it needs scoring,
             # which imports generations (P3_refactor.md §4.1 / P3-006).
             **entities.tenure_page(
@@ -915,32 +918,62 @@ def create_app():
             ),
         )
 
-    @app.route("/dev/generations/confirm", methods=["POST"], endpoint="dev_generations_confirm")
-    def dev_generations_confirm():
-        playlist_id = request.form.get("playlist_id")
-        decision = request.form.get("decision")
-        # Closed set rather than trusting an arbitrary path back from the
-        # form, even though it's this app's own hidden field.
-        return_to = {"dev_snapshot": "dev_snapshot", "dev_generations": "dev_generations"}.get(
-            request.form.get("return_to"), "dev_generations"
-        )
-        if not playlist_id or decision not in ("yes", "no"):
-            abort(400, description="playlist_id and a yes/no decision are required")
-
+    def _generation_write(change):
+        """One generations write: guard, apply `change(conn)`, commit, then recompute
+        scores in the request. The generations are a scoring input and the owner is
+        clicking and waiting (async-recompute-N.md §4.1), so it is synchronous."""
         conn = db.get_db()
+        _generations_or_404(conn)
+        playlist_id = request.form.get("playlist_id")
+        if not playlist_id:
+            abort(400, description="playlist_id is required")
         try:
-            if decision == "yes":
-                generations.confirm_generation(conn, playlist_id)
-            else:
-                generations.decline_generation(conn, playlist_id)
+            change(conn, playlist_id)
         except ValueError as e:
             abort(400, description=str(e))
         conn.commit()
-        # Only a new generation is a scoring input (tenure, §4.1) -- declining
-        # just mutes the prompt and touches nothing scoring reads.
+        scoring.recompute(conn)
+
+    @app.route("/generations/confirm", methods=["POST"], endpoint="generations_confirm")
+    def generations_confirm():
+        decision = request.form.get("decision")
+        # Closed set rather than trusting an arbitrary path back from the
+        # form, even though it's this app's own hidden field.
+        return_to = {"dev_snapshot": "dev_snapshot", "generations_page": "generations_page"}.get(
+            request.form.get("return_to"), "generations_page"
+        )
+        if decision not in ("yes", "no"):
+            abort(400, description="playlist_id and a yes/no decision are required")
         if decision == "yes":
-            scoring.recompute(conn)
+            _generation_write(generations.confirm_generation)
+        else:
+            # Declining only mutes the prompt and touches nothing scoring reads.
+            conn = db.get_db()
+            _generations_or_404(conn)
+            playlist_id = request.form.get("playlist_id")
+            if not playlist_id:
+                abort(400, description="playlist_id and a yes/no decision are required")
+            generations.decline_generation(conn, playlist_id)
+            conn.commit()
         return redirect(url_for(return_to))
+
+    @app.route("/generations/add", methods=["POST"], endpoint="generations_add")
+    def generations_add():
+        _generation_write(generations.add_generation)
+        return redirect(url_for("generations_page"))
+
+    @app.route("/generations/remove", methods=["POST"], endpoint="generations_remove")
+    def generations_remove():
+        _generation_write(generations.remove_generation)
+        return redirect(url_for("generations_page"))
+
+    @app.route("/generations/move", methods=["POST"], endpoint="generations_move")
+    def generations_move():
+        direction = {"earlier": -1, "later": 1}.get(request.form.get("direction"))
+        if direction is None:
+            abort(400, description="direction must be earlier or later")
+        _generation_write(lambda conn, playlist_id: generations.move_generation(conn, playlist_id, direction))
+        return redirect(url_for("generations_page"))
 
     # -- OAuth ----------------------------------------------------------
 
@@ -998,9 +1031,12 @@ def create_app():
         "app_removed": "Spotify app removed.",
         "disconnected": "Disconnected from Spotify.",
         "playlist_saved": "Round-trip playlist saved.",
+        "playlist_created": "Round-trip playlist created and saved.",
         "playlist_cleared": "Round-trip playlist cleared.",
         "scrobbler_saved": "Scrobbler setting saved.",
         "shared_saved": "Shared grouping setting saved.",
+        "generations_saved": "Generation settings saved.",
+        "library_saved": "Library setting saved.",
     }
 
     # Keyed like the messages above, never free text from the query string: a page
@@ -1014,6 +1050,8 @@ def create_app():
         "playlist_unreadable": "Spotify did not return that playlist.",
         "playlist_name": f"That playlist is not named {roundtrip.LOADER_NAME}.",
         "playlist_owner": "That playlist is not yours.",
+        "loader_create": "Spotify did not create the playlist.",
+        "pattern": f"The pattern must be 1 to {generations.MAX_PATTERN_LENGTH} characters.",
     }
 
     def _settings_redirect(msg=None, problem=None, mail_failed=False):
@@ -1056,9 +1094,20 @@ def create_app():
             playlist_id=db.get_meta(conn, roundtrip.LOADER_META_KEY),
             scrobble_enabled=db.get_meta(conn, "scrobble_enabled") != "0",
             inherit_shared=decisions.inherits(conn),
+            generation_suggest=generations.suggesting(conn),
+            generation_pattern=generations.current_pattern(conn),
+            count_others=db.count_others(conn),
             fresh=flask_layer.principal().fresh,
             message=_SETTINGS_MESSAGES.get(request.args.get("msg", ""), ""),
-            problem=_SETTINGS_PROBLEMS.get(request.args.get("problem", ""), ""),
+            problem=_SETTINGS_PROBLEMS.get(request.args.get("problem", ""), "")
+            # The status Spotify answered a failed playlist create with, shown only
+            # as a number in the HTTP range, never as the text of the query string.
+            + (
+                f" It answered {status}."
+                if request.args.get("problem") == "loader_create"
+                and 100 <= (status := request.args.get("status", 0, type=int)) <= 599
+                else ""
+            ),
             mail_failed=request.args.get("mail") == "0",
         )
 
@@ -1118,10 +1167,59 @@ def create_app():
         conn.commit()
         return _settings_redirect("playlist_saved")
 
+    @app.route("/settings/playlist/create", methods=["POST"], endpoint="settings_playlist_create")
+    def settings_playlist_create():
+        conn = db.get_db()
+        if get_spotify_client(g.account_id) is None:
+            return _settings_redirect(problem="not_connected")
+        try:
+            roundtrip.create_loader(conn)
+        except roundtrip.CreateLoaderError as e:
+            params = {"problem": "loader_create"}
+            if e.status:
+                params["status"] = e.status
+            return redirect(url_for("settings", **params))
+        conn.commit()
+        return _settings_redirect("playlist_created")
+
     @app.route("/settings/scrobbler", methods=["POST"], endpoint="settings_scrobbler")
     def settings_scrobbler():
         scrobble.set_enabled(db.get_db(), request.form.get("enabled") == "1")
         return _settings_redirect("scrobbler_saved")
+
+    def _form_flag(name):
+        """A checkbox sent with a hidden "0" ahead of it, so unchecked still says
+        so: True, False, or None when the field was not on the page at all."""
+        values = request.form.getlist(name)
+        return None if not values else values[-1] == "1"
+
+    @app.route("/settings/generations", methods=["POST"], endpoint="settings_generations")
+    def settings_generations():
+        conn = db.get_db()
+        try:
+            changed = generations.set_settings(
+                conn,
+                on=_form_flag("generations"),
+                suggest=_form_flag("suggest"),
+                pattern=request.form.get("pattern"),
+            )
+        except ValueError:
+            return _settings_redirect(problem="pattern")
+        conn.commit()
+        # The switch is a scoring input; the owner clicked and is waiting, so the
+        # recompute is synchronous (async-recompute-N.md §4.1).
+        if changed:
+            scoring.recompute(conn)
+        return _settings_redirect("generations_saved")
+
+    @app.route("/settings/library", methods=["POST"], endpoint="settings_library")
+    def settings_library():
+        conn = db.get_db()
+        changed = db.set_count_others(conn, _form_flag("count_others") is True)
+        conn.commit()
+        if changed:
+            scoring.recompute(conn)
+        return _settings_redirect("library_saved")
 
     @app.route("/settings/shared", methods=["POST"], endpoint="settings_shared")
     def settings_shared():
@@ -1340,10 +1438,20 @@ def create_app():
         if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         body = request.get_json()
-        n = body.get("generations")
-        if n not in _BACKFILL_GENERATION_COUNTS:
-            abort(400, description=f"generations must be one of {_BACKFILL_GENERATION_COUNTS}")
-        if not backfill.start(n):
+        # Which button exists depends on the account's generations switch (AE1
+        # §6): the other kind is refused rather than run against a scope the page
+        # never offered.
+        if generations.enabled(db.get_db()):
+            n = body.get("generations")
+            if n not in _BACKFILL_GENERATION_COUNTS:
+                abort(400, description=f"generations must be one of {_BACKFILL_GENERATION_COUNTS}")
+            started = backfill.start(n_generations=n)
+        else:
+            n = body.get("songs")
+            if n not in backfill.TOP_SONG_COUNTS:
+                abort(400, description=f"songs must be one of {backfill.TOP_SONG_COUNTS}")
+            started = backfill.start(n_songs=n)
+        if not started:
             return api_error("already_running", 409, detail=jobs.active())
         return jsonify({"started": True})
 

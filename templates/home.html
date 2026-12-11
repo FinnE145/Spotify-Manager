@@ -6,22 +6,13 @@
 <main class="page">
   <h1>Symr</h1>
 
-  <section class="panel">
-    <h2>Problems at a glance</h2>
-    <p class="empty">Nothing to show yet.</p>
-    <p><a href="{{ url_for('audit') }}">Go to Audit →</a></p>
-  </section>
-
   <section class="quick-links">
     <h2>Jump to</h2>
     <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 g-3">
       {% for link in [
-        ('canvas', 'Org Canvas'),
-        ('audit', 'Audit'),
-        ('covers', 'Cover Library'),
-        ('folders', 'Folder Structure'),
-        ('analytics', 'Analytics'),
-      ] %}
+        ('canvas', 'Org Canvas', true),
+        ('generations_page', 'Generations', generations_on),
+      ] if link[2] %}
       <div class="col">
         <a class="card h-100 text-decoration-none" href="{{ url_for(link[0]) }}">
           <div class="card-body">

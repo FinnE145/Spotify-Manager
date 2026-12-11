@@ -329,6 +329,25 @@ def test_a_refresh_pulls_every_playlist_it_has_never_seen(conn, library):
     assert db.get_meta(conn, "last_refresh_at") == jobs.now_iso()
 
 
+def test_a_pull_records_who_owns_each_playlist_and_whether_it_is_collaborative(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §4.1 -- owner_id and collaborative are
+    # filled from the playlist listing every pull already fetches. Three
+    # different owners and flags, so a constant or a swapped pair fails.
+    fake_spotify.add_playlist("mine", "Mine")
+    fake_spotify.add_playlist("theirs", "Theirs", owner_id="someone-else")
+    fake_spotify.add_playlist("shared", "Shared", owner_id="someone-else", collaborative=True)
+
+    snapshot._run_pull(force_all=False)
+
+    rows = {
+        r["playlist_id"]: (r["owner_id"], r["collaborative"])
+        for r in conn.execute("SELECT playlist_id, owner_id, collaborative FROM snapshot")
+    }
+    assert rows["mine"] == (fake_spotify.user["id"], 0)
+    assert rows["theirs"] == ("someone-else", 0)
+    assert rows["shared"] == ("someone-else", 1)
+
+
 def test_a_pull_never_writes_to_the_spotify_library(conn, library):
     """`snapshot.py` is read-only with respect to Spotify. The fake's only
     write method is `playlist_replace_items`, so an empty write log is the

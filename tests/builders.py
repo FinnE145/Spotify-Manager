@@ -213,7 +213,7 @@ def make_playlist(conn, playlist_id=None, name=None, **overrides):
             "playlist_id": playlist_id,
             "name": name if name is not None else f"Playlist {playlist_id}",
             "image_url": None,
-            "owner": "finn",
+            "owner": "owner-1",
             "track_count": 0,
             "pulled_at": days_ago(0),
             "snapshot_id": f"snap-{playlist_id}",

@@ -248,7 +248,14 @@ CREATE TABLE IF NOT EXISTS snapshot (
     -- Set when Finn answers "no" to the new-generation prompt (see
     -- generations.pending_new_generation), so it stops asking on every
     -- subsequent pull.
-    generation_declined INTEGER NOT NULL DEFAULT 0
+    generation_declined INTEGER NOT NULL DEFAULT 0,
+    -- Who made the playlist and whether it is collaborative, from the playlist
+    -- listing every pull already fetches (docs/specs/everyone-settings-AE1.md
+    -- §4.1). NULL until a playlist's first pull after AE1 fills them, and an
+    -- unknown owner counts as the account's own: the setting must not hide a
+    -- playlist it cannot place.
+    owner_id TEXT,
+    collaborative INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS membership (
@@ -608,6 +615,24 @@ CREATE TABLE IF NOT EXISTS spotify_app (
 );
 """
 
+# The setting behind `counted_membership` (AE1 §4.1): "1" means other people's
+# playlists count as the account's own taste; absent or anything else is the
+# default, off. Read through count_others()/set_count_others().
+COUNT_OTHERS_KEY = "count_others_playlists"
+
+
+def count_others(conn):
+    return get_meta(conn, COUNT_OTHERS_KEY) == "1"
+
+
+def set_count_others(conn, on):
+    """The one writer of the switch. Caller commits, and recomputes scores: it is
+    a scoring input."""
+    changed = count_others(conn) != bool(on)
+    set_meta(conn, COUNT_OTHERS_KEY, "1" if on else "0")
+    return changed
+
+
 # Created as TEMP views on every connection, fresh each time (so there is no
 # definition hash to keep), and over unqualified names so they follow the
 # resolution order described above -- including the filtered TEMP views
@@ -701,8 +726,37 @@ FROM (
     GROUP BY track_id
 );
 
--- Which canonical groups were live in which generation's playlist
--- (docs/specs/generations-B.md). DISTINCT matters: membership is an
+-- The memberships that say something about the account's *taste* (AE1 §4). With
+-- the setting on this is `membership`; with it off, playlists the account neither
+-- made nor collaborates on are left out. Own = the owner is the account's Spotify
+-- user, or collaborative, or Liked Songs, or **unknown** (owner_id NULL until the
+-- playlist's first pull after AE1, or the account's user id unknown): the switch
+-- must not hide a playlist it cannot place. The setting is read in the query, not
+-- at connect, so flipping it takes effect on the connection that flipped it.
+--
+-- WHICH READERS USE IT is the rule db.py's header and CLAUDE.md's Codebase Map
+-- record: everything that says something about a track *because a playlist holds
+-- it* reads this; the diff, generations, visibility and a playlist's own page read
+-- `membership`.
+CREATE TEMP VIEW counted_membership AS
+SELECT m.* FROM membership m
+WHERE COALESCE((SELECT value FROM meta WHERE key = 'count_others_playlists'), '0') = '1'
+   OR m.playlist_id IN (
+        SELECT s.playlist_id FROM snapshot s
+        WHERE s.owner_id IS NULL
+           OR s.collaborative = 1
+           OR s.playlist_id = '__liked__'
+           OR s.owner_id = (SELECT spotify_user_id FROM spotify_app)
+           OR (SELECT spotify_user_id FROM spotify_app) IS NULL
+   );
+
+-- Which canonical groups were in which generation's playlist
+-- (docs/specs/generations-B.md). Since AE1 every membership the playlist ever
+-- held counts, removed rows too (owner's call, docs/specs/everyone-settings-AE1.md
+-- §3.3): an unfollowed playlist has all of its memberships ended, and a
+-- generation is the history of its playlist. This reads `membership`, never
+-- `counted_membership`: a generation picked by hand counts whoever made the
+-- playlist. DISTINCT matters: membership is an
 -- append-only log, so one track can hold several rows for the same
 -- playlist. The join to track_group silently drops any track without a
 -- track_group row -- every reader must call canonical.ensure_track_groups(conn)
@@ -710,7 +764,7 @@ FROM (
 CREATE TEMP VIEW generation_presence AS
 SELECT DISTINCT g.ordinal, m.track_id, tg.version_id, tg.song_id
 FROM generation g
-JOIN membership m ON m.playlist_id = g.playlist_id AND m.removed_at IS NULL
+JOIN membership m ON m.playlist_id = g.playlist_id
 JOIN track_group tg ON tg.track_id = m.track_id;
 
 """
@@ -737,7 +791,7 @@ ENFORCE_VISIBILITY = True
 
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
-ACCOUNT_SCHEMA_VERSION = 2
+ACCOUNT_SCHEMA_VERSION = 3
 CATALOG_SCHEMA_VERSION = 2
 
 
@@ -944,7 +998,13 @@ def _migrate_catalog(conn):
 
 
 def _migrate_account(conn):
-    """The same, for an account file."""
+    """The same, for an account file. Version 3 (AE1 §4.1) adds the two ownership
+    columns to `snapshot`: ACCOUNT_SCHEMA's CREATE IF NOT EXISTS leaves an older
+    table as it was, so they are added here, and only when missing."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(snapshot)")}
+    for column, kind in (("owner_id", "TEXT"), ("collaborative", "INTEGER")):
+        if column not in have:
+            conn.execute(f"ALTER TABLE snapshot ADD COLUMN {column} {kind}")
 
 
 def check_layout():

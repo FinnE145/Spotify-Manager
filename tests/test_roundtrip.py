@@ -1293,3 +1293,90 @@ def test_the_isrc_clear_route_closes_its_own_queue_row_and_no_other(client, conn
     assert {
         row["track_id"] for row in conn.execute("SELECT track_id FROM track_isrc_absent")
     } == {"noisrc-a", "noisrc-b"}
+
+
+# -- AE1 §7: creating the loader playlist ------------------------------------
+
+
+def test_create_loader_makes_exactly_one_private_empty_playlist_request(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §7.2 -- exactly one request, a playlist
+    # create with public false, named <Play History Loader>; no other playlist
+    # request of any kind, and no track is touched.
+    new_id = roundtrip.create_loader(conn)
+    conn.commit()
+
+    assert [c[0] for c in fake_spotify.calls] == ["current_user_playlist_create"]
+    assert fake_spotify.created == [
+        {"name": "<Play History Loader>", "public": False, "collaborative": False, "description": ""}
+    ]
+    assert fake_spotify.replacements == []
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == new_id
+
+
+def test_the_created_playlist_passes_the_round_trips_own_guard(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §7.2 -- "the created playlist passes it by
+    # construction". The guard is the unchanged name + owner check.
+    roundtrip.create_loader(conn)
+
+    roundtrip._guard(conn, fake_spotify)  # raises if it would refuse
+
+
+def test_a_failed_create_keeps_the_old_setting_and_says_what_spotify_answered(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §7.1 -- "a failure shows on the card with
+    # Spotify's status, never silently"; the existing setting is left alone.
+    db.set_meta(conn, roundtrip.LOADER_META_KEY, "A" * 22)
+    fake_spotify.fail("current_user_playlist_create", fakes.SpotifyException(403, -1, "no", headers={}))
+
+    with pytest.raises(roundtrip.CreateLoaderError) as caught:
+        roundtrip.create_loader(conn)
+
+    assert caught.value.status == 403
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == "A" * 22
+    assert fake_spotify.created == []
+
+
+def test_an_answer_with_no_id_is_a_failure_not_a_saved_blank(conn, fake_spotify, monkeypatch):
+    # source: everyone-settings-AE1.md §7.1 -- nothing is saved unless Spotify
+    # returned a playlist id.
+    monkeypatch.setattr(fake_spotify, "current_user_playlist_create", lambda *a, **k: {"name": "x"})
+    before = db.get_meta(conn, roundtrip.LOADER_META_KEY)
+
+    with pytest.raises(roundtrip.CreateLoaderError):
+        roundtrip.create_loader(conn)
+
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == before
+
+
+def test_creating_replaces_a_setting_already_there_without_touching_the_old_playlist(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §7.1 -- "creating replaces the setting and
+    # never touches the old playlist".
+    fake_spotify.add_playlist(fakes.LOADER_ID, roundtrip.LOADER_NAME)
+    db.set_meta(conn, roundtrip.LOADER_META_KEY, fakes.LOADER_ID)
+
+    new_id = roundtrip.create_loader(conn)
+
+    assert new_id != fakes.LOADER_ID
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == new_id
+    assert [c[0] for c in fake_spotify.calls] == ["current_user_playlist_create"]
+
+
+def test_the_settings_button_creates_saves_and_reports(client, conn, fake_spotify, spotify_app):
+    # source: everyone-settings-AE1.md §7.1 -- one click makes the playlist, saves
+    # its id and re-renders the card; a failure shows Spotify's status.
+    import spotify_client
+
+    conn.execute("UPDATE spotify_app SET token_enc = 'x'")
+    conn.commit()
+    assert "Create it for me" in client.get("/settings").get_data(as_text=True)
+
+    ok = client.post("/settings/playlist/create", follow_redirects=True)
+    assert "Round-trip playlist created and saved." in ok.get_data(as_text=True)
+    saved = db.get_meta(conn, roundtrip.LOADER_META_KEY)
+    assert saved and saved in ok.get_data(as_text=True)
+
+    fake_spotify.fail("current_user_playlist_create", fakes.SpotifyException(403, -1, "no", headers={}))
+    bad = client.post("/settings/playlist/create", follow_redirects=True)
+    text = bad.get_data(as_text=True)
+    assert "Spotify did not create the playlist. It answered 403." in text
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == saved
+    assert len(fake_spotify.created) == 1

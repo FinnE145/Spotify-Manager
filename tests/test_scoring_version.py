@@ -260,7 +260,7 @@ def test_an_empty_bucket_gets_a_zero_baseline():
     assert baselines["B"] == 0.0
 
 
-def test_the_whole_bucket_a_library_scores_as_the_spec_derives_it(conn):
+def test_the_whole_bucket_a_library_scores_as_the_spec_derives_it(conn, todays_formula):
     """End-to-end through recompute(). a1/a2/a3 have R = {0, 0.5, 2.0}, all
     bucket A; the baseline is raw(median R=0.5) = 0.2 and every pull is
     capped at 0.5 (all three have W <= 3).

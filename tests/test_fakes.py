@@ -280,10 +280,10 @@ def test_a_foreign_owners_display_name_is_not_the_current_users():
     # snapshot.owner while roundtrip's guard compares owner["id"]. A fixed
     # display name would file a foreign playlist under Finn's name and no
     # ownership test written on it would mean anything.
-    sp = FakeSpotify(user_id="finn", user_name="Finn")
+    sp = FakeSpotify(user_id="owner-1", user_name="Owner")
     sp.add_playlist("mine")
     sp.add_playlist("theirs", owner_id="someone-else")
-    assert sp.playlist("mine")["owner"]["display_name"] == "Finn"
+    assert sp.playlist("mine")["owner"]["display_name"] == "Owner"
     assert sp.playlist("theirs")["owner"]["display_name"] == "someone-else"
 
 

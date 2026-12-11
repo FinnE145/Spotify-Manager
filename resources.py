@@ -328,7 +328,7 @@ class _Metrics:
         if track_ids is not None:
             where, params = _in("m.track_id", track_ids)
         rows = self.conn.execute(
-            f"SELECT m.track_id, COUNT(*) FROM membership m "
+            f"SELECT m.track_id, COUNT(*) FROM counted_membership m "
             f"JOIN snapshot s ON s.playlist_id = m.playlist_id "
             f"WHERE m.removed_at IS NULL AND s.unfollowed_at IS NULL AND {where} "
             f"GROUP BY m.track_id",
@@ -449,7 +449,7 @@ def group_representatives(conn, tier, ids=None):
         f"""
         SELECT tg.{column} AS gid, tg.track_id,
                COALESCE(sc.all_time, 0.0) AS score,
-               (SELECT MIN(added_at) FROM membership m WHERE m.track_id = tg.track_id) AS oldest
+               (SELECT MIN(added_at) FROM counted_membership m WHERE m.track_id = tg.track_id) AS oldest
         FROM track_group tg
         LEFT JOIN score sc ON sc.tier = 'track' AND sc.group_id = tg.track_id
         WHERE {where}
@@ -735,12 +735,13 @@ def playlist_summaries(conn, ids):
         )
     }
     gclause, gparams = _in("playlist_id", found)
+    # With generations off a playlist is not one (AE1 §3.6): `generation` is null.
     gen = {
         r[0]: r[1]
         for r in conn.execute(
             f"SELECT playlist_id, ordinal FROM generation WHERE {gclause}", gparams
         )
-    }
+    } if generations.enabled(conn) else {}
     score = scores(conn, "playlist", found)
     return {
         r["playlist_id"]: {
@@ -895,7 +896,7 @@ def _playlists_section(conn, track_ids):
     wanted = set(track_ids)
     added = {}
     for r in conn.execute(
-        "SELECT m.playlist_id, m.track_id, m.added_at FROM membership m "
+        "SELECT m.playlist_id, m.track_id, m.added_at FROM counted_membership m "
         "JOIN snapshot s ON s.playlist_id = m.playlist_id "
         f"WHERE m.removed_at IS NULL AND s.unfollowed_at IS NULL AND {clause}",
         params,
@@ -917,7 +918,8 @@ def _entity_sections(conn, track_ids, window, *, with_playlists=True, with_gener
     out = {"plays": metrics.plays(track_ids)}
     if with_playlists:
         out["playlists"] = _playlists_section(conn, track_ids)
-    if with_generations:
+    # Omitted, not empty, while generations are off (AE1 §3.6).
+    if with_generations and generations.enabled(conn):
         out["generations"] = generation_facts(metrics.ordinals(track_ids))
     return out
 
@@ -940,7 +942,7 @@ def track_detail(conn, track_id, window):
     # Unfollowed playlists excluded, removed rows included -- the same rows
     # entities.track_detail reads, and for the same reason.
     mem_rows = conn.execute(
-        "SELECT m.playlist_id, m.position, m.added_at, m.removed_at FROM membership m "
+        "SELECT m.playlist_id, m.position, m.added_at, m.removed_at FROM counted_membership m "
         "JOIN snapshot s ON s.playlist_id = m.playlist_id "
         "WHERE m.track_id = ? AND s.unfollowed_at IS NULL "
         "ORDER BY s.name COLLATE NOCASE, m.added_at, m.id",
@@ -1533,15 +1535,18 @@ def entity_metrics(conn, type_, ids, window):
     all_tracks = list({t for ts in cov.values() for t in ts})
     plays = metrics.plays_by_track(all_tracks)
     mem = metrics.memberships_by_track(all_tracks) if type_ != "playlist" else None
-    ords = metrics.ordinals_by_track(all_tracks) if type_ != "playlist" else None
+    generations_on = generations.enabled(conn)
+    ords = metrics.ordinals_by_track(all_tracks) if type_ != "playlist" and generations_on else None
     out = {}
     for i in ids:
         m = {"plays": metrics.plays(cov[i], plays)}
         if type_ != "playlist":
-            facts = generation_facts(metrics.ordinals(cov[i], ords))
             m["memberships"] = metrics.memberships(cov[i], mem)
-            m["generations"] = facts["total"]
-            m["tenure"] = facts["tenure"]
+            # `generations` and `tenure` are omitted while generations are off (AE1 §3.6).
+            if generations_on:
+                facts = generation_facts(metrics.ordinals(cov[i], ords))
+                m["generations"] = facts["total"]
+                m["tenure"] = facts["tenure"]
         if type_ in CONTEXTED:
             m["context_plays"] = metrics.context_plays(type_, i)
         out[i] = m
@@ -1551,6 +1556,12 @@ def entity_metrics(conn, type_, ids, window):
 def list_entities(conn, type_, filters, sort, window, page, per_page):
     """§7: one type's filtered, sorted, paginated list. `filters` is the
     already-validated {name: value} dict; `sort` a list of (key, descending)."""
+    # The generation filter and the two generation sort keys are refused outright
+    # while the account has generations off (AE1 §3.6), never quietly ignored.
+    if not generations.enabled(conn) and (
+        filters.get("generation") is not None or any(k in ("generations", "tenure") for k, _ in sort)
+    ):
+        raise ApiError("generations_off", 400, "this account has generations off")
     ids = _candidate_ids(conn, type_, filters)
 
     # Metric filters run on the SQL-filtered set, computed set-based for it.
@@ -1869,7 +1880,8 @@ def status(conn):
             "playlists": one("SELECT COUNT(*) FROM snapshot WHERE unfollowed_at IS NULL"),
             **{PLURAL[t]: tiers[t]["total"] for t in GROUP_TIERS},
             "plays": one("SELECT COUNT(*) FROM play"),
-            "generations": one("SELECT COUNT(*) FROM generation"),
+            # null while generations are off, like every other generation surface.
+            "generations": one("SELECT COUNT(*) FROM generation") if generations.enabled(conn) else None,
         },
     }
 

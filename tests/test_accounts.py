@@ -594,3 +594,45 @@ def test_a_strangers_error_page_carries_no_account_menu(anon_client):
 
     assert resp.status_code == 404 and 'id="navbar"' in page
     assert "nav-account" not in page and 'href="/account"' not in page
+
+
+# -- AE1 §8: the account pages wear the app's navbar -------------------------
+
+
+ACCOUNT_PAGES = ("/account", "/account/keys", "/account/password", "/account/totp", "/account/fresh")
+
+
+def test_the_account_pages_render_the_navbar_and_the_sign_in_pages_do_not(client, anon_client):
+    # source: everyone-settings-AE1.md §8 -- /account, /account/keys and the
+    # signed-in steps render inside the app shell with navbar and theme; sign-in,
+    # sign-up, recovery and reset keep the bare shell, nobody being signed in.
+    for path in ACCOUNT_PAGES:
+        response = client.get(path)
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200, path
+        assert 'id="navbar"' in body and 'id="theme-toggle"' in body, path
+        assert "js/theme.js" in body and "bootstrap.bundle.min.js" in body, path
+
+    for path in ("/login", "/forgot", "/signup"):
+        body = anon_client.get(path).get_data(as_text=True)
+        assert 'id="navbar"' not in body, path
+
+
+def test_the_account_pages_keep_the_auth_layers_csp_and_load_nothing_it_forbids(client):
+    # source: everyone-settings-AE1.md §8 -- the pages keep PAGE_HEADERS' CSP, so
+    # everything the navbar brings must satisfy it: no inline script beyond the
+    # one hashed theme script, no inline style, nothing off-site.
+    import re
+
+    from auth import gate
+
+    for path in ACCOUNT_PAGES:
+        response = client.get(path)
+        body = response.get_data(as_text=True)
+        assert response.headers["Content-Security-Policy"] == gate.PAGE_HEADERS["Content-Security-Policy"], path
+        inline = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", body)
+        assert len(inline) == 1, (path, inline)
+        assert " style=" not in body and "<style" not in body, path
+        assert not re.findall(r'(?:src|href)="https?://', body), path
+        # The search box's dropdown draws off-site covers, which img-src forbids.
+        assert 'id="nav-search-form"' not in body, path

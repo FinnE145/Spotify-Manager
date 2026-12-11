@@ -1002,9 +1002,12 @@ def test_playlist_detail_selects_every_snapshot_column_and_no_others(conn):
         "description", "last_pull_error", "excluded", "generation_declined",
         "tracks_pulled_snapshot_id",
     }
+    # owner_id and collaborative (AE1 §4.1) are read by the `counted_membership`
+    # view alone, so neither page selects them -- named here so the exclusion is
+    # a decision and not a gap.
     assert set(data["playlist"].keys()) == {
         r["name"] for r in conn.execute("PRAGMA table_info(snapshot)")
-    }
+    } - {"owner_id", "collaborative"}
 
 
 def test_playlist_detail_keeps_removed_rows_but_totals_only_the_live_ones(conn):

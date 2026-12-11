@@ -32,11 +32,11 @@ import builders
         # two ids to be a grouping at all.
         ("get", "/dev/canonical/review?tracks=onlyone", {}, 400,
          "tracks= needs at least 2 track ids"),
-        # source: app.py dev_generations_confirm -- the decision is a closed
+        # source: app.py generations_confirm -- the decision is a closed
         # yes/no set; anything else is a malformed submission, not a "no".
-        ("post", "/dev/generations/confirm", {"data": {"playlist_id": "p1"}}, 400,
+        ("post", "/generations/confirm", {"data": {"playlist_id": "p1"}}, 400,
          "playlist_id and a yes/no decision are required"),
-        ("post", "/dev/generations/confirm",
+        ("post", "/generations/confirm",
          {"data": {"playlist_id": "p1", "decision": "maybe"}}, 400,
          "playlist_id and a yes/no decision are required"),
         # source: app.py exclude_snapshot_playlists -- an empty list is
@@ -185,7 +185,7 @@ def test_generations_confirm_wraps_an_unknown_playlist_as_400(client):
     # turn into a 400 rather than a 500 -- a playlist_id can be typed into the
     # hidden form field just as easily as any other.
     resp = client.post(
-        "/dev/generations/confirm",
+        "/generations/confirm",
         data={"playlist_id": "no-such-playlist", "decision": "yes"},
     )
 

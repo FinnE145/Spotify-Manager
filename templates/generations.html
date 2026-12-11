@@ -10,11 +10,11 @@
      it, so it is the page's one outbound action, not one route among several. #}
   <div class="d-flex justify-content-between align-items-center gap-3">
     <h1>Generations</h1>
-    <a href="{{ url_for('dev_generations_tenure', tier=tier) }}"
+    <a href="{{ url_for('generations_tenure', tier=tier) }}"
        class="btn btn-sm btn-outline-emphasis">Tenure table <i class="bi bi-arrow-right"></i></a>
   </div>
 
-  {{ generation_confirm_banner(pending_generation, "dev_generations") }}
+  {{ generation_confirm_banner(pending_generation, "generations_page") }}
 
   {# Real links, not Bootstrap's JS tab component: the tier decides what the
      server counts, so each one is a page load at its own URL. The tabs' own
@@ -22,11 +22,11 @@
   <ul class="nav nav-tabs">
     <li class="nav-item">
       <a class="nav-link {{ 'active' if tier == 'version' }}"
-         href="{{ url_for('dev_generations', tier='version') }}">Version</a>
+         href="{{ url_for('generations_page', tier='version') }}">Version</a>
     </li>
     <li class="nav-item">
       <a class="nav-link {{ 'active' if tier == 'song' }}"
-         href="{{ url_for('dev_generations', tier='song') }}">Song</a>
+         href="{{ url_for('generations_page', tier='song') }}">Song</a>
     </li>
   </ul>
 
@@ -45,6 +45,7 @@
         <th>Carried in</th>
         <th>New</th>
         <th>Survived to next</th>
+        <th></th>
       </tr>
     </thead>
     <tbody>
@@ -58,12 +59,38 @@
         <td>{{ g.carried_in }}</td>
         <td>{{ g.new_in }}</td>
         <td>{{ g.survived_out if g.survived_out is not none else "—" }}</td>
+        <td class="text-nowrap">
+          {# Newest first on this page, so the arrow down is the earlier generation. #}
+          <form method="post" action="{{ url_for('generations_move') }}" class="d-inline">
+            <input type="hidden" name="playlist_id" value="{{ g.playlist_id }}">
+            <button type="submit" name="direction" value="earlier" class="btn btn-sm btn-outline-secondary"
+                    title="Earlier" aria-label="Move {{ g.name }} earlier" {{ 'disabled' if loop.last }}><i class="bi bi-arrow-down"></i></button>
+            <button type="submit" name="direction" value="later" class="btn btn-sm btn-outline-secondary"
+                    title="Later" aria-label="Move {{ g.name }} later" {{ 'disabled' if loop.first }}><i class="bi bi-arrow-up"></i></button>
+          </form>
+          <form method="post" action="{{ url_for('generations_remove') }}" class="d-inline" data-two-step>
+            <input type="hidden" name="playlist_id" value="{{ g.playlist_id }}">
+            <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Remove {{ g.name }}"><i class="bi bi-x-lg"></i> Remove</button>
+          </form>
+        </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   {% else %}
-  <p class="empty">No generations yet. Run <code>scripts/seed_generations.py</code>.</p>
+  <p class="empty">No generations yet.</p>
   {% endif %}
+
+  <form method="post" action="{{ url_for('generations_add') }}" class="d-flex gap-2 align-items-center mt-3">
+    <label for="add-generation" class="form-label mb-0">Add a generation</label>
+    <select id="add-generation" name="playlist_id" class="form-select form-select-sm w-auto" required>
+      <option value="" disabled selected>Choose a playlist</option>
+      {% for p in addable %}
+      <option value="{{ p.playlist_id }}">{{ p.name }} ({{ p.started_at[:10] if p.started_at else "no start date" }}{{ ", unfollowed" if p.unfollowed_at }})</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-primary" {{ 'disabled' if not addable }}>Add</button>
+  </form>
+  <script src="{{ url_for('static', filename='js/generations.js') }}"></script>
 </main>
 {% endblock %}

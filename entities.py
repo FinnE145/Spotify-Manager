@@ -130,7 +130,7 @@ def playlists_for_tracks(conn, track_ids):
         f"""
         SELECT m.playlist_id, s.name AS playlist_name, s.image_url AS playlist_image_url,
                m.track_id, m.added_at, m.removed_at
-        FROM membership m
+        FROM counted_membership m
         JOIN snapshot s ON s.playlist_id = m.playlist_id
         WHERE m.track_id IN ({placeholders}) AND s.unfollowed_at IS NULL
         ORDER BY s.name COLLATE NOCASE, m.added_at
@@ -408,9 +408,12 @@ def group_detail(conn, tier, group_id):
     tracks_by_id = {t["track_id"]: t for t in member_tracks}
     breadcrumb = _breadcrumb(conn, tier, track_ids, tracks_by_id)
 
-    ordinals = generations.presence_for_tracks(conn, track_ids)
+    # AE1 §3.6: with generations off the strip is not built at all, rather than
+    # built and hidden -- the template shows no Generations section either.
+    generations_on = generations.enabled(conn)
+    ordinals = generations.presence_for_tracks(conn, track_ids) if generations_on else []
     runs = generations.runs(ordinals) if ordinals else []
-    spans = generations.generation_spans(conn)
+    spans = generations.generation_spans(conn) if generations_on else []
 
     return {
         "tier": tier,
@@ -431,6 +434,7 @@ def group_detail(conn, tier, group_id):
             if tier == "song"
             else scoring.get_both(conn, tier, group_id)
         ),
+        "generations_on": generations_on,
         "spans": spans,
         "ordinals": ordinals,
         "tenure": max((end - start + 1 for start, end in runs), default=0),
@@ -457,7 +461,7 @@ def track_detail(conn, track_id):
         """
         SELECT m.playlist_id, s.name AS playlist_name, s.image_url AS playlist_image_url,
                m.added_at, m.removed_at, m.position
-        FROM membership m
+        FROM counted_membership m
         JOIN snapshot s ON s.playlist_id = m.playlist_id
         WHERE m.track_id = ? AND s.unfollowed_at IS NULL
         ORDER BY s.name COLLATE NOCASE, m.added_at
@@ -538,9 +542,13 @@ def playlist_detail(conn, playlist_id):
         (playlist_id,),
     ).fetchone()
 
-    generation = conn.execute(
-        "SELECT ordinal FROM generation WHERE playlist_id = ?", (playlist_id,)
-    ).fetchone()
+    # With generations off a playlist is not one (§3.6): None here is what keeps
+    # the page's generation view, its toggle and v1's `generation` all away.
+    generation = (
+        conn.execute("SELECT ordinal FROM generation WHERE playlist_id = ?", (playlist_id,)).fetchone()
+        if generations.enabled(conn)
+        else None
+    )
 
     return {
         "playlist": playlist,
@@ -731,6 +739,7 @@ def artist_detail(conn, artist_id):
 
     Spends at most one Spotify request, on first view only, by the same
     detail_pulled_at guard shape as album_detail (entity-pages-K.md §7.1)."""
+    generations_on = generations.enabled(conn)
 
     def _load():
         return conn.execute(
@@ -824,8 +833,9 @@ def artist_detail(conn, artist_id):
         "featured_tracks": featured_rows,
         "albums": album_rows,
         "playlists": list(playlists_seen.values()),
-        "ordinals": generations.presence_for_tracks(conn, all_track_ids),
-        "spans": generations.generation_spans(conn),
+        "generations_on": generations_on,
+        "ordinals": generations.presence_for_tracks(conn, all_track_ids) if generations_on else [],
+        "spans": generations.generation_spans(conn) if generations_on else [],
         "stats": play_stats(conn, all_track_ids),
         "context_stats": context_stats(conn, "artist", artist_id),
         "score": scoring.artist_group_score(conn, [artist_id]),

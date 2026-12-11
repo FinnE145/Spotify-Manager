@@ -25,6 +25,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 import canonical
 import db
+import generations
 import resources
 from auth import api_keys, flask_layer, gate
 from resources import ApiError
@@ -127,7 +128,8 @@ _FILTER_PARAMS = {
                      choices=("primary", "featured")),
     "album": P("album", "str", "On this album id."),
     "playlist": P("playlist", "str", "Live in this playlist id."),
-    "generation": P("generation", "int", "Present in this generation (ordinal)."),
+    "generation": P("generation", "int", "Present in this generation (ordinal). 400 `generations_off` "
+                    "while the account has generations off."),
     "min_ms": P("min_ms", "int", "Duration in ms at least this (a group's is its representative's).", minimum=0),
     "max_ms": P("max_ms", "int", "Duration in ms at most this.", minimum=0),
     "year_from": P("year_from", "int", "Release year at least this (a group's is its earliest member's)."),
@@ -138,7 +140,8 @@ _FILTER_PARAMS = {
 }
 _SORT_DOC = (
     "Ordered, comma-separated sort keys, each optionally prefixed `-` for descending "
-    "(e.g. `-memberships,-plays`). Keys for this type: {keys}. An id tie-break is always appended."
+    "(e.g. `-memberships,-plays`). Keys for this type: {keys}. An id tie-break is always appended. "
+    "`generations` and `tenure` answer 400 `generations_off` while the account has generations off."
 )
 
 # endpoint name -> its declared params, for the index
@@ -600,6 +603,13 @@ def contexts():
 _TIER = P("tier", "enum", "Count groups at this tier.", default="version", choices=("version", "song"))
 
 
+def _generations_or_404():
+    """Every /generations path is 404 `generations_off` while the account has
+    generations off (AE1 §3.6): a surface that is not there, not an empty one."""
+    if not generations.enabled(db.get_db()):
+        raise ApiError("generations_off", 404, "this account has generations off")
+
+
 @route("/generations", params=[_TIER])
 def generations_index():
     """Every generation in ordinal order: `{items, total}`.
@@ -609,8 +619,12 @@ def generations_index():
     `carried`/`new` count groups at `tier` (default version) that did / did not
     also appear in the previous generation. Tenure has no endpoint of its own:
     it is /api/v1/versions?sort=-tenure, and every entity detail carries its
-    `generations` section. Spends no Spotify request."""
+    `generations` section. While the account has generations off this and every
+    other /generations path is 404 `generations_off`, the `generations` and
+    `tenure` metrics and the `generations` section are left out, and a playlist's
+    `generation` is null. Spends no Spotify request."""
     a = parse_args(_PARAMS["generations_index"])
+    _generations_or_404()
     rows = resources.generations_list(db.get_db(), a["tier"])
     return jsonify({"items": rows, "total": len(rows)})
 
@@ -619,6 +633,7 @@ def generations_index():
 def generations_pending():
     """The unanswered new-generation prompt as `{playlist, name}`, or null."""
     parse_args([])
+    _generations_or_404()
     return jsonify(resources.pending_generation(db.get_db()))
 
 
@@ -632,6 +647,7 @@ def generation_detail(ordinal):
     generation, null for the newest. The only unpaginated list in the API, since a
     generation is bounded by one playlist. Spends no Spotify request."""
     a = parse_args(_PARAMS["generation_detail"])
+    _generations_or_404()
     data = resources.generation_detail(db.get_db(), ordinal, a["tier"])
     if data is None:
         raise _not_found("generation")
@@ -666,6 +682,7 @@ def _generations_response(rows):
 
 def _answer_pending(answer):
     parse_args([])
+    _generations_or_404()
     body = _body("playlist_id")
     playlist_id = body.get("playlist_id")
     if not isinstance(playlist_id, str) or not playlist_id:

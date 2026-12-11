@@ -78,6 +78,54 @@
         </div>
         <button type="submit" class="btn btn-primary">Save</button>
       </form>
+      {% if app_status.connected %}
+      <form method="post" action="{{ url_for('settings_playlist_create') }}" class="mt-2">
+        <button type="submit" class="btn btn-outline-secondary"><i class="bi bi-plus-lg"></i> Create it for me</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Generations{{ help("A generation is one playlist in a chain you replace as your taste moves on, such as a numbered favourites playlist. With generations on, how long a song stays in the chain counts toward its score. Turning them off hides generations everywhere and scores without them; nothing is deleted, and turning them back on restores everything.", "generations") }}</h2>
+      <form method="post" action="{{ url_for('settings_generations') }}">
+        <input type="hidden" name="generations" value="0">
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" role="switch" id="generations" name="generations" value="1"
+                 {% if generations_on %}checked{% endif %}>
+          <label class="form-check-label" for="generations">Use generations</label>
+        </div>
+        {% if generations_on %}
+        <input type="hidden" name="suggest" value="0">
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" role="switch" id="suggest" name="suggest" value="1"
+                 {% if generation_suggest %}checked{% endif %}>
+          <label class="form-check-label" for="suggest">Suggest new generations</label>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="pattern">Name pattern{{ help("A playlist whose whole name fits the pattern is suggested as a new generation after a pull. * matches any text, # a number, ? any one character, and the case does not matter. v#.#.# matches v38.0.0.", "the pattern") }}</label>
+          <input id="pattern" name="pattern" class="form-control" type="text" maxlength="100"
+                 value="{{ generation_pattern }}">
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Library</h2>
+      <form method="post" action="{{ url_for('settings_library') }}">
+        <input type="hidden" name="count_others" value="0">
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" role="switch" id="count_others" name="count_others" value="1"
+                 {% if count_others %}checked{% endif %}>
+          <label class="form-check-label" for="count_others">Other people's playlists count as mine{{ help("Should playlists you follow but didn't make be used to determine your taste?", "other people's playlists") }}</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
     </div>
   </div>
 

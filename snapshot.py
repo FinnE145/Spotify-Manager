@@ -513,6 +513,11 @@ def _fetch_all_playlists(sp):
                 "name": p["name"],
                 "image_url": images[0]["url"] if images else None,
                 "owner": (p.get("owner") or {}).get("display_name"),
+                # The owner's id and the collaborative flag are in the listing every
+                # pull already fetches, so AE1 §4.1's ownership costs no request.
+                # `collaborative` is 0/1, never NULL, once a listing has been read.
+                "owner_id": (p.get("owner") or {}).get("id"),
+                "collaborative": 1 if p.get("collaborative") else 0,
                 "track_count": (p.get("tracks") or {}).get("total"),
                 "snapshot_id": p.get("snapshot_id"),
                 "description": p.get("description"),
@@ -524,13 +529,15 @@ def _fetch_all_playlists(sp):
 def _upsert_snapshot_playlist(conn, p):
     conn.execute(
         """
-        INSERT INTO snapshot (playlist_id, name, image_url, owner, track_count, pulled_at,
-                               snapshot_id, description)
-        VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?)
+        INSERT INTO snapshot (playlist_id, name, image_url, owner, owner_id, collaborative,
+                               track_count, pulled_at, snapshot_id, description)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)
         ON CONFLICT(playlist_id) DO UPDATE SET
             name=excluded.name,
             image_url=excluded.image_url,
             owner=excluded.owner,
+            owner_id=excluded.owner_id,
+            collaborative=excluded.collaborative,
             -- Never let a missing/null track count from the playlist-list
             -- endpoint clobber the accurate count _apply_playlist_items()
             -- computes from actually-captured tracks.
@@ -548,6 +555,8 @@ def _upsert_snapshot_playlist(conn, p):
             p["name"],
             p["image_url"],
             p["owner"],
+            p["owner_id"],
+            p["collaborative"],
             p["track_count"],
             p["snapshot_id"],
             p["description"],

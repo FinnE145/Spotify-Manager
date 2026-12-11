@@ -118,10 +118,6 @@ CASES = (
     # -- Pages ------------------------------------------------------------
     Case("index", "GET", "/"),
     Case("canvas", "GET", "/canvas"),
-    Case("audit", "GET", "/audit"),
-    Case("covers", "GET", "/covers"),
-    Case("folders", "GET", "/folders"),
-    Case("analytics", "GET", "/analytics"),
     # -- Entity pages -----------------------------------------------------
     Case("song_page", "GET", "/song/{song}"),
     Case("version_page", "GET", "/version/{version}"),
@@ -147,8 +143,8 @@ CASES = (
     Case("dev_scrobble", "GET", "/dev/scrobble"),
     Case("dev_snapshot", "GET", "/dev/snapshot"),
     Case("dev_canonical", "GET", "/dev/canonical"),
-    Case("dev_generations", "GET", "/dev/generations"),
-    Case("dev_generations_tenure", "GET", "/dev/generations/tenure"),
+    Case("generations_page", "GET", "/generations"),
+    Case("generations_tenure", "GET", "/generations/tenure"),
     Case("canonical_review", "GET", "/dev/canonical/review"),
     Case("canonical_cross", "GET", "/dev/canonical/cross"),
     # A redirect by design (302 to the viewer, deep-linked) -- a stable
@@ -169,8 +165,13 @@ CASES = (
     Case("settings_spotify_app_remove", "POST", "/settings/spotify-app/remove"),
     Case("settings_spotify_disconnect", "POST", "/settings/spotify/disconnect"),
     Case("settings_playlist", "POST", "/settings/playlist", form={"playlist": ""}),
+    # Not connected in the sweep's fixture library, so it answers with a redirect and
+    # makes no request; the creation itself is tested against the fake in test_roundtrip.py.
+    Case("settings_playlist_create", "POST", "/settings/playlist/create"),
     Case("settings_scrobbler", "POST", "/settings/scrobbler", form={"enabled": "1"}),
     Case("settings_shared", "POST", "/settings/shared", form={"inherit": "1"}),
+    Case("settings_generations", "POST", "/settings/generations", form={"generations": "1"}),
+    Case("settings_library", "POST", "/settings/library", form={"count_others": "0"}),
     Case("song_by_track", "GET", "/song/by-track/{track}"),
     Case("version_by_track", "GET", "/version/by-track/{track}"),
     Case("recording_by_track", "GET", "/recording/by-track/{track}"),
@@ -249,10 +250,18 @@ CASES = (
     Case("unmerge_artist", "POST", "/api/artists/unmerge", json={"artist_id": "{artist}"}),
     # -- Generations ------------------------------------------------------
     Case(
-        "dev_generations_confirm",
+        "generations_confirm",
         "POST",
-        "/dev/generations/confirm",
+        "/generations/confirm",
         form={"playlist_id": "{generation_playlist}", "decision": "no"},
+    ),
+    Case("generations_add", "POST", "/generations/add", form={"playlist_id": "{generation_playlist}"}),
+    Case("generations_remove", "POST", "/generations/remove", form={"playlist_id": "{generation_playlist}"}),
+    Case(
+        "generations_move",
+        "POST",
+        "/generations/move",
+        form={"playlist_id": "{generation_playlist}", "direction": "earlier"},
     ),
     # -- Canvas API -------------------------------------------------------
     Case("get_board", "GET", "/api/board"),
@@ -360,20 +369,20 @@ CASES = (
         "/api/canonical/cross/listing?cross=zzz",
         variant="cross",
     ),
-    Case("dev_generations", "GET", "/dev/generations?tier=song", variant="song"),
-    Case("dev_generations_tenure", "GET", "/dev/generations/tenure?tier=song", variant="song"),
+    Case("generations_page", "GET", "/generations?tier=song", variant="song"),
+    Case("generations_tenure", "GET", "/generations/tenure?tier=song", variant="song"),
     Case(
-        "dev_generations_tenure",
+        "generations_tenure",
         "GET",
-        "/dev/generations/tenure?sort=score&page=2",
+        "/generations/tenure?sort=score&page=2",
         variant="sorted",
     ),
     # An unrecognised sort falls back to "tenure" rather than reaching SQL --
     # the whitelist is what keeps `sort` out of an interpolated ORDER BY.
     Case(
-        "dev_generations_tenure",
+        "generations_tenure",
         "GET",
-        "/dev/generations/tenure?sort=;drop",
+        "/generations/tenure?sort=;drop",
         variant="bad_sort",
     ),
     Case("export", "GET", "/api/export?cutoff=100", variant="cutoff"),

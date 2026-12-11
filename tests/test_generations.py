@@ -37,15 +37,12 @@ def _gen(conn, ordinal, playlist_id=None):
 # -- generation_spans -----------------------------------------------------
 
 
-def test_generation_spans_started_at_is_the_earliest_live_membership(conn):
-    # source: generations-B.md §Spans -- "starts at the EARLIEST added_at of
-    # its LIVE memberships." Both halves of that need their own fixture row,
-    # and the second was missing until session 4's Verify (P2-008): with one
-    # live membership, MIN and MAX are the same row, so `MAX(m.added_at)` --
-    # the plain misreading of "starts at" -- passed the whole suite. So:
-    # a removed row EARLIER than every live one (which a missing
-    # `removed_at IS NULL` would wrongly pick), and two live rows at
-    # different dates (so only MIN gets the answer right).
+def test_generation_spans_started_at_is_the_earliest_membership_removed_ones_included(conn):
+    # source: everyone-settings-AE1.md §3.3 + owner's answer 2026-12-11 -- a
+    # generation counts every membership its playlist ever held, so an
+    # unfollowed playlist (all memberships ended) still has a start date. The
+    # earliest row is a REMOVED one and a later live one exists, so a
+    # live-only MIN (the old rule) gives March and MAX gives May.
     p1 = _gen(conn, 1)
     t1 = builders.make_track(conn, "t1")
     t2 = builders.make_track(conn, "t2")
@@ -56,7 +53,7 @@ def test_generation_spans_started_at_is_the_earliest_live_membership(conn):
 
     spans = generations.generation_spans(conn)
 
-    assert spans[0]["started_at"] == "2026-03-01T00:00:00Z"
+    assert spans[0]["started_at"] == "2026-01-01T00:00:00Z"
 
 
 def test_generation_spans_ends_when_next_generation_starts(conn):
@@ -165,7 +162,7 @@ def test_generations_carried_in_counts_a_different_track_id_of_same_version(conn
 
 def test_generations_new_in_is_group_count_minus_carried_in(conn):
     # source: generations-B.md 'Runs, and the three numbers' / the
-    # /dev/generations list -- carried/new is a split of the same total, so
+    # /generations list -- carried/new is a split of the same total, so
     # new_in is whatever carried_in is not.
     ta = builders.make_track(conn, "ta")
     tb = builders.make_track(conn, "tb")
@@ -311,10 +308,10 @@ def test_generations_rejects_an_invalid_tier(conn):
         generations.generations(conn, tier="version_id; DROP TABLE track--")
 
 
-def test_generations_removed_membership_does_not_count_as_present(conn):
-    # source: generations-B.md §Removals never happened -- "A track with
-    # removed_at set is treated as never having been in that generation at
-    # all."
+def test_generations_a_removed_membership_still_counts_as_present(conn):
+    # source: everyone-settings-AE1.md §3.3 + owner's answer 2026-12-11 -- a
+    # generation's playlist counts every track it ever held, removed or not
+    # (replaces generations-B.md's "removed_at set = never in the generation").
     ta = builders.make_track(conn, "ta")
     builders.make_group(conn, [ta])
     p1 = _gen(conn, 1)
@@ -324,7 +321,7 @@ def test_generations_removed_membership_does_not_count_as_present(conn):
 
     rows = generations.generations(conn, tier="version")
 
-    assert rows[0]["group_count"] == 0
+    assert rows[0]["group_count"] == 1
 
 
 # -- runs() -----------------------------------------------------------------
@@ -566,27 +563,38 @@ def test_presence_for_tracks_a_track_with_no_membership_is_absent(conn):
 # -- pending_new_generation -----------------------------------------------
 
 
-def test_pending_new_generation_surfaces_lowest_major_first(conn):
-    # source: generations-B.md §Detecting a new generation -- "collects
-    # every candidate but surfaces only the lowest-major one at a time."
-    # Insert the HIGHER major first, to prove it's sorted, not first-found.
-    builders.make_playlist(conn, "p-high", name="v40.0.0")
-    builders.make_playlist(conn, "p-low", name="v38.0.0")
+def test_pending_new_generation_surfaces_the_oldest_start_date_first(conn):
+    # source: everyone-settings-AE1.md §3.4 -- candidates are offered oldest
+    # start date first, not lowest major (replaces generations-B.md's
+    # lowest-major rule). The LOWER major starts LATER, and is inserted first,
+    # so lowest-major and first-found both pick the wrong one.
+    builders.make_playlist(conn, "p-low-major", name="v38.0.0")
+    builders.make_membership(conn, "p-low-major", "t1", added_at="2026-06-01T00:00:00Z")
+    builders.make_playlist(conn, "p-high-major", name="v40.0.0")
+    builders.make_membership(conn, "p-high-major", "t2", added_at="2026-02-01T00:00:00Z")
 
     pending = generations.pending_new_generation(conn)
 
-    assert pending["ordinal"] == 38
-    assert pending["playlist_id"] == "p-low"
+    assert pending["playlist_id"] == "p-high-major"
 
 
-def test_pending_new_generation_excludes_existing_ordinal(conn):
-    # source: generations-B.md 'Detecting a new generation' -- a candidate's
-    # major must be "not already a `generation.ordinal`".
-    builders.make_generation(conn, ordinal=37, playlist_id="p-existing")
+def test_pending_new_generation_excludes_a_playlist_that_is_already_a_generation(conn):
+    # source: everyone-settings-AE1.md §3.4 -- a candidate is a non-generation
+    # playlist; being one is decided by playlist, no longer by the major.
+    builders.make_generation(conn, ordinal=5, playlist_id="p-existing")
     conn.execute("UPDATE snapshot SET name = 'v37.0.0' WHERE playlist_id = 'p-existing'")
     conn.commit()
 
     assert generations.pending_new_generation(conn) is None
+
+
+def test_pending_new_generation_does_not_treat_a_shared_major_as_taken(conn):
+    # source: everyone-settings-AE1.md §3.3 -- the major number decides nothing
+    # any more: v37.0.0 is a candidate even though generation 37 exists.
+    builders.make_generation(conn, ordinal=37, playlist_id="p-37")
+    builders.make_playlist(conn, "p-new", name="v37.1.0")
+
+    assert generations.pending_new_generation(conn)["playlist_id"] == "p-new"
 
 
 def test_pending_new_generation_excludes_declined(conn):
@@ -602,9 +610,10 @@ def test_pending_new_generation_excludes_declined(conn):
 @pytest.mark.parametrize(
     "name", ["v37.0", "Finn All", "v37.0.0 extra", "xv37.0.0", "v37.0.0.0"]
 )
-def test_pending_new_generation_regex_is_anchored(conn, name):
-    # source: generations-B.md §Detecting a new generation -- the regex is
-    # "^v(\\d+)\\.\\d+\\.\\d+$", fully anchored. Near-misses must not match.
+def test_pending_new_generation_default_pattern_is_anchored(conn, name):
+    # source: everyone-settings-AE1.md §3.2 -- the default pattern v#.#.# matches
+    # the whole name, exactly as the old ^v(\d+)\.\d+\.\d+$ did. Near-misses
+    # must not match.
     builders.make_playlist(conn, "p-1", name=name)
 
     assert generations.pending_new_generation(conn) is None
@@ -619,18 +628,25 @@ def test_pending_new_generation_none_when_no_candidates(conn):
 # -- confirm_generation / decline_generation -------------------------------
 
 
-def test_confirm_generation_derives_ordinal_from_playlist_name(conn):
-    # source: generations-B.md §Detecting a new generation -- "The ordinal
-    # comes from the major number in the name, so it never needs typing."
-    builders.make_playlist(conn, "p-37", name="v37.0.0")
+def test_confirm_generation_places_by_start_date_not_by_the_name(conn):
+    # source: everyone-settings-AE1.md §3.3/§3.4 -- confirm inserts by start
+    # date and shifts later ordinals up. The new playlist's NAME says v99 and
+    # starts between two existing generations, so the name's major (99) and
+    # "append last" are both wrong answers.
+    builders.make_generation(conn, ordinal=1, playlist_id="p-a")
+    builders.make_membership(conn, "p-a", "t1", added_at="2026-01-01T00:00:00Z")
+    builders.make_generation(conn, ordinal=2, playlist_id="p-c")
+    builders.make_membership(conn, "p-c", "t2", added_at="2026-09-01T00:00:00Z")
+    builders.make_playlist(conn, "p-b", name="v99.0.0")
+    builders.make_membership(conn, "p-b", "t3", added_at="2026-05-01T00:00:00Z")
 
-    generations.confirm_generation(conn, "p-37")
+    generations.confirm_generation(conn, "p-b")
     conn.commit()
 
-    row = conn.execute(
-        "SELECT ordinal FROM generation WHERE playlist_id = ?", ("p-37",)
-    ).fetchone()
-    assert row["ordinal"] == 37
+    order = [r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation ORDER BY ordinal")]
+    assert order == ["p-a", "p-b", "p-c"]
+    ordinals = [r["ordinal"] for r in conn.execute("SELECT ordinal FROM generation ORDER BY ordinal")]
+    assert ordinals == [1, 2, 3]
 
 
 def test_confirm_generation_raises_for_missing_snapshot_row(conn):
@@ -638,32 +654,6 @@ def test_confirm_generation_raises_for_missing_snapshot_row(conn):
     # from the playlist's name, so a playlist with no snapshot row has none.
     with pytest.raises(ValueError):
         generations.confirm_generation(conn, "no-such-playlist")
-
-
-def test_confirm_generation_raises_for_non_matching_name(conn):
-    # source: generations-B.md 'Detecting a new generation' -- the name must
-    # match `^v(\d+)\.\d+\.\d+$`; the ordinal is read out of it.
-    builders.make_playlist(conn, "p-bad", name="Not A Generation")
-
-    with pytest.raises(ValueError):
-        generations.confirm_generation(conn, "p-bad")
-
-
-def test_confirm_generation_insert_or_ignore_swallows_a_conflicting_ordinal(conn):
-    # source: generations-B.md §Detecting a new generation -- "Known
-    # limitation, documented as current behavior (P1-016): the insert is
-    # INSERT OR IGNORE -- a conflicting ordinal or playlist id is silently
-    # swallowed, and Finn is redirected as if it succeeded."
-    builders.make_generation(conn, ordinal=37, playlist_id="p-original")
-    builders.make_playlist(conn, "p-conflict", name="v37.0.0")
-
-    generations.confirm_generation(conn, "p-conflict")
-    conn.commit()
-
-    row = conn.execute(
-        "SELECT playlist_id FROM generation WHERE ordinal = 37"
-    ).fetchone()
-    assert row["playlist_id"] == "p-original"
 
 
 def test_confirm_generation_does_not_commit(conn):
@@ -863,7 +853,7 @@ def test_generation_view_returns_the_span_of_that_generation_not_another(conn):
     assert span["ended_at"] == "2026-03-01T00:00:00Z"
 
 
-# -- entities.tenure_page -- /dev/generations/tenure's read path ------------
+# -- entities.tenure_page -- /generations/tenure's read path ------------
 #
 # The function lives in `entities.py` rather than here, and that is a
 # deliberate exception recorded as P3-006: it ranks every row by score before
@@ -1001,3 +991,268 @@ def test_tenure_page_reports_the_tier_it_was_asked_for_alongside_that_tier_s_ids
     assert data["tier"] == "song"
     assert groups["song"] in listed
     assert groups["version"] not in listed
+
+
+# -- AE1: the pattern, the settings, ordering by hand -----------------------
+
+
+@pytest.mark.parametrize(
+    "pattern, name, expected",
+    [
+        ("v#.#.#", "v37.0.0", True),
+        ("v#.#.#", "V37.0.0", True),
+        ("v#.#.#", "v1234.56.789", True),
+        ("v#.#.#", "v37.0", False),
+        ("v#.#.#", "xv37.0.0", False),
+        ("v#.#.#", "v37.0.0 extra", False),
+        ("v#.#.#", "v37.0.0.0", False),
+        ("v#.#.#", "v.0.0", False),
+        ("v#.#.#", "v37x0x0", False),
+        ("a?c", "abc", True),
+        ("a?c", "ac", False),
+        ("a?c", "abbc", False),
+        ("a*c", "ac", True),
+        ("a*c", "abbbc", True),
+        ("a*c", "abbbd", False),
+        ("*", "", True),
+        ("a(b)[c]+", "a(b)[c]+", True),
+        ("a(b)[c]+", "abccc", False),
+        ("a.c", "abc", False),
+        ("a.c", "a.c", True),
+    ],
+)
+def test_matches_follows_the_pattern_syntax(pattern, name, expected):
+    # source: everyone-settings-AE1.md §3.2 -- `*` any run (none included),
+    # `#` one or more digits, `?` exactly one character, everything else
+    # literally (. ( [ + included), whole name, case ignored.
+    assert generations.matches(pattern, name) is expected
+
+
+def test_matches_survives_a_pattern_built_to_backtrack(conn):
+    # source: everyone-settings-AE1.md §11 -- "a user's pattern text reaching
+    # re unescaped"; the matcher has no re to blow up. Fifty stars against a
+    # name that nearly fits would take a backtracking engine far longer than
+    # the suite's patience.
+    assert generations.matches("*a" * 50 + "b", "a" * 99) is False
+
+
+def test_the_accounts_pattern_decides_not_v_hash_dot_hash_dot_hash(conn):
+    # source: everyone-settings-AE1.md Tests -- "a test must fail if the
+    # account's pattern is ignored in favour of v#.#.#". One playlist fits only
+    # the default, one fits only the custom pattern.
+    builders.make_playlist(conn, "p-default", name="v1.2.3")
+    builders.make_playlist(conn, "p-custom", name="Favs 12")
+    generations.set_settings(conn, pattern="Favs #")
+    conn.commit()
+
+    assert generations.pending_new_generation(conn)["playlist_id"] == "p-custom"
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 101])
+def test_set_settings_refuses_an_empty_or_overlong_pattern_and_writes_nothing(conn, text):
+    # source: everyone-settings-AE1.md §3.2 -- empty or longer than 100
+    # characters is refused on save. The switch is passed too, to show the
+    # refusal comes before any write.
+    with pytest.raises(ValueError):
+        generations.set_settings(conn, on=False, pattern=text)
+
+    assert generations.enabled(conn) is True
+    assert generations.current_pattern(conn) == "v#.#.#"
+
+
+def test_set_settings_defaults_and_roundtrip(conn):
+    # source: everyone-settings-AE1.md §3.1 -- generations on, suggestions on,
+    # pattern v#.#.# until changed; absent keys are the defaults.
+    assert (generations.enabled(conn), generations.suggesting(conn), generations.current_pattern(conn)) == (
+        True,
+        True,
+        "v#.#.#",
+    )
+
+    generations.set_settings(conn, on=False, suggest=False, pattern=" gen * ")
+
+    assert (generations.enabled(conn), generations.suggesting(conn), generations.current_pattern(conn)) == (
+        False,
+        False,
+        "gen *",
+    )
+
+
+def test_set_settings_reports_whether_the_switch_changed(conn):
+    # source: everyone-settings-AE1.md §3.1 -- the switch is a scoring input, so
+    # the caller must know when it moved. Writing the same value is no change.
+    assert generations.set_settings(conn, on=True) is False
+    assert generations.set_settings(conn, on=False) is True
+    assert generations.set_settings(conn, on=False) is False
+    assert generations.set_settings(conn, suggest=False) is False
+
+
+def test_no_suggestion_while_generations_or_suggestions_are_off(conn):
+    # source: everyone-settings-AE1.md §3.4 -- with suggestion off, or
+    # generations off, pending_new_generation returns None.
+    builders.make_playlist(conn, "p-1", name="v5.0.0")
+    assert generations.pending_new_generation(conn) is not None
+
+    generations.set_settings(conn, suggest=False)
+    assert generations.pending_new_generation(conn) is None
+
+    generations.set_settings(conn, suggest=True, on=False)
+    assert generations.pending_new_generation(conn) is None
+
+
+def test_an_unfollowed_playlist_is_offered_and_can_be_picked(conn):
+    # source: everyone-settings-AE1.md §3.4/§3.5 -- unfollowed playlists are
+    # offered and pickable; owner's answer 2026-12-11 makes its removed rows count.
+    builders.make_playlist(conn, "p-gone", name="v7.0.0", unfollowed_at="2026-03-01T00:00:00Z")
+    builders.make_membership(
+        conn, "p-gone", "t1", added_at="2026-01-01T00:00:00Z", removed_at="2026-03-01T00:00:00Z"
+    )
+    assert generations.pending_new_generation(conn)["playlist_id"] == "p-gone"
+    assert [r["playlist_id"] for r in generations.addable_playlists(conn)] == ["p-gone"]
+
+    generations.add_generation(conn, "p-gone")
+    conn.commit()
+
+    assert generations.generation_spans(conn)[0]["started_at"] == "2026-01-01T00:00:00Z"
+
+
+def _chain(conn):
+    """Three generations starting Jan, Jun, Sep, ordinals 1..3."""
+    for ordinal, (pid, started) in enumerate(
+        (("p-jan", "2026-01-01T00:00:00Z"), ("p-jun", "2026-06-01T00:00:00Z"), ("p-sep", "2026-09-01T00:00:00Z")), 1
+    ):
+        builders.make_generation(conn, ordinal=ordinal, playlist_id=pid)
+        builders.make_membership(conn, pid, f"t-{pid}", added_at=started)
+
+
+def _order(conn):
+    return [r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation ORDER BY ordinal")]
+
+
+def test_add_generation_with_no_start_date_goes_last(conn):
+    # source: everyone-settings-AE1.md §3.3 -- a playlist with no start date
+    # goes last, whatever its name or id sorts like.
+    _chain(conn)
+    builders.make_playlist(conn, "a-empty", name="v0.0.0")
+
+    ordinal = generations.add_generation(conn, "a-empty")
+
+    assert ordinal == 4
+    assert _order(conn) == ["p-jan", "p-jun", "p-sep", "a-empty"]
+
+
+def test_add_generation_later_than_all_is_appended(conn):
+    # source: everyone-settings-AE1.md §3.3 -- by start date; later than every
+    # existing one means last, with nothing shifted.
+    _chain(conn)
+    builders.make_playlist(conn, "p-dec", name="v4.0.0")
+    builders.make_membership(conn, "p-dec", "t-dec", added_at="2026-12-01T00:00:00Z")
+
+    assert generations.add_generation(conn, "p-dec") == 4
+    assert _order(conn) == ["p-jan", "p-jun", "p-sep", "p-dec"]
+
+
+def test_add_generation_that_is_already_one_changes_nothing(conn):
+    # source: everyone-settings-AE1.md §3.3 -- one row per playlist; adding it
+    # again is not a second generation and shifts nothing.
+    _chain(conn)
+
+    assert generations.add_generation(conn, "p-jun") == 2
+    assert _order(conn) == ["p-jan", "p-jun", "p-sep"]
+
+
+def test_add_generation_for_an_unknown_playlist_raises(conn):
+    # source: everyone-settings-AE1.md §3.4 -- confirm needs a snapshot row.
+    with pytest.raises(ValueError):
+        generations.add_generation(conn, "nope")
+
+
+def test_hand_adding_clears_a_decline(conn):
+    # source: everyone-settings-AE1.md §3.3 -- "Adding it back by hand clears
+    # the flag."
+    builders.make_playlist(conn, "p-1", name="v1.0.0", generation_declined=1)
+
+    generations.add_generation(conn, "p-1")
+
+    assert conn.execute("SELECT generation_declined FROM snapshot WHERE playlist_id = 'p-1'").fetchone()[0] == 0
+
+
+def test_remove_generation_closes_the_gap_and_declines_the_playlist(conn):
+    # source: everyone-settings-AE1.md §3.3 -- remove deletes the row, closes
+    # the gap and marks the playlist declined so it is never suggested again.
+    _chain(conn)
+    conn.execute("UPDATE snapshot SET name = 'v2.0.0' WHERE playlist_id = 'p-jun'")
+
+    generations.remove_generation(conn, "p-jun")
+
+    rows = [(r["ordinal"], r["playlist_id"]) for r in conn.execute("SELECT ordinal, playlist_id FROM generation ORDER BY ordinal")]
+    assert rows == [(1, "p-jan"), (2, "p-sep")]
+    assert conn.execute("SELECT generation_declined FROM snapshot WHERE playlist_id = 'p-jun'").fetchone()[0] == 1
+    assert generations.pending_new_generation(conn) is None
+
+
+def test_remove_generation_of_a_non_generation_does_nothing(conn):
+    # source: everyone-settings-AE1.md §3.3 -- only a generation can be
+    # removed; the playlist is not marked declined by a stray call.
+    _chain(conn)
+    builders.make_playlist(conn, "p-x", name="x")
+
+    generations.remove_generation(conn, "p-x")
+
+    assert conn.execute("SELECT generation_declined FROM snapshot WHERE playlist_id = 'p-x'").fetchone()[0] == 0
+    assert _order(conn) == ["p-jan", "p-jun", "p-sep"]
+
+
+@pytest.mark.parametrize(
+    "target, direction, expected",
+    [
+        ("p-jun", -1, ["p-jun", "p-jan", "p-sep"]),
+        ("p-jun", 1, ["p-jan", "p-sep", "p-jun"]),
+        ("p-jan", -1, ["p-jan", "p-jun", "p-sep"]),
+        ("p-sep", 1, ["p-jan", "p-jun", "p-sep"]),
+    ],
+)
+def test_move_generation_swaps_exactly_two_and_stops_at_the_ends(conn, target, direction, expected):
+    # source: everyone-settings-AE1.md §3.3 -- reorder moves one generation one
+    # place, swapping two ordinals; nothing happens past either end.
+    _chain(conn)
+
+    generations.move_generation(conn, target, direction)
+
+    assert _order(conn) == expected
+    assert [r["ordinal"] for r in conn.execute("SELECT ordinal FROM generation ORDER BY ordinal")] == [1, 2, 3]
+
+
+def test_the_suggestion_after_a_removal_does_not_offer_the_removed_one_back(conn):
+    # source: everyone-settings-AE1.md §3.3 -- a removed generation is not
+    # offered again by the suggestion, but is still in the Add list (§3.5).
+    builders.make_playlist(conn, "p-1", name="v1.0.0")
+    generations.add_generation(conn, "p-1")
+    generations.remove_generation(conn, "p-1")
+
+    assert generations.pending_new_generation(conn) is None
+    assert [r["playlist_id"] for r in generations.addable_playlists(conn)] == ["p-1"]
+
+
+def test_addable_playlists_are_newest_start_first_with_undated_last(conn):
+    # source: everyone-settings-AE1.md §3.5 -- the select is sorted by start
+    # date, newest first. Generations are left out of it.
+    _chain(conn)
+    builders.make_playlist(conn, "p-old", name="Old")
+    builders.make_membership(conn, "p-old", "t-old", added_at="2025-01-01T00:00:00Z")
+    builders.make_playlist(conn, "p-new", name="New")
+    builders.make_membership(conn, "p-new", "t-new", added_at="2026-11-01T00:00:00Z")
+    builders.make_playlist(conn, "p-none", name="Aaa undated")
+
+    assert [r["playlist_id"] for r in generations.addable_playlists(conn)] == ["p-new", "p-old", "p-none"]
+
+
+def test_the_suggestion_prefers_a_dated_playlist_to_an_undated_one(conn):
+    # source: everyone-settings-AE1.md §3.3/§3.4 -- a playlist with no start date
+    # goes last, so a dated candidate is offered before an undated one whatever
+    # their names sort like (the undated one's name sorts first here).
+    builders.make_playlist(conn, "p-undated", name="v0.0.0")
+    builders.make_playlist(conn, "p-dated", name="v9.0.0")
+    builders.make_membership(conn, "p-dated", "t1", added_at="2026-06-01T00:00:00Z")
+
+    assert generations.pending_new_generation(conn)["playlist_id"] == "p-dated"

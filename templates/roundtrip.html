@@ -114,14 +114,18 @@
         {% for p in backfill_previews %}
         <tr>
           <td>
+            {% if backfill_by_songs -%}
+            Top {{ p.songs }} songs
+            {%- else -%}
             Next {{ p.generations }} generation{{ "s" if p.generations != 1 }}
             {%- if p.range_label %} <span class="muted">({{ p.range_label }})</span>{% endif %}
+            {%- endif %}
           </td>
           <td>{{ "{:,}".format(p.album_count) }}</td>
           <td>~{{ "{:,}".format(p.requests_estimate) }}</td>
           <td>~{{ "{:,}".format(p.roundtrip_estimate) }}</td>
           <td><strong>~{{ "{:,}".format(p.requests_estimate + p.roundtrip_estimate) }}</strong></td>
-          <td><button type="button" class="btn btn-sm btn-primary" data-backfill-add="{{ p.generations }}" data-empty="{{ '1' if not p.album_count else '0' }}" {{ 'disabled' if not p.album_count }}>Add</button></td>
+          <td><button type="button" class="btn btn-sm btn-primary" data-backfill-add="{{ p.songs if backfill_by_songs else p.generations }}" data-backfill-kind="{{ 'songs' if backfill_by_songs else 'generations' }}" data-empty="{{ '1' if not p.album_count else '0' }}" {{ 'disabled' if not p.album_count }}>Add</button></td>
         </tr>
         {% endfor %}
       </tbody>

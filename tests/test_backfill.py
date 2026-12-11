@@ -817,12 +817,18 @@ def test_the_backfill_does_not_chain_into_anything(conn, fake_spotify, monkeypat
     import canonical_autogroup
     import roundtrip
 
+    import scoring
+
     assert "canonical_autogroup" not in vars(backfill)
-    assert "scoring" not in vars(backfill)
+    # AE1 §6 gives backfill.py a scoring import, to READ song scores for the
+    # score buttons. What P1-017 meant -- a run never recomputes -- is asserted
+    # behaviourally below, where a deferred import would also be caught.
 
     started = []
     monkeypatch.setattr(roundtrip, "start", lambda *a, **kw: started.append("roundtrip"))
     monkeypatch.setattr(canonical_autogroup, "run", lambda *a, **kw: started.append("autogroup"))
+    monkeypatch.setattr(scoring, "recompute", lambda *a, **kw: started.append("recompute"))
+    monkeypatch.setattr(scoring, "request_recompute", lambda *a, **kw: started.append("request_recompute"))
 
     builders.make_album(conn, album_id="al-1", total_tracks=1)
     generation_with_album(conn, 1, "al-1", ["t1"])
@@ -832,3 +838,114 @@ def test_the_backfill_does_not_chain_into_anything(conn, fake_spotify, monkeypat
     assert started == []
 
 
+
+
+# -- AE1 §6: the score buttons, with generations off -------------------------
+
+
+def _scored_song(conn, name, score, tracks_by_album):
+    """A song whose one version scores `score`; `tracks_by_album` maps album id to
+    that song's track ids on it, so one song can reach several albums."""
+    track_ids = [t for ts in tracks_by_album.values() for t in ts]
+    group = builders.make_group(conn, track_ids)
+    for album_id, ts in tracks_by_album.items():
+        builders.make_album(conn, album_id=album_id, total_tracks=len(ts) + 1, tracklist_pulled_at=None)
+        for t in ts:
+            conn.execute("UPDATE track SET album_id = ? WHERE track_id = ?", (album_id, t))
+    conn.commit()
+    builders.make_score(conn, "version", group["version"], all_time=score)
+    return group["song"]
+
+
+def _score_library(conn):
+    """Songs whose score order is the REVERSE of their id order, so a ranking by
+    id (or by insertion) picks the wrong ones. Albums: a1 and a2 belong to the
+    top song (it has a track on each), a3 to the second, a4 to the third."""
+    _scored_song(conn, "low", 10.0, {"a4": ["t-low"]})
+    _scored_song(conn, "mid", 40.0, {"a3": ["t-mid"]})
+    _scored_song(conn, "top", 90.0, {"a1": ["t-top1"], "a2": ["t-top2"]})
+
+
+def test_the_score_buttons_reach_every_album_of_the_top_songs(conn):
+    # source: everyone-settings-AE1.md §6 -- top-N songs by all-time score; their
+    # albums are every album any track of the song is on.
+    _score_library(conn)
+
+    assert backfill.work_list_songs(conn, 1)["albums"] == ["a1", "a2"]
+    assert backfill.work_list_songs(conn, 2)["albums"] == ["a1", "a2", "a3"]
+    assert backfill.work_list_songs(conn, 3)["albums"] == ["a1", "a2", "a3", "a4"]
+
+
+def test_the_score_buttons_preview_what_the_job_would_queue(conn):
+    # source: everyone-settings-AE1.md §6 / Tests -- "their previews equal what
+    # the job then queues (the existing _derive parity, extended)": the same
+    # albums, request estimate and queued-uri count either way.
+    _score_library(conn)
+
+    rows = {r["songs"]: r for r in backfill.previews_songs(conn, 0, counts=(1, 2))}
+
+    for n in (1, 2):
+        expected = backfill.work_list_songs(conn, n)
+        assert rows[n]["album_count"] == len(expected["albums"])
+        assert rows[n]["requests_estimate"] == expected["requests_estimate"]
+        assert rows[n]["queued_uris"] == expected["queued_uris"]
+    assert rows[1]["requests_estimate"] == 2  # two unfetched one-page albums
+    assert rows[1]["queued_uris"] == 2        # total_tracks = tracks + 1, per album
+
+
+def test_the_score_buttons_skip_settled_albums(conn):
+    # source: everyone-settings-AE1.md §6 -- they go through the same
+    # settled/missing arithmetic as the generation buttons (an album with
+    # nothing missing is not work).
+    _score_library(conn)
+    conn.execute("UPDATE album SET total_tracks = 1 WHERE album_id = 'a1'")
+    conn.commit()
+
+    assert backfill.work_list_songs(conn, 1)["albums"] == ["a2"]
+
+
+def test_the_score_job_runs_the_chosen_button_and_says_which(conn, fake_spotify):
+    # source: everyone-settings-AE1.md §6 -- the job's status names which button
+    # ran ("top 50"/"top 200" beside 7/2), and it fetches exactly the preview's
+    # albums.
+    _score_library(conn)
+    for album_id in ("a1", "a2", "a3", "a4"):
+        fake_spotify.add_album(fakes.spotify_album(album_id, total_tracks=2, tracks=fake_spotify.paged([])))
+
+    backfill._run(n_songs=2)
+    status = backfill.get_status()
+
+    assert status["songs"] == 2 and status["generations"] is None
+    assert status["albums_total"] == 3
+    assert {args[0] for method, args, _ in fake_spotify.calls if method == "album"} == {"a1", "a2", "a3"}
+
+
+def test_the_start_endpoint_offers_one_kind_of_button_per_switch(client, conn, fake_spotify, run_jobs_inline):
+    # source: everyone-settings-AE1.md §6 -- generations on keeps 7/2; off shows
+    # the 50/200 score buttons. The kind that is not on the page is refused.
+    import generations
+
+    assert client.post("/api/backfill/start", json={"songs": 50}).status_code == 400
+    assert client.post("/api/backfill/start", json={"generations": 2}).status_code == 200
+    generations.set_settings(conn, on=False)
+    conn.commit()
+
+    assert client.post("/api/backfill/start", json={"generations": 2}).status_code == 400
+    assert client.post("/api/backfill/start", json={"songs": 7}).status_code == 400
+    assert client.post("/api/backfill/start", json={"songs": 50}).status_code == 200
+
+
+def test_the_backfill_box_shows_the_buttons_of_the_current_switch(client, conn):
+    # source: everyone-settings-AE1.md §6 / D9 -- Top 50 songs and Top 200 songs
+    # with generations off, the generation scopes with them on.
+    import generations
+
+    on = client.get("/dev/roundtrip").get_data(as_text=True)
+    assert 'data-backfill-kind="generations"' in on and "Top 50 songs" not in on
+
+    generations.set_settings(conn, on=False)
+    conn.commit()
+    off = client.get("/dev/roundtrip").get_data(as_text=True)
+
+    assert "Top 50 songs" in off and "Top 200 songs" in off
+    assert 'data-backfill-kind="songs"' in off and 'data-backfill-kind="generations"' not in off

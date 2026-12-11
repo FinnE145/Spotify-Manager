@@ -73,6 +73,16 @@ RECENT_ALLTIME_BLEND = 0.15
 K_MEM_RECENT = 1.0      # half-value for M, memberships added within the window
 K_TEN_RECENT = 0.25     # half-value for T, the SHARE of the window's generations present in
 K_SHRINK_RECENT = 1.0
+# The generation-free score (docs/specs/everyone-settings-AE1.md §5.5): an
+# account with no generations in use has no tenure, so T is replaced by W, the
+# version's total weighted plays, and the memberships half-value is derived
+# from the account's own library. Chosen by the owner from a measurement on the
+# production copy (docs/everyone-settings-AE1/scoring_findings.md), not tuned
+# here: K_PLAYS is the one half-value that measurement picked, shared by both
+# horizons.
+K_PLAYS = 20.0          # half-value for W, total weighted plays
+MIN_INFO_SHARE = 0.05   # an input that fewer versions than this carry drops out
+K_MEM_MEDIAN_SHARE = 0.75   # derived K_MEM = median live M (versions that have one) / this
 SCALE = 100.0
 GAMMA = 0.5
 
@@ -91,17 +101,29 @@ def _sat(x, k):
     return x / (x + k)
 
 
-def _raw(inputs, recent=False):
+# Which formula an account's scores use (AE1 §5.5). `_TODAY` is H's, and is
+# what every caller that passes no profile gets, so `tuning_prototype.py` stays
+# the reference for it. `_profile()` builds the other from the account's data.
+_TODAY = {"plays": False, "k_mem": K_MEM, "w_mem": W_MEM, "w_third": W_TEN, "w_rate": W_RATE}
+
+
+def _raw(inputs, recent=False, profile=None):
     """§4.4's weighted sum of the three saturated terms -- shared by version
     scoring (feeding §4.5's shrinkage) and by the subtier own-score (used
     unshrunk, see _fetch_own_inputs's docstring). `recent` picks that
     horizon's half-values; K_RATE is shared, since R is already a rate per 30
-    days on both."""
-    k_mem, k_ten = (K_MEM_RECENT, K_TEN_RECENT) if recent else (K_MEM, K_TEN)
+    days on both. `profile` swaps the third term (T for W) and the all-time
+    memberships half-value, and may weight M at 0 (AE1 §5.5)."""
+    p = profile or _TODAY
+    k_mem = K_MEM_RECENT if recent else p["k_mem"]
+    if p["plays"]:
+        third = _sat(inputs["W"], K_PLAYS)
+    else:
+        third = _sat(inputs["T"], K_TEN_RECENT if recent else K_TEN)
     return (
-        W_RATE * _sat(inputs["R"], K_RATE)
-        + W_MEM * _sat(inputs["M"], k_mem)
-        + W_TEN * _sat(inputs["T"], k_ten)
+        p["w_rate"] * _sat(inputs["R"], K_RATE)
+        + p["w_mem"] * _sat(inputs["M"], k_mem)
+        + p["w_third"] * third
     )
 
 
@@ -224,7 +246,7 @@ def _fetch_version_inputs(conn, recent, now, recent_ordinals):
 
     query = f"""
     WITH mem AS (
-        SELECT tg.version_id, COUNT(*) AS n FROM membership m
+        SELECT tg.version_id, COUNT(*) AS n FROM counted_membership m
         JOIN track_group tg ON tg.track_id = m.track_id
         WHERE m.removed_at IS NULL {added_filter}
         GROUP BY tg.version_id
@@ -240,11 +262,13 @@ def _fetch_version_inputs(conn, recent, now, recent_ordinals):
         WHERE 1 = 1 {play_filter}
         GROUP BY tg.version_id
     ), ad AS (
-        SELECT tg.version_id, MIN(m.added_at) AS a FROM membership m
+        SELECT tg.version_id, MIN(m.added_at) AS a, COUNT(*) AS n_ever,
+               COUNT(DISTINCT m.playlist_id) AS n_pl
+        FROM counted_membership m
         JOIN track_group tg ON tg.track_id = m.track_id
         GROUP BY tg.version_id
     ), mem_all AS (
-        SELECT tg.version_id, COUNT(*) AS n FROM membership m
+        SELECT tg.version_id, COUNT(*) AS n FROM counted_membership m
         JOIN track_group tg ON tg.track_id = m.track_id
         WHERE m.removed_at IS NULL
         GROUP BY tg.version_id
@@ -255,6 +279,7 @@ def _fetch_version_inputs(conn, recent, now, recent_ordinals):
     SELECT DISTINCT tg.version_id AS group_id,
            COALESCE(mem.n, 0) AS m, COALESCE(ten.n, 0) AS t, COALESCE(pl.w, 0.0) AS w,
            COALESCE(mem_all.n, 0) AS m_all, COALESCE(ten_all.n, 0) AS t_all,
+           COALESCE(ad.n_ever, 0) AS n_ever, COALESCE(ad.n_pl, 0) AS n_pl,
            MIN(COALESCE(pl.fp, '9999'), COALESCE(ad.a, '9999')) AS fo
     FROM track_group tg
     LEFT JOIN mem ON mem.version_id = tg.version_id
@@ -280,42 +305,83 @@ def _fetch_version_inputs(conn, recent, now, recent_ordinals):
             "T": _tenure_input(row["t"], recent, recent_ordinals),
             "R": w / exposure_days * 30,
             "bucket": "C" if row["t_all"] > 0 else ("B" if row["m_all"] > 0 else "A"),
+            # The generation-free formula's bucket (AE1 §5.5): how many places held
+            # it ever, removals included, where `bucket` asks about generations.
+            "bucket_pl": "C" if row["n_pl"] >= 2 else ("B" if row["n_ever"] > 0 else "A"),
         }
     return out
 
 
-def _score_all(rows, recent=False):
+def _profile(conn, all_rows):
+    """Which formula this account's scores use, from its own all-time inputs
+    (AE1 §5.5). H's own, untouched, when generations are on *and in use*: at
+    least MIN_INFO_SHARE of the versions have been in a generation. A new
+    account has generations on and none made, so T would be 0 for every
+    version and cap every score near three quarters of the scale -- the same
+    no-information rule as M's.
+
+    Otherwise the generation-free one: W (total weighted plays) in T's place,
+    the memberships half-value derived from this library, and M dropped, its
+    weight shared out over the other two, when fewer than MIN_INFO_SHARE of
+    the versions are held more than once (a Liked-Songs-only account holds
+    everything once, so M says nothing about any one of them)."""
+    if not all_rows:
+        return _TODAY
+    n = len(all_rows)
+    if generations.enabled(conn):
+        in_use = sum(1 for v in all_rows.values() if v["bucket"] == "C")
+        if in_use / n >= MIN_INFO_SHARE:
+            return _TODAY
+    held = [v["M"] for v in all_rows.values() if v["M"] > 0]
+    several = sum(1 for m in held if m >= 2)
+    profile = {"plays": True, "k_mem": K_MEM, "w_mem": W_MEM, "w_third": W_TEN, "w_rate": W_RATE}
+    if several / n < MIN_INFO_SHARE:
+        shared = W_RATE + W_TEN
+        profile.update(w_mem=0.0, w_rate=W_RATE / shared, w_third=W_TEN / shared)
+    else:
+        profile["k_mem"] = statistics.median(held) / K_MEM_MEDIAN_SHARE
+    return profile
+
+
+def _score_all(rows, recent=False, profile=None):
     """raw (§4.4) -> bucket baselines (median inputs, scored once, §4.5) ->
     bounded shrinkage. Returns (scores, baselines), both normalized [0,1).
-    `recent` picks that horizon's constants (recent-horizon-scale)."""
+    `recent` picks that horizon's constants (recent-horizon-scale); `profile`
+    the formula (None is H's)."""
     k_shrink = K_SHRINK_RECENT if recent else K_SHRINK
+    plays = bool(profile and profile["plays"])
+    bucket_key = "bucket_pl" if plays else "bucket"
+    inputs = ("R", "M", "W" if plays else "T")
     for v in rows.values():
-        v["raw"] = _raw(v, recent)
+        v["raw"] = _raw(v, recent, profile)
 
     baselines = {}
     for bucket in "ABC":
-        members = [v for v in rows.values() if v["bucket"] == bucket]
+        members = [v for v in rows.values() if v[bucket_key] == bucket]
         if not members:
             baselines[bucket] = 0.0
             continue
-        synthetic = {key: statistics.median([v[key] for v in members]) for key in ("R", "M", "T")}
-        baselines[bucket] = _raw(synthetic, recent)
+        synthetic = {key: statistics.median([v[key] for v in members]) for key in inputs}
+        baselines[bucket] = _raw(synthetic, recent, profile)
 
     scores = {}
     for group_id, v in rows.items():
         pull = min(k_shrink / (v["W"] + k_shrink), SHRINK_MAX)
-        scores[group_id] = v["raw"] + pull * (baselines[v["bucket"]] - v["raw"])
+        scores[group_id] = v["raw"] + pull * (baselines[v[bucket_key]] - v["raw"])
     return scores, baselines
 
 
-def _version_horizons(conn, now, recent_ordinals):
+def _version_horizons(conn, now, recent_ordinals, profile=None, all_rows=None):
     """Both horizons' normalized version-tier scores, with recent blended
     toward all_time (§7.1a) so the 86% of the library with zero recent
-    activity gets a sensible internal order instead of one flat tie."""
-    all_rows = _fetch_version_inputs(conn, False, now, recent_ordinals)
+    activity gets a sensible internal order instead of one flat tie.
+    `all_rows` is the all-time fetch when the caller already has it (it needed
+    it to pick the `profile`)."""
+    if all_rows is None:
+        all_rows = _fetch_version_inputs(conn, False, now, recent_ordinals)
     recent_rows = _fetch_version_inputs(conn, True, now, recent_ordinals)
-    all_scores, _all_baselines = _score_all(all_rows)
-    recent_windowed, _recent_baselines = _score_all(recent_rows, recent=True)
+    all_scores, _all_baselines = _score_all(all_rows, profile=profile)
+    recent_windowed, _recent_baselines = _score_all(recent_rows, recent=True, profile=profile)
 
     recent_scores = {
         vid: (1 - RECENT_ALLTIME_BLEND) * recent_windowed.get(vid, 0.0) + RECENT_ALLTIME_BLEND * s
@@ -336,7 +402,7 @@ def _fetch_own_inputs(conn, tier, recent, now, recent_ordinals):
     already records SUBTIER_W as unvalidated with a blast radius limited to
     representative-track tie-breaking (§11.3), so a second full
     bucket-baseline system per tier isn't worth the cost for that.
-    Returns {group_id: {R, M, T}}."""
+    Returns {group_id: {R, M, T, W}}."""
     column = _SUBTIER_COLUMN[tier]
     win = (now - timedelta(days=RECENT_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     play_filter = "AND p.ts >= ?" if recent else ""
@@ -349,7 +415,7 @@ def _fetch_own_inputs(conn, tier, recent, now, recent_ordinals):
 
     query = f"""
     WITH mem AS (
-        SELECT tg.{column} AS group_id, COUNT(*) AS n FROM membership m
+        SELECT tg.{column} AS group_id, COUNT(*) AS n FROM counted_membership m
         JOIN track_group tg ON tg.track_id = m.track_id
         WHERE m.removed_at IS NULL {added_filter}
         GROUP BY tg.{column}
@@ -367,7 +433,7 @@ def _fetch_own_inputs(conn, tier, recent, now, recent_ordinals):
         WHERE 1 = 1 {play_filter}
         GROUP BY tg.{column}
     ), ad AS (
-        SELECT tg.{column} AS group_id, MIN(m.added_at) AS a FROM membership m
+        SELECT tg.{column} AS group_id, MIN(m.added_at) AS a FROM counted_membership m
         JOIN track_group tg ON tg.track_id = m.track_id
         GROUP BY tg.{column}
     )
@@ -393,6 +459,7 @@ def _fetch_own_inputs(conn, tier, recent, now, recent_ordinals):
             "R": row["w"] / exposure_days * 30,
             "M": row["m"],
             "T": _tenure_input(row["t"], recent, recent_ordinals),
+            "W": row["w"],
         }
     return out
 
@@ -407,10 +474,11 @@ def _own_tier_to_version(conn, tier):
     }
 
 
-def _subtier_scores(conn, tier, now, recent_ordinals, version_all, version_recent):
+def _subtier_scores(conn, tier, now, recent_ordinals, version_all, version_recent, profile=None):
     """§6: score(x) = (1-SUBTIER_W)*score(version(x)) + SUBTIER_W*score_own(x),
-    both horizons, in normalized space. Returns (all_time_scores,
-    recent_scores) for the given finer tier."""
+    both horizons, in normalized space, the own score on the same `profile`
+    as the versions. Returns (all_time_scores, recent_scores) for the given
+    finer tier."""
     version_of = _own_tier_to_version(conn, tier)
 
     def blend(own_rows, version_scores, recent):
@@ -418,7 +486,7 @@ def _subtier_scores(conn, tier, now, recent_ordinals, version_all, version_recen
         for group_id, inputs in own_rows.items():
             vid = version_of.get(group_id)
             v_score = version_scores.get(vid, 0.0) if vid is not None else 0.0
-            out[group_id] = (1 - SUBTIER_W) * v_score + SUBTIER_W * _raw(inputs, recent)
+            out[group_id] = (1 - SUBTIER_W) * v_score + SUBTIER_W * _raw(inputs, recent, profile)
         return out
 
     own_all = _fetch_own_inputs(conn, tier, False, now, recent_ordinals)
@@ -539,7 +607,11 @@ def recompute(conn):
 
         now = datetime.now(timezone.utc)
         recent_ordinals = _recent_ordinals(conn, now)
-        version_all, version_recent = _version_horizons(conn, now, recent_ordinals)
+        all_rows = _fetch_version_inputs(conn, False, now, recent_ordinals)
+        profile = _profile(conn, all_rows)
+        version_all, version_recent = _version_horizons(
+            conn, now, recent_ordinals, profile, all_rows
+        )
 
         rows = [
             ("version", str(vid), _display(version_all[vid]), _display(version_recent.get(vid, 0.0)))
@@ -547,7 +619,7 @@ def recompute(conn):
         ]
         for tier in ("recording", "release", "track"):
             sub_all, sub_recent = _subtier_scores(
-                conn, tier, now, recent_ordinals, version_all, version_recent
+                conn, tier, now, recent_ordinals, version_all, version_recent, profile
             )
             rows.extend(
                 (tier, str(gid), _display(sub_all[gid]), _display(sub_recent.get(gid, 0.0)))

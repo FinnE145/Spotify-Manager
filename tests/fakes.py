@@ -108,7 +108,8 @@ def spotify_track(track_id, name=None, album=None, artists=None, linked_from=Non
 
 
 def spotify_playlist(
-    playlist_id, name=None, owner_id="finn", owner_name=None, total=0, snapshot_id=None
+    playlist_id, name=None, owner_id="owner-1", owner_name=None, total=0, snapshot_id=None,
+    collaborative=False,
 ):
     """One playlist object.
 
@@ -125,6 +126,7 @@ def spotify_playlist(
         "description": "",
         "snapshot_id": snapshot_id or f"snap-{playlist_id}",
         "owner": {"id": owner_id, "display_name": owner_name or owner_id},
+        "collaborative": collaborative,
         "images": [{"url": f"https://i.scdn.co/image/{playlist_id}", "width": 640, "height": 640}],
         "tracks": {"total": total},
     }
@@ -165,7 +167,7 @@ def not_found(message="not found"):
 
 
 class FakeSpotify:
-    def __init__(self, user_id="finn", user_name=None):
+    def __init__(self, user_id="owner-1", user_name=None):
         # display_name follows the id for the same reason spotify_playlist's
         # does: _pull_liked_songs stores `display_name or id` as the owner.
         self.user = {"id": user_id, "display_name": user_name or user_id}
@@ -183,6 +185,10 @@ class FakeSpotify:
         # Every playlist_replace_items call, as (playlist_id, uris). The write
         # log: nothing else in this fake can modify a playlist.
         self.replacements = []
+        # Every playlist created, as the kwargs it was asked for. The second
+        # write this fake models, and the only other one roundtrip may make
+        # (everyone-settings-AE1.md §7.2).
+        self.created = []
 
         self._failures = defaultdict(list)
         self._pages = {}
@@ -334,6 +340,26 @@ class FakeSpotify:
         self.replacements.append((playlist_id, list(uris)))
         self.items[playlist_id] = self._serve(uris)
         return {"snapshot_id": f"snap-{len(self.replacements)}"}
+
+    def current_user_playlist_create(self, name, public=True, collaborative=False, description=""):
+        """`POST /me/playlists`. Answers with the full playlist object Spotify's
+        reference documents for it (id, name, public, collaborative, owner, an
+        empty items list), and registers the playlist as the current user's so a
+        later listing and a guard read both find it. Shaped from the reference
+        (Feb 2026 migration guide); Verify's one real creation compares it with
+        what Spotify actually sent (everyone-settings-AE1.md §7.3)."""
+        self._record(
+            "current_user_playlist_create", name,
+            public=public, collaborative=collaborative, description=description,
+        )
+        self.created.append({"name": name, "public": public, "collaborative": collaborative,
+                             "description": description})
+        playlist_id = f"newpl{len(self.created):017d}"
+        self.add_playlist(playlist_id, name=name, owner_id=self.user["id"], collaborative=collaborative)
+        created = dict(self.playlists[-1])
+        created["public"] = public
+        created["description"] = description or None
+        return created
 
     def track(self, track_id):
         self._record("track", track_id)

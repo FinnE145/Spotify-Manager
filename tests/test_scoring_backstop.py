@@ -409,8 +409,8 @@ def test_confirming_a_new_generation_recomputes(conn, client, monkeypatch):
     monkeypatch.setattr(scoring, "recompute", lambda c: calls.append(1))
 
     response = client.post(
-        "/dev/generations/confirm",
-        data={"playlist_id": playlist_id, "decision": "yes", "return_to": "dev_generations"},
+        "/generations/confirm",
+        data={"playlist_id": playlist_id, "decision": "yes", "return_to": "generations_page"},
     )
 
     assert response.status_code in (302, 303)
@@ -431,8 +431,8 @@ def test_declining_a_new_generation_does_not_recompute(conn, client, monkeypatch
     monkeypatch.setattr(scoring, "recompute", lambda c: calls.append(1))
 
     response = client.post(
-        "/dev/generations/confirm",
-        data={"playlist_id": playlist_id, "decision": "no", "return_to": "dev_generations"},
+        "/generations/confirm",
+        data={"playlist_id": playlist_id, "decision": "no", "return_to": "generations_page"},
     )
 
     assert response.status_code in (302, 303)

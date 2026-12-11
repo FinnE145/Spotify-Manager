@@ -134,7 +134,7 @@ def test_a_playlist_summary_is_exactly_the_documented_fields(client, conn):
     build(conn)
     make_generation(conn, 4)
     gen_playlist = conn.execute("SELECT playlist_id FROM generation").fetchone()[0]
-    make_playlist(conn, "pl-1", "One", owner="finn", image_url="https://img/pl", excluded=1)
+    make_playlist(conn, "pl-1", "One", owner="owner-1", image_url="https://img/pl", excluded=1)
     make_membership(conn, "pl-1", "t-aard")
     make_membership(conn, "pl-1", "t-half")
     make_membership(conn, "pl-1", "t-zeb", removed_at="2025-01-01T00:00:00Z")
@@ -146,7 +146,7 @@ def test_a_playlist_summary_is_exactly_the_documented_fields(client, conn):
     assert {k: one[k] for k in ("type", "id", "name", "url", "spotify_url", "owner", "cover_url",
                                 "live_count", "excluded", "is_liked", "generation")} == {
         "type": "playlist", "id": "pl-1", "name": "One", "url": "/playlist/pl-1",
-        "spotify_url": "https://open.spotify.com/playlist/pl-1", "owner": "finn",
+        "spotify_url": "https://open.spotify.com/playlist/pl-1", "owner": "owner-1",
         "cover_url": "https://img/pl", "live_count": 2, "excluded": True, "is_liked": False,
         "generation": None,
     }

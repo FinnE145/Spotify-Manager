@@ -300,8 +300,8 @@ def test_re_following_an_unfollowed_playlist_clears_its_pull_error(conn):
     snapshot._upsert_snapshot_playlist(
         conn,
         {
-            "id": playlist, "name": "Back Again", "image_url": None, "owner": "finn",
-            "track_count": 3, "snapshot_id": "snap-new", "description": "",
+            "id": playlist, "name": "Back Again", "image_url": None, "owner": "owner-1",
+            "owner_id": "owner-1", "collaborative": 0, "track_count": 3, "snapshot_id": "snap-new", "description": "",
         },
     )
 
@@ -323,8 +323,8 @@ def test_an_ordinary_repull_keeps_a_still_failing_playlists_error(conn):
     snapshot._upsert_snapshot_playlist(
         conn,
         {
-            "id": playlist, "name": "Still Here", "image_url": None, "owner": "finn",
-            "track_count": 3, "snapshot_id": "snap-new", "description": "",
+            "id": playlist, "name": "Still Here", "image_url": None, "owner": "owner-1",
+            "owner_id": "owner-1", "collaborative": 0, "track_count": 3, "snapshot_id": "snap-new", "description": "",
         },
     )
 

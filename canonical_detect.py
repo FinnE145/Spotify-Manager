@@ -167,7 +167,7 @@ def _fetch_tracks(conn):
         FROM track t
         LEFT JOIN album a ON a.album_id = t.album_id
         LEFT JOIN track_artists ta ON ta.track_id = t.track_id
-        LEFT JOIN membership m ON m.track_id = t.track_id
+        LEFT JOIN counted_membership m ON m.track_id = t.track_id
         GROUP BY t.track_id
         """
     ).fetchall()

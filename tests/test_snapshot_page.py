@@ -41,9 +41,11 @@ def test_index_data_selects_every_snapshot_column_and_no_others(conn):
         "description", "last_pull_error", "excluded", "generation_declined",
         "tracks_pulled_snapshot_id",
     }
+    # owner_id and collaborative (AE1 §4.1) are read by the `counted_membership`
+    # view alone, so the page does not select them.
     assert keys - derived == {
         r["name"] for r in conn.execute("PRAGMA table_info(snapshot)")
-    }
+    } - {"owner_id", "collaborative"}
 
 
 def test_playlists_are_ordered_by_last_changed_newest_first(conn):

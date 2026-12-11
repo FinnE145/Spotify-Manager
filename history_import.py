@@ -411,12 +411,12 @@ def coverage_counts(conn):
     in_library_uris = conn.execute(
         "SELECT COUNT(*) FROM (SELECT DISTINCT p.spotify_track_uri FROM play p "
         "JOIN played_uri_track x ON x.uri = p.spotify_track_uri "
-        "WHERE EXISTS (SELECT 1 FROM membership m WHERE m.track_id = x.track_id))"
+        "WHERE EXISTS (SELECT 1 FROM counted_membership m WHERE m.track_id = x.track_id))"
     ).fetchone()[0]
     in_library_plays = conn.execute(
         "SELECT COUNT(*) FROM play p WHERE EXISTS "
         "(SELECT 1 FROM played_uri_track x WHERE x.uri = p.spotify_track_uri "
-        " AND EXISTS (SELECT 1 FROM membership m WHERE m.track_id = x.track_id))"
+        " AND EXISTS (SELECT 1 FROM counted_membership m WHERE m.track_id = x.track_id))"
     ).fetchone()[0]
     range_row = conn.execute("SELECT MIN(ts) AS lo, MAX(ts) AS hi FROM play").fetchone()
     return {
@@ -440,11 +440,11 @@ def coverage_counts(conn):
         # the day the round-trip adds ~6,000 tracks that are in no playlist.
         "library_tracks_total": conn.execute(
             "SELECT COUNT(*) FROM track t "
-            "WHERE EXISTS (SELECT 1 FROM membership m WHERE m.track_id = t.track_id)"
+            "WHERE EXISTS (SELECT 1 FROM counted_membership m WHERE m.track_id = t.track_id)"
         ).fetchone()[0],
         "tracks_never_played": conn.execute(
             "SELECT COUNT(*) FROM track t "
-            "WHERE EXISTS (SELECT 1 FROM membership m WHERE m.track_id = t.track_id) "
+            "WHERE EXISTS (SELECT 1 FROM counted_membership m WHERE m.track_id = t.track_id) "
             "  AND NOT EXISTS (SELECT 1 FROM played_uri_track x "
             "                  JOIN play p ON p.spotify_track_uri = x.uri "
             "                  WHERE x.track_id = t.track_id)"

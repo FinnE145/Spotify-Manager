@@ -15,7 +15,7 @@ import scoring
 from test_scoring_version import bucket_a_library
 
 
-def test_the_subtier_blend_leaves_the_own_score_unshrunk(conn):
+def test_the_subtier_blend_leaves_the_own_score_unshrunk(conn, todays_formula):
     """a1 and a3 are each alone in their version, so their own track set IS
     the version's track set and score_own == raw exactly. The blend is
     therefore score(track) = 0.95*score(version) + 0.05*raw:
@@ -56,7 +56,7 @@ def test_the_subtier_blend_leaves_the_own_score_unshrunk(conn):
     assert a3_track != pytest.approx(a3_version, abs=1e-2)
 
 
-def test_all_three_finer_tiers_blend_the_same_way(conn):
+def test_all_three_finer_tiers_blend_the_same_way(conn, todays_formula):
     """§6's formula names recording, release and track together -- a1's four
     groups are all singletons over the same one track, so all three finer
     tiers must land on the identical blended value."""
@@ -148,7 +148,7 @@ def test_the_own_inputs_carry_no_bucket(conn):
 
     now = datetime.now(timezone.utc)
     own_inputs = scoring._fetch_own_inputs(conn, "track", False, now, [])
-    assert set(own_inputs["a1"]) == {"R", "M", "T"}
+    assert set(own_inputs["a1"]) == {"R", "M", "T", "W"}
 
 
 def test_the_subtier_own_score_uses_the_recent_half_values_on_recent(conn):

@@ -14,7 +14,8 @@ mapped positionally, and a read window that drifted 564 items silently wrote
 1,250 bogus "relink" mappings before anything noticed.
 
 **The one module in Symr that writes to the Spotify library.** Every write
-goes to the <Play History Loader> playlist and nowhere else, and a run refuses
+goes to the <Play History Loader> playlist and nowhere else (the one create,
+create_loader, makes that playlist), and a run refuses
 to start until a live guard has confirmed that playlist is the one it thinks
 it is. Nothing here writes membership rows: these tracks are in no playlist of
 Finn's, and the loader is a scratch buffer, not a library playlist."""
@@ -62,6 +63,46 @@ def parse_playlist_id(text):
                      r"([A-Za-z0-9]{22})(?:[/?#].*)?$", text)
     candidate = match.group(1) if match else text
     return candidate if _PLAYLIST_ID_RE.fullmatch(candidate) else None
+
+
+class CreateLoaderError(RuntimeError):
+    """The playlist could not be created. `status` is Spotify's HTTP status when
+    there was one, `None` for a failure before or after the request."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def create_loader(conn):
+    """Makes the account's round-trip playlist (docs/specs/everyone-settings-AE1.md
+    §7), saves its id as the setting and returns it. **The second write this module
+    makes to Spotify, and the only one that is not a run's:** exactly one request, a
+    playlist create that is private, named LOADER_NAME and empty (`POST /me/playlists`,
+    since `POST /users/{id}/playlists` was removed from development-mode apps in
+    Feb 2026; the scope is the existing playlist-modify-private). It never adds,
+    removes or reorders a track, renames, follows, unfollows or changes any other
+    playlist, and a playlist already set is replaced as a setting only, never touched.
+    Caller commits. A failure leaves the setting as it was.
+
+    The write is never retried: spotify_client restricts urllib3's retries to GET,
+    because a create that 5xx'd may have been applied and a replay would make two."""
+    sp = get_spotify_client(conn.account_id)
+    if sp is None:
+        raise CreateLoaderError("not connected to Spotify")
+    try:
+        created = sp.current_user_playlist_create(
+            LOADER_NAME, public=False, collaborative=False, description=""
+        )
+    except SpotifyException as e:
+        raise CreateLoaderError(f"Spotify answered {e.http_status}", e.http_status) from e
+    except Exception as e:
+        raise CreateLoaderError(f"the request failed ({type(e).__name__})") from e
+    playlist_id = (created or {}).get("id")
+    if not isinstance(playlist_id, str) or not _PLAYLIST_ID_RE.fullmatch(playlist_id):
+        raise CreateLoaderError("Spotify's answer had no playlist id")
+    db.set_meta(conn, LOADER_META_KEY, playlist_id)
+    return playlist_id
 
 
 def loader_id(conn):
@@ -185,7 +226,7 @@ def counts(conn):
         # about "foreign" here.
         "resolved_tracks": conn.execute(
             "SELECT COUNT(*) FROM track t "
-            "WHERE NOT EXISTS (SELECT 1 FROM membership m WHERE m.track_id = t.track_id)"
+            "WHERE NOT EXISTS (SELECT 1 FROM counted_membership m WHERE m.track_id = t.track_id)"
         ).fetchone()[0],
         "aliases": conn.execute("SELECT COUNT(*) FROM track_uri_alias").fetchone()[0],
         "failed_uris": conn.execute("SELECT COUNT(*) FROM roundtrip_failed_uri").fetchone()[0],

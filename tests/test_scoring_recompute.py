@@ -77,7 +77,7 @@ def test_recompute_groups_any_track_that_has_no_group_yet(conn):
     ).fetchone() is not None
 
 
-def test_the_recent_column_holds_the_recent_horizon_not_a_copy_of_all_time(conn):
+def test_the_recent_column_holds_the_recent_horizon_not_a_copy_of_all_time(conn, todays_formula):
     """The stored `recent` column is the only place §7's second horizon is
     observable, and every other test here reads `all_time` -- so without this
     an implementation writing all_time into both columns passes the whole
