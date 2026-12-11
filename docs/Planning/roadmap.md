@@ -58,6 +58,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
 | `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
+| `everyone-settings-AE2.md` | Automatic library refresh per account (Default 12h with an adaptive skip over 150 requests a day, fixed intervals, Off; production-only; retries a busy slot; waits for the first pull), flash notices in both page shells replacing `/settings`' query strings plus standing refresh banners, auto-group as certain (today's rule, 5s tolerance, case-blind ISRC) and guessed (the queue's pre-fill plus three fixes, applied by default, still in the queue, beaten by any hand decision), and `migrate_ae2`, the owner's one-time account update | `autorefresh.py`, `snapshot.py`, `serve.py`, `canonical_detect.py`, `canonical_autogroup.py`, `decisions.py`, `db.py`, `migrate_ae2.py`, `app.py`, `templates/` | AE2 | no |
 | `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
 | `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
@@ -1955,8 +1956,12 @@ with its own spec and three phases:
   `docs/spotify_constraints.md`. Found at Verify and fixed: this step's `auth/base.html` change had made the
   dev sign-in page always render signed out (a Jinja variable leak), so the dev label now links to that page,
   which links on to `/login`.
-- **AE2 — not specced.** Automatic library refresh (below) and loosening auto-group (below), measured on AE1's
-  production copy; AE2's Verify deletes that copy.
+- **AE2 — specced → `docs/specs/everyone-settings-AE2.md`** (planned 2026-12-11): automatic refresh per account
+  (Default every 12h with an adaptive skip, or a fixed interval, or Off; production-only; waits for the first
+  pull), flash notices in the page shell, and auto-group in two kinds, certain (today's rule at 5s) and guessed
+  (the review queue's pre-fill plus three fixes, applied by default and still in the queue), chosen from a
+  measurement on AE1's production copy (`docs/everyone-settings-AE2/`); then a one-time command brings the owner's
+  account into line. AE2's Verify deletes the copy.
 
 Added 2026-12-08, Finn's call. Symr is built
 around Finn's own conventions and habits, many of which will not be true for anyone else. This step
@@ -2014,6 +2019,8 @@ that make Symr usable by someone who has never seen it.
   its credentials; signing in to Spotify through it; requesting the GDPR extended streaming history
   from Spotify and importing it when it arrives (it takes days); creating the round-trip loader
   playlist and entering it; and whatever else AB2/AE leave as a per-account setting.
+- **The first library pull is part of onboarding** (AE2): automatic refresh waits for an account's first completed
+  pull and shows a banner until then, so onboarding must run it.
 - **A setup quiz sets every per-account setting** (owner, 2026-12-10, planning AE1): page by page, following a
   branching flow chart, so an account is configured one way or the other from the start and no default really
   matters. AE1 and AE2 build the settings; the quiz only sets them, through the same writers `/settings` uses.

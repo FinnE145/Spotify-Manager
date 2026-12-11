@@ -83,3 +83,11 @@ Each note goes under a dated heading saying where it came from (the step and pha
 - **Mutation on a route test whose fixture already holds the value being saved:** "the id is saved and shown"
   passed with the save's commit removed, because the fixture had already set an id. Assert the value changed,
   not just that one is present.
+
+## 2026-12-11 — Symr, AE2 plan
+
+- **Flash messages in the page shell from the first notice, never query-string notices.** Symr's `/settings`
+  grew `?msg=`, `?problem=`, `?status=` and `?mail=`, each needing a closed table so a link can't put words on
+  the page, and each page doing its own. One flash partial included by every shell (the auth layer's too, under
+  its CSP) serves every page; a background job's notice needs a stored condition read by a context processor
+  instead, since a flash lives in a browser's session.

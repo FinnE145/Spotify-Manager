@@ -83,6 +83,10 @@ Lives under the **Audit** page (`/audit`, whose stub was removed in AE1 until it
 ## Small loose ends
 - **`/dev/snapshot`'s counts include deleted playlists** — `Playlists (154)` and `146 / 154 pulled` still count a playlist that has been unfollowed/deleted (`snapshot.unfollowed_at` set), which can never be captured again. Left open at step W (ui-framework-W.md §9c, "leave for now"); the page is the one place that deliberately still lists them, so the fix is a decision about what the headline numbers mean, not a query change.
 
+- **An automatic album backfill**, alongside AE2's automatic refresh (owner, 2026-12-11, planning AE2): AE2
+  chains nothing onto a scheduled refresh, but the backfill may want to run on its own schedule too, with the same
+  per-account quota care.
+
 ## Liked Songs re-think
 - Liked Songs is effectively frozen/unused. Idea: data-derived "classic" proposals (e.g. present across N consecutive major versions, or high long-run play count from history + ListenBrainz), batch-approved — removing the "is it good enough / did I remember" burden while keeping it meaningful.
 - Why this is safe where a third hand-curated list wasn't: **a derived set is not a record.** Finn All holds the history, so an auto-filled Liked Songs can be recomputed freely without violating append-only.
