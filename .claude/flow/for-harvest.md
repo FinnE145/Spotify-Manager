@@ -69,3 +69,17 @@ Each note goes under a dated heading saying where it came from (the step and pha
   own account's or the agent's, per `SERVER.md`), never the plain Tailscale-SSH alias.** The laptop has keys for
   those two, so they connect without Tailscale SSH's browser approval. Applies to tunnels too:
   `ssh -L 45661:127.0.0.1:45661 <alias>`. (Relaxes the repo `CLAUDE.md` line that says to always use the agent's.)
+
+## 2026-12-11 — Symr, AE1 verify
+
+- **flow-auth's dev sign-in page should link to the account sign-in page** (`/login`), and the app's navbar
+  "dev" label should link to `/dev-login`, which is where the dev sign-in signs out. Without those, leaving the
+  dev sign-in meant typing the address or deleting the cookie by hand; and with both a dev cookie and an
+  account's sign-in in one browser, the gate picks dev, so the account pages answer 403 with no visible reason.
+- **A top-level `{% set %}` in a Jinja base template is visible inside every child's blocks** and silently
+  replaces a context variable of the same name. Adding `{% set signed_in = … %}` to `auth/base.html` made the dev
+  sign-in page (whose own context has `signed_in`) always render signed out. Give base-template variables names
+  no page would use, and test a page's both states through the real base.
+- **Mutation on a route test whose fixture already holds the value being saved:** "the id is saved and shown"
+  passed with the save's commit removed, because the fixture had already set an id. Assert the value changed,
+  not just that one is present.

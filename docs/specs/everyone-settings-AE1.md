@@ -48,6 +48,16 @@ Written by Implement. Each item is also fixed in place below where the spec's te
    chosen formula is a candidate the spec did not list (total weighted plays replacing T, with a baseline bucket
    by playlists held), and it carries a rule the spec did not state (a new account has generations on and no
    generations, so T needs the same no-information rule as M).
+10. **The account pages keep their own shell and gain the navbar there** (owner's call at Verify, 2026-12-11).
+   §8 said they would render inside the app's `base.html`. Instead `auth/templates/auth/base.html` includes
+   the shared `templates/_navbar.html` (and the Bootstrap bundle and `theme.js` it needs) whenever an account
+   is signed in, and leaves it out otherwise, so the sign-in pages stay bare. The result is the same navbar
+   under the auth layer's strict content policy.
+11. **Remove's second click is the generations page's own** (`static/js/generations.js`): §3.5 called it the
+   site's existing two-step confirm, but the site has none to share, only per-page ones.
+12. **The followed-playlists switch was renamed at Verify** (owner, 2026-12-11): "Other people's playlists count
+   as yours" read as something to turn off at once. It is now "All followed playlists contribute to my taste",
+   with a popup saying what it changes (§4.1). Behaviour is unchanged.
 
 ## 1. What this step is
 
@@ -161,7 +171,7 @@ are deleted, not redirected, and leave `_DEV_PAGES`). `/generations/confirm` rep
 plus an **Add a generation** control: a select of every playlist in the account that isn't already a
 generation, **unfollowed ones included**. Someone who deletes a playlist when they tire of it has the history
 of one, which is exactly a generation. The select is sorted by start date, newest first, and labelled with
-name and start date. Remove asks for a second click (the site's existing two-step confirm). A navbar link
+name and start date. Remove asks for a second click (`static/js/generations.js`). A navbar link
 **Generations** appears only while generations are on. Styling stays as plain as today; making it look good is
 **G**'s (the visual stats pages, which list "generation info made more accessible and prettier").
 
@@ -183,8 +193,9 @@ With the switch off, an account sees no generations anywhere:
 
 ### 4.1 The setting
 
-**Other people's playlists count as yours** (switch, on a new **Library** card on `/settings`): off by default
-(D13). Help popover: "Should playlists you follow but didn't make be used to determine your taste?" A playlist
+**All followed playlists contribute to my taste** (switch, on a new **Library** card on `/settings`): off by
+default (D13). Help popover: "When this is on, song membership, scores, and other features will count playlists you follow,
+even if they weren't made by you." A playlist
 is **the account's own** when its owner is the account's Spotify user (`spotify_app.spotify_user_id`), or it is
 collaborative (D14), or it is Liked Songs. It is **someone else's** otherwise.
 
@@ -344,11 +355,13 @@ reproduces exactly that recorded response.
   `coming_soon.html` are deleted. Each comes back as a real page when built. Home and Canvas stay; Generations
   joins (§3.5).
 - **Account pages get the navbar.** `/account`, `/account/keys`, and the signed-in account steps (password,
-  authenticator, passkey) render inside the app's own `base.html` shell, with navbar and theme, instead of
-  `auth/templates/auth/base.html`. The sign-in, sign-up, recovery and reset pages keep the bare shell, since
-  nobody is signed in on them. The pages keep the auth layer's response headers (`PAGE_HEADERS`' CSP). So
-  everything `base.html` loads must satisfy that CSP: no inline script beyond the hashed theme script, nothing
-  off-site. Implement checks this in a browser (no CSP console errors on any account page), not only by reading.
+  authenticator, passkey) keep `auth/templates/auth/base.html`, which includes the app's navbar
+  (`templates/_navbar.html`, shared with `base.html`) whenever an account is signed in. The sign-in, sign-up,
+  recovery and reset pages stay bare, since nobody is signed in on them. The pages keep the auth layer's
+  response headers (`PAGE_HEADERS`' CSP). So everything the navbar needs must satisfy that CSP: no inline
+  script beyond the hashed theme script, nothing off-site (which is why it has no search box there, whose
+  dropdown draws Spotify covers). Checked in a browser (no CSP console errors on any account page), not only
+  by reading.
 
 ## 9. The production copy (D12)
 

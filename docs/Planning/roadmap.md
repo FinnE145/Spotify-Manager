@@ -57,7 +57,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
-| `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "other people's playlists count as yours" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
+| `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
 | `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
@@ -202,7 +202,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AB1 (accounts + login — the Switchyard port) ✅
   ──► AB2 (per-account data, shared catalog; per-account Spotify app, usage, round-trip playlist) ✅
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens) ✅
-  ──► AE1 (Symr for everyone — generations as a choice, whose playlists count, scoring without tenure)
+  ──► AE1 (Symr for everyone — generations as a choice, whose playlists count, scoring without tenure) ✅
   ──► AE2 (Symr for everyone — automatic library refresh, a looser auto-group)
   ──► AF (dev mode + the admin portal)
   ──► F (listening stats data — the totals, top lists and rollups G draws)
@@ -224,13 +224,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2 and AB3 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3 and AE1 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
-(with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10. Their
+(with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10; AE1 verified and merged
+2026-12-11 (AE2 continues on the same branch). Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -1930,11 +1931,30 @@ What becomes reachable from outside the tailnet, and how — read against Q §3.
 **Split into AE1 and AE2 while planning (owner's call, 2026-12-10)**, both on `feat/everyone-settings-AE`, each
 with its own spec and three phases:
 
-- **AE1 — specced: `docs/specs/everyone-settings-AE1.md`**, which is authoritative for its scope: the generations
-  switch, hand-picked generations with a suggestion pattern, the score without tenure, the memberships
-  half-value derived per account, "other people's playlists count as yours", the album backfill without
-  generations, creating the round-trip playlist, and the navbar changes. Its §9 makes a copy of the owner's
-  production library for measurement, which AE2 reuses.
+- **AE1 ✅ DONE → `docs/specs/everyone-settings-AE1.md`**, which is authoritative for what shipped (its
+  departures list, 12 items, is the record of where it differs from the plan): the generations switch,
+  hand-picked generations with a suggestion pattern, the score without tenure (total weighted plays in its
+  place, the owner's pick from the measurement), the memberships half-value derived per account, "all followed
+  playlists contribute to my taste" (renamed at Verify), the album backfill without generations, creating the
+  round-trip playlist, and the navbar changes. Its §9 made a copy of the owner's production library for
+  measurement (`data/prod-copy/`, agent-local), which AE2 reuses and AE2's Verify deletes. Verified and merged
+  2026-12-11 (local); the owner deploys and runs one Refresh after (spec §10).
+  **Took**, from commit times (UTC): plan to 02:42 on 12-11 (its start is not in the history); implement to
+  17:32, about 15h elapsed, which spans the owner's night and the measurement decision in the middle of it, so
+  it says little about working time against the ~1h30m–2h30m estimate; verify ~1h55m to the merge (~17:38 to
+  ~19:35), against ~1h30m. Verify's hands-on was about 30m: permission for the one real playlist creation and
+  deleting it, a password reset on the dev account, and the browser round.
+  **Verify's measurements.** Mutation killed 106 of 126 mutants; the survivors were untested paths and no code
+  bug (among them the deploy migration of the ownership columns and the upsert that fills a stored playlist's
+  owner on the first Refresh), plus one test written wrong; after 15 new tests, 20 of 21, the last being an
+  unspecified tie (two playlists starting at the same instant). On the owner's copy 16.1% of versions have been
+  in a generation (the floor is 5%), so the owner keeps H's formula. **The score buttons' cost (D9)**, on the
+  owner's copy: Top 50 songs reaches 20 albums, ~20 requests plus ~7 for the round-trip; Top 200 songs 63
+  albums, ~63 plus ~15. The counts stay 50 and 200; there is no measured daily budget to weigh them against
+  until O (request budgets). The one real create (`POST /v1/me/playlists`, 201) is recorded in
+  `docs/spotify_constraints.md`. Found at Verify and fixed: this step's `auth/base.html` change had made the
+  dev sign-in page always render signed out (a Jinja variable leak), so the dev label now links to that page,
+  which links on to `/login`.
 - **AE2 — not specced.** Automatic library refresh (below) and loosening auto-group (below), measured on AE1's
   production copy; AE2's Verify deletes that copy.
 
