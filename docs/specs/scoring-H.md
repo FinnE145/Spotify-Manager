@@ -1,5 +1,7 @@
 # Scoring
 
+> **Superseded in part by `everyone-settings-AE1.md` (§4, §5):** playlists the account did not make stop counting toward memberships by default, and the score is defined for an account with generations off (tenure replaced, the memberships half-value derived per account).
+
 **Step H of `docs/Planning/roadmap.md`.**
 
 A general score that ranks a version group, and by aggregation ranks songs, albums,

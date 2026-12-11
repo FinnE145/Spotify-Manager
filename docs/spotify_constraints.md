@@ -152,6 +152,11 @@ like `GET /v1/tracks/{id}` and **work**, which changes what is obtainable:
 ## Playlist item track/episode key — schema quirk (verified Jul 2026)
 - `GET /playlists/{id}/items` items key the track/episode object as **`"item"`**, not `"track"` (Spotipy's raw dict). This differs from `GET /me/tracks` (Saved Tracks / Liked Songs), whose items still use `"track"`. Likely because playlist items can hold either a track or an episode (`additional_types=track,episode`) while saved tracks are track-only. Easy to miss since most docs/examples assume `"track"` everywhere — verify against a live response before trusting either key name.
 
+## Creating a playlist (AE1 §7, 2026-12-11)
+- **`POST /v1/me/playlists`** creates a playlist for the current user. Spotify's February 2026 migration for development-mode apps **removed `POST /v1/users/{id}/playlists`** (and renamed a playlist's `/tracks` endpoints to `/items`). Spotipy 2.26.0's `current_user_playlist_create()` already uses `me/playlists`. Scope: `playlist-modify-private` for a private one, which Symr already holds. Source: Spotify's migration guide (read 2026-12-11 through a web-fetch agent, not tested against the live API).
+- `roundtrip.create_loader` makes exactly one such request (private, not collaborative, empty description), never retries it (a create that 5xx'd may already exist, and a retry would make a second) and writes nothing else.
+- **Not yet measured:** the real response's shape (the fake in `tests/fakes.py` is built from the docs). AE1 verify's one permitted real creation (§7.3) must compare the two and fix the fake if they differ.
+
 ## Data sources beyond the API
 - Spotify GDPR "extended streaming history" export (per-play timestamps).
 - ListenBrainz (live play tracking / storage) — potential integration.

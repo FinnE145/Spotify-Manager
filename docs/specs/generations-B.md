@@ -1,5 +1,7 @@
 # Generations & Tenure
 
+> **Superseded in part by `everyone-settings-AE1.md` (§3):** generations are a per-account choice (a switch, hand-picked and reordered, a name pattern for the suggestion), the ordinal is a position ordered by start date and no longer the playlist's major number, and a generation counts every membership its playlist ever held, removed rows included.
+
 **Step B of `docs/Planning/roadmap.md`.** Establishes the *generation* — one current-favs
 playlist in the chain of 36 — as a first-class thing in the DB, and derives **tenure** from it.
 

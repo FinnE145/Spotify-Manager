@@ -15,6 +15,40 @@ measurement round with a decision in the middle of Implement.
   permission for, then cleaning up after, the one real playlist creation (§7.3).
 - After the merge: the owner runs `deploy/deploy.sh` (§10).
 
+## Where the implementation departed (2026-12-11)
+
+Written by Implement. Each item is also fixed in place below where the spec's text still says otherwise
+(sections not yet amended are named).
+
+1. **A generation counts every membership its playlist ever held, removed rows included** (owner's call, asked
+   mid-Implement). The spec's §3.3 start date and tenure read live rows only, which gave a generation picked from
+   an unfollowed playlist no tracks (unfollowing ends every membership). `generation_spans` and the
+   `generation_presence` view read `membership`, never `counted_membership`. On the production copy this adds 12 of
+   4,726 presence rows and changes no start date, and ordering the 39 generations by start date reproduces
+   today's ordinals 1 to 39 exactly (§3.3's check passed).
+2. **The pattern matcher is not a regex** (§3.2 says it compiles to one). It is a table walk over the name, so a
+   hostile pattern cannot backtrack catastrophically and user text never reaches `re`. Syntax and results are as
+   specified.
+3. **The production-copy script dumps with the host's Python** (`VACUUM INTO` on a read-only open, as
+   `deploy/backup.sh` does), not "through the running container" (§9). Nothing is stopped. If a read-only open of
+   the live write-ahead log were to fail it stops with nothing changed; it ran once on 2026-12-11 and copied both
+   files.
+4. **`backfill.py` imports `scoring`** to read scores for the top-songs buttons (§6). That is a read, not the
+   recompute call its no-chaining invariant is about.
+5. **The v1 status field `library.generations` is `null`** while generations are off, rather than being omitted
+   (§3.6 left it open).
+6. **The account pages' navbar has no search box** (§8). Its dropdown draws Spotify covers, which the account
+   pages' strict content policy (`img-src 'self' data:`) forbids; widening that policy for a search box was not
+   worth it.
+7. **The home page's "Problems at a glance" panel went with the four stub pages** it linked to (§8).
+8. **The create call is `POST /v1/me/playlists`** (§7.2 named the endpoint family only): see
+   `docs/spotify_constraints.md`.
+9. **§5.4's measurement ran, the owner chose, and §5.5 records the choice.** The measurement files are
+   `docs/everyone-settings-AE1/scoring_measurement.md`, `scoring_exploration.md` and `scoring_findings.md`. The
+   chosen formula is a candidate the spec did not list (total weighted plays replacing T, with a baseline bucket
+   by playlists held), and it carries a rule the spec did not state (a new account has generations on and no
+   generations, so T needs the same no-information rule as M).
+
 ## 1. What this step is
 
 Symr is built around the owner's own habits. AE finds each one and makes it a setting, a feature flag or
@@ -25,8 +59,9 @@ automatic. AE1 does the part that changes what Symr *believes about a library*:
 - **Whose playlists count** (§4): a per-account switch deciding whether playlists the account neither owns nor
   collaborates on count as its taste. **Off by default, the owner's account included.**
 - **The score without generations** (§5): tenure (H's third input) needs a replacement for an account with
-  generations off, and the memberships half-value comes from the account's own data. Three candidates are
-  measured on the owner's real library and four simulated ones; **the owner picks** (§5.4).
+  generations off, and the memberships half-value comes from the account's own data. Candidates were
+  measured on the owner's real library and four simulated ones; **the owner picked total weighted plays in
+  tenure's place** (§5.4, §5.5).
 - **The album backfill without generations** (§6): two buttons scoped by score instead.
 - **Creating the round-trip playlist for the user** (§7).
 - **Navigation** (§8): generations get a real page, the four "coming soon" stubs go, and the account pages get
@@ -235,6 +270,35 @@ only. **Implement stops there and asks the owner which combination ships**; the 
 choice and its numbers before the scoring change is written. If the choice changes the owner's scores
 ((b), or a derived half-value that doesn't land on 4.0), `tuning_prototype.py` is updated to match in the same
 step, since it is the scoring algorithm's executable reference.
+
+### 5.5 The decision (owner, 2026-12-11)
+
+Measured on the production copy (`scoring_findings.md` has every table). Against the owner's current scores, with
+generations off, all-time: (a) keeps 84 of the top 100 versions but leaves the 20 to 50 band about 13 points off;
+(b) is the worst, keeping 60; total weighted plays in T's place with a baseline bucket by playlists held keeps 83,
+with the 20 to 50 band about 3 points off and 3.8% of versions moving more than 5 points. On the two Liked-Songs-only
+libraries (3 and 4) it keeps 60 and 68 where (a) keeps 32. A formula with every weight fitted gained 2 points of
+top-100 retention and nothing else, so the weights stay.
+
+**Shipped:**
+- **Generations on and in use** (at least 5% of the account's versions have been in a generation): today's
+  formula, untouched. The owner's scores and `tuning_prototype.py` do not change, and `K_MEM` / `K_MEM_RECENT`
+  stay 4.0 / 1.0 for such an account (the derived half-value would be 4.0 for the owner anyway).
+- **Otherwise** (generations off, or on with fewer than 5% of versions in one, which is every new account):
+  - T is replaced by W, the version's total weighted plays on that horizon, saturated with half-value
+    `K_PLAYS` = 20 on both horizons. Weights stay 0.40 / 0.35 / 0.25.
+  - The baseline bucket is by playlists held: C = held in at least two distinct counted playlists ever, B = held
+    in one, A = never held (removed memberships included, as T's own bucket does).
+  - The all-time memberships half-value is **derived**: the median live counted-membership count over versions
+    that have one, divided by 0.75 (4.0 for the owner). The recent half-value stays 1.0, since that is what the
+    measurement used.
+  - When fewer than 5% of versions have M of 2 or more, M drops out and the other two weights rescale to sum to 1
+    (0.40/0.65 and 0.25/0.65), on both horizons.
+
+The generation-free score is a function of the account's plays and playlists only, so flipping generations off and
+on moves an account between the two formulas and nothing else. Known cost, from the measurement: a song the owner
+scores 55 to 61 for one generation but has barely played falls about 30 under it, and a song in two ordinary
+playlists with a few plays rises about 25.
 
 ## 6. The album backfill without generations (D9)
 

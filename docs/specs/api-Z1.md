@@ -1,5 +1,7 @@
 # Z1 — The v1 JSON API
 
+> **Extended by `everyone-settings-AE1.md` (§3.6, §4.2):** with generations off `/generations*` is 404 `generations_off`, the `generation` filter and `generations`/`tenure` sorts are 400 `generations_off`, and the `generations` section and metrics are omitted; playlists the account did not make drop out of `playlists` sections and the `memberships` metric unless the account counts them.
+
 Step **Z1** of `docs/Planning/roadmap.md` (added to the roadmap in this step's plan session, together
 with **Z2**, **AB** and **AA**). Planning took over a decision Y's roadmap section had left open:
 **Y's query engine (filters, multi-key sort, pagination over every entity type) is built here**, as

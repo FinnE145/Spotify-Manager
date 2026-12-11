@@ -1,5 +1,7 @@
 # M — Grouping-review fixes + album backfill
 
+> **Extended by `everyone-settings-AE1.md` (§6):** with generations off the album backfill's buttons are the top 50 and top 200 songs by score.
+
 **Audited 2026-08-17** against the code, as part of P1 (`docs/codebase-health/P1_spec_audit.md`), finding P1-017. M1/M1b/M1c confirmed matching exactly. M2 (album backfill) had 8 documentation gaps, mostly about the exact edges of its "derived, checkpoint-free" guarantees, plus two deliberate rulings on where those guarantees stop — both noted inline where they occur.
 
 **Step M of `docs/Planning/roadmap.md`.** Four things in one step: three defects in the
