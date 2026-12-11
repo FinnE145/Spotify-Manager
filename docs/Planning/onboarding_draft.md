@@ -67,7 +67,7 @@ From the roadmap's AD entry and `CLAUDE.md`:
 | 6 | Suggest new generations | `meta.generation_suggest` | on | Default | Banner noise, or a missed generation; low |
 | 7 | Generation name pattern | `meta.generation_pattern`, default `v#.#.#`; `*` any text, `#` digits, `?` one character (AE1 §3.2) | `v#.#.#` | Ask, **but only after the first pull** (needs the user's playlist names) | No suggestions offered; low |
 | 8 | Hand-picked generations | `generation` table; `/generations` Add, reorder, Remove (AE1 §3.3, §3.5) | none | Ask, after the pull | Wrong order or membership shifts scores until fixed; reversible |
-| 9 | Other people's playlists count as mine | `meta.count_others_playlists`; `db.set_count_others` | off (AE1 D13) | Ask | Taste is skewed by every followed playlist, or a followed playlist the user loves is ignored; reversible; recompute. **Has no effect until a pull has filled `snapshot.owner_id`** (AE1 §4.1: unknown counts as own) |
+| 9 | All followed playlists contribute to my taste | `meta.count_others_playlists`; `db.set_count_others` | off (AE1 D13) | Ask | Taste is skewed by every followed playlist, or a followed playlist the user loves is ignored; reversible; recompute. **Has no effect until a pull has filled `snapshot.owner_id`** (AE1 §4.1: unknown counts as own) |
 | 10 | Scrobbler | `meta.scrobble_enabled`, absent means on; `scrobble.set_enabled`. One loop serves every account that has a token (`scrobble.serve_due`); about 100 minutes between polls, 14.4 requests a day (`roadmap.md` §R; `scrobbling-R.md` §4.2) | on (AB2, owner's call 2026-12-10) | Ask, **before Connect** | Off loses plays Spotify only serves for the last 50 (`docs/spotify_constraints.md`: "a missed window is unrecoverable"); on spends about 15 requests a day of the user's own quota |
 | 11 | Inherit other accounts' hand grouping decisions | `meta.inherit_shared`, `decisions.set_inherit`; absent means on (AB2b D18) | on | Default | Others' hand decisions apply to the user's groups; the user's own always win. Jargon-heavy, so not a quiz question |
 | 12 | Contributing own grouping decisions to the shared list | no switch (AB2b D17: "contributing is always on", the switch is AF's) | always on | Show | A privacy fact to disclose, not a choice (section 11, item 14) |
@@ -268,7 +268,7 @@ from the page.
 ### A4. Other people's playlists
 - Label: **Count other people's playlists as yours**
 - Options: **No** / **Yes** (switch; default No)
-- `[info: Should playlists you follow but didn't make be used to determine your taste? Off means only playlists you made, share, or Liked Songs count in scores and in "in your library". The playlists themselves still show.]` (the first sentence is the owner's draft and the existing `/settings` popup)
+- `[info: Should playlists you follow but didn't make be used to determine your taste? Off means only playlists you made, share, or Liked Songs count in scores and in "in your library". The playlists themselves still show.]` (the first sentence is the owner's draft; `/settings`' popup now reads "When this is on, song membership, scores, and other features will count playlists you follow, even if they weren't made by you.")
 
 ### A5. Time zone
 - Label: **Time zone**
