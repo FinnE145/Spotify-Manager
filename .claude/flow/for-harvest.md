@@ -46,3 +46,26 @@ Each note goes under a dated heading saying where it came from (the step and pha
   any path outside the API prefix, so a route added later is closed to keys by default, and "a key can't make,
   list or revoke keys" follows from `/account` admitting only a sign-in. Match the prefix as the exact path or the
   path plus `/` (`/api/v1x` must not pass).
+
+## 2026-12-11 — Symr, AE1 implement
+
+- **When a spec says "measure, then stop and ask the owner which formula ships", make the measurement
+  re-runnable cheaply and let the owner's away time pay for exploration.** Gather per-item features once into a
+  pickle (a few seconds), then every candidate formula is a function over that cache (a batch of 40 scored in 2 s)
+  and a coordinate-descent fit takes 5 to 20 s. Compare candidates by **band** (error and bias at the top, middle
+  and bottom of the target's scores), not one overall number: the middle band showed the real defect (a baseline
+  bucket that depended on the thing being removed) while rank correlation read 0.995 for every candidate.
+- **Fit on the scarce, informative case and test on the degraded ones.** Libraries simulating poorer data
+  (one liked-songs list) showed which candidate term carried information when playlist history was absent.
+- **Waiting on background processes from a session tool:** `pgrep -f <name>` in a Monitor loop matches the
+  Monitor's own shell command line and never ends. Wait on the PID (`kill -0 $pid`), or anchor the pattern to the
+  start of the command line. `nohup … &` inside a tool call returns at once; its "completed" notice is the
+  wrapper's, not the job's.
+- **A browser extension on the owner's laptop cannot reach a dev server on the box** without their `ssh -L`
+  tunnel; try one navigation, and if the server's log shows no request, stop and leave the check for when the
+  tunnel is up (the repo rule is not to substitute the test client).
+
+- **ssh commands given to the owner use one of the two key-based host aliases the owner's laptop has (the owner's
+  own account's or the agent's, per `SERVER.md`), never the plain Tailscale-SSH alias.** The laptop has keys for
+  those two, so they connect without Tailscale SSH's browser approval. Applies to tunnels too:
+  `ssh -L 45661:127.0.0.1:45661 <alias>`. (Relaxes the repo `CLAUDE.md` line that says to always use the agent's.)
