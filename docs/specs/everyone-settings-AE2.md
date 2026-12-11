@@ -6,6 +6,16 @@ this spec: automatic library refresh and loosening what has to be grouped by han
 entry. It also takes **flash notices** (§4), which the owner pulled in while planning. Planned 2026-12-11 on
 `feat/everyone-settings-AE`, the branch AE1 merged from.
 
+**Where the implementation departed (2026-12-11).**
+- **Back-off.** A run that ends `RateLimited` stores `autorefresh_backoff_until` whoever started it, a click included, since nothing may spend a request into it. The "fall back to one interval" is dropped: `jobs.call` always has a `Retry-After` (1 second when the header is missing), so the stored time is always the run's own.
+- **Failure and back-off keys** are named and written in `snapshot.py` (`AUTO_FAILED_AT_KEY`, `AUTO_FAILED_ERROR_KEY`, `AUTO_BACKOFF_KEY`, `record_auto_failure`), not `autorefresh.py`: the run knows the outcome and `autorefresh` imports `snapshot`. The reason is built from the exception's kind (`Spotify answered 403`, `unexpected error (KeyError)`), never its text. A scheduler error outside a run (a locked database) is recorded the same way as `scheduler error (<class>)`.
+- **Default's skip** has no separate "and `last` is under 24h ago" test: once `last` is that old, `last + 24h` is already past, so the plain "held to `last + 24h`" is the same rule (a mutation of the clause survived, which is how this was found).
+- **Run state** is two in-process holds: the busy-slot retries of D5 and one interval after any started run, so a run that never completes is tried once per interval and not every minute.
+- **The partial** is `auth/templates/auth/_notices.html`, not `templates/`: the auth layer's own tests render its shell with no app templates folder. It also carries the scoring-failure banner, which now shows on the account pages too, and the auth shell loads the Bootstrap bundle for every page so an alert dismisses.
+- **"Finished" auto-group** (§6) is checked by the catalog's stored auto decisions equalling what `canonical_autogroup.compute` returns now, which is stronger than looking for a finished log row.
+- **§6 step 1** writes one own decision per set of tracks linked by joining pairs, not one per pair, and marks the joined pairs reviewed. **Step 3** keeps an agreeing decision that overrides an older kept one, because deleting it would give the older decision the last word again (the owner's own splits of same-ISRC pairs are the case); the rebuild check would otherwise refuse the whole run. It also withdraws each deleted decision's copy in the shared list, since a contribution without its author's decision is orphaned. The confirmation keeps the deleted decision's own `decided_at`.
+- **`decisions.rebuild(conn)`** is `build` without its commit, which the command needs to check a rebuild before keeping it.
+
 **Estimate.** From the recorded times: AE1's verify took ~1h55m against ~1h30m, and its implement's elapsed time
 spans a night and says little; the AB steps' implements ran ~10m–55m each against estimates that were high every
 time. AE2 touches about as much as AE1: a scheduler, a setting, the notices, a second kind of auto decision through

@@ -744,20 +744,25 @@ def test_no_write_reaches_spotify_on_a_connection_no_guard_has_passed(conn, fake
 # -- Saving the round-trip playlist on /settings (§6.2) -----------------------------------
 
 
-def test_the_settings_page_prints_only_its_own_problem_messages(client):
-    # source: CLAUDE.md Auth -- security done fully: a page must not print whatever a
-    # link's query string says
-    page = client.get("/settings?problem=Your+account+is+suspended").get_data(as_text=True)
+def test_the_settings_page_prints_nothing_a_query_string_says(client):
+    # source: everyone-settings-AE2.md §4.1 -- "/settings stops reading ?msg=, ?problem=,
+    # ?status= and ?mail=" (replaces the closed-table query-string rule)
+    page = client.get(
+        "/settings?problem=Your+account+is+suspended&msg=app_saved&problem=playlist_owner"
+        "&status=404&mail=0"
+    ).get_data(as_text=True)
     assert "suspended" not in page
-    page = client.get("/settings?problem=playlist_owner").get_data(as_text=True)
-    assert "That playlist is not yours." in page
+    assert "Spotify app saved." not in page
+    assert "That playlist is not yours." not in page
+    assert "security email" not in page
 
 
 def _save_playlist(client, conn, text):
+    """The saved id and what the next /settings load says (the flash)."""
     resp = client.post("/settings/playlist", data={"playlist": text})
-    assert resp.status_code == 302
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/settings")
     conn.rollback()
-    return resp.headers["Location"], db.get_meta(conn, roundtrip.LOADER_META_KEY)
+    return client.get("/settings").get_data(as_text=True), db.get_meta(conn, roundtrip.LOADER_META_KEY)
 
 
 @pytest.fixture
@@ -777,7 +782,7 @@ def test_saving_a_share_link_keeps_only_the_verified_id(client, conn, connected)
     connected.add_playlist(good, roundtrip.LOADER_NAME)
     location, saved = _save_playlist(
         client, conn, f"https://open.spotify.com/playlist/{good}?si=abcdef&pt=secretish")
-    assert "msg=playlist_saved" in location
+    assert "Round-trip playlist saved." in location
     assert saved == good
     assert [c[0] for c in connected.calls].count("playlist") == 1
 
@@ -793,7 +798,12 @@ def test_a_playlist_that_fails_the_guard_is_never_saved(client, conn, connected,
         connected.add_playlist(pid, roundtrip.LOADER_NAME, owner_id="someone-else")
     text = "not a playlist at all" if problem == "not_a_playlist" else pid
     location, saved = _save_playlist(client, conn, text)
-    assert f"problem={problem}" in location
+    assert {
+        "playlist_name": "That playlist is not named",
+        "playlist_owner": "That playlist is not yours.",
+        "playlist_unreadable": "Spotify did not return that playlist.",
+        "not_a_playlist": "That is not a playlist link or id.",
+    }[problem] in location
     assert not saved
 
 
@@ -803,7 +813,7 @@ def test_a_playlist_cannot_be_saved_before_the_account_knows_its_spotify_user(cl
     pid = "4" * 22
     fake_spotify.add_playlist(pid, roundtrip.LOADER_NAME)
     location, saved = _save_playlist(client, conn, pid)
-    assert "problem=not_connected" in location
+    assert "Connect to Spotify first." in location
     assert saved != pid
 
 
@@ -812,7 +822,7 @@ def test_an_empty_playlist_field_clears_the_setting(client, conn, connected):
     db.set_meta(conn, roundtrip.LOADER_META_KEY, "5" * 22)
     conn.commit()
     location, saved = _save_playlist(client, conn, "  ")
-    assert "msg=playlist_cleared" in location and saved is None
+    assert "Round-trip playlist cleared." in location and saved is None
 
 
 # -- Visibility: each remaining inclusion rule and when the sets refresh -----------------
@@ -965,10 +975,10 @@ def test_the_secret_shows_as_not_set_until_there_is_one(client, conn, monkeypatc
     assert resp.status_code == 200
     assert "Not set" in resp.get_data(as_text=True)
     sent = client.get("/")
-    assert sent.headers["Location"].endswith("/settings?problem=no_app")
+    assert sent.headers["Location"].endswith("/settings")
     # The owner's call at verify: the page says why every link leads here.
     assert "Add a Spotify app here first." in client.get(sent.headers["Location"]).get_data(as_text=True)
-    assert client.get("/spotify/login").headers["Location"].endswith("/settings?problem=no_app")
+    assert client.get("/spotify/login").headers["Location"].endswith("/settings")
     spotify_client.set_app(conn, "abc123", "s")
     page = client.get("/settings").get_data(as_text=True)
     assert "Not set" not in page and "Set</span>" in page

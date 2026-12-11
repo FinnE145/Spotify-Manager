@@ -22,12 +22,7 @@
 <body class="{% block body_class %}{% endblock %}">
   {% include "_navbar.html" %}
 
-  {% if scoring_failed %}
-  <div class="scoring-banner">
-    Background score recompute is failing: {{ scoring_error }} &middot;
-    <a href="{{ url_for('dev_scoring') }}">/dev/scoring</a>
-  </div>
-  {% endif %}
+  {% include "auth/_notices.html" %}
 
   {% block content %}{% endblock %}
 </body>

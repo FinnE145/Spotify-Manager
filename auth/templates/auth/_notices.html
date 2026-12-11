@@ -1,0 +1,33 @@
+{#- Everything a page says to its reader before its own content, in one partial that both
+    shells include so the two cannot drift (docs/specs/everyone-settings-AE2.md §4).
+    Flashes are one-shot and live in the browser's session; the banners are conditions read
+    on every page, since a background job has no browser to flash to. Each carries an icon
+    as well as its colour. Nothing here is inline script: the auth shell's CSP holds. -#}
+{% if scoring_failed %}
+<div class="scoring-banner" role="alert"><i class="bi bi-exclamation-triangle-fill me-1"></i>
+  Background score recompute is failing: {{ scoring_error }} &middot;
+  <a href="{{ url_for('dev_scoring') }}">/dev/scoring</a>
+</div>
+{% endif %}
+{% if refresh_banner %}
+{% if refresh_banner.kind == 'failed' %}
+<div class="scoring-banner" role="alert"><i class="bi bi-exclamation-triangle-fill me-1"></i>
+  Automatic refresh failed: {{ refresh_banner.reason }}{% if refresh_banner.at %}, {{ refresh_banner.at[:16].replace("T", " ") }} UTC{% endif %} &middot;
+  <a href="{{ url_for('dev_snapshot') }}">/dev/snapshot</a>
+</div>
+{% else %}
+<div class="standing-banner" role="status"><i class="bi bi-hourglass-split me-1"></i>
+  Automatic refresh starts after your first library pull. &middot;
+  <a href="{{ url_for('dev_snapshot') }}">/dev/snapshot</a>
+</div>
+{% endif %}
+{% endif %}
+{% for category, text in get_flashed_messages(with_categories=True) %}
+<div class="container-fluid pt-3">
+  <div class="alert {{ 'alert-warning' if category == 'problem' else 'alert-secondary' }} alert-dismissible fade show mb-0"
+       role="{{ 'alert' if category == 'problem' else 'status' }}">
+    <i class="bi {{ 'bi-exclamation-triangle-fill' if category == 'problem' else 'bi-check2' }} me-1"></i>{{ text }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+  </div>
+</div>
+{% endfor %}

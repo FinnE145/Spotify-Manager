@@ -263,6 +263,7 @@ import fakes  # noqa: E402
 import jobs  # noqa: E402
 import resources  # noqa: E402
 import roundtrip  # noqa: E402
+import autorefresh  # noqa: E402
 import scoring  # noqa: E402
 import scrobble  # noqa: E402
 import search  # noqa: E402
@@ -354,6 +355,10 @@ def _reset_module_state():
     # the wipe above does not touch it. A test that sets it would otherwise
     # leave the next test's /dev/scrobble claiming a poller is scheduled.
     scrobble._next_wake_at = {}
+    # The same for the automatic-refresh scheduler's in-process state
+    # (everyone-settings-AE2.md §3.2): a test that ran a pass must not leave the
+    # next test's account held, busy or believed to have a scheduler.
+    autorefresh.reset_state()
 
     for status in _JOB_STATUSES:
         status.reset_all()

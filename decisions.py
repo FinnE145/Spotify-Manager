@@ -9,9 +9,10 @@ auto-group decided, is in the catalog's `shared_group_decision*`. The account's
 reader already uses, so detection, scoring and the pages do not know any of this.
 
 A build starts from singletons of the tracks the account can see and replays, lowest
-precedence first so the last applied wins (§9.2): other accounts' hand decisions
-(newest first, so the oldest wins among them), the auto-group decisions, then the
-account's own, oldest first. A group whose members did not change keeps its id, so
+precedence first so the last applied wins (§9.2, AE2 §5.3): the auto-group's guesses,
+other accounts' hand decisions (newest first, so the oldest wins among them), the
+certain auto-group decisions, then the account's own, oldest first. Only certain and
+own decisions mark pairs reviewed. A group whose members did not change keeps its id, so
 `/song/<id>` links survive a rebuild.
 
 An own decision is applied to the built state directly *and* recorded; because own
@@ -81,6 +82,8 @@ def _load(conn, head, track_table, pair_table, where="", params=(), order="ASC",
     ):
         decisions[row["id"]] = {
             "id": row["id"], "decided_at": row["decided_at"], "labels": {}, "pairs": [], "auto": auto,
+            # Only an auto decision says: a guess is certain = False (AE2 §5.2).
+            "certain": bool(row["certain"]) if auto else True,
         }
     if not decisions:
         return []
@@ -110,12 +113,15 @@ def shared_hand_decisions(conn, exclude_account=None):
 
 
 def auto_decisions(conn):
+    """The server's auto-group decisions, certain and guessed. Only a certain one
+    carries pairs: every pair inside it is reviewed. A guess marks nothing, which is
+    what keeps its groups in the review queue (AE2 §5.3)."""
     decisions = _load(
         conn, "shared_group_decision", "shared_group_decision_track", None,
         where="WHERE source = 'auto'", auto=True,
     )
     for d in decisions:
-        d["pairs"] = all_pairs(d["labels"])
+        d["pairs"] = all_pairs(d["labels"]) if d["certain"] else []
     return decisions
 
 
@@ -124,11 +130,13 @@ def auto_decisions(conn):
 
 def auto_index(conn, track_ids=None):
     """{track_id: (auto decision id, release label)} for the tracks given, or for
-    every track an auto decision holds."""
+    every track a *certain* auto decision holds. A guess is not here on purpose: a
+    hand decision that contradicts one is still contributed (AE2 §5.3)."""
     index = {}
     base = (
         "SELECT t.track_id, t.decision_id, t.release_label FROM shared_group_decision_track t "
-        "JOIN shared_group_decision d ON d.id = t.decision_id WHERE d.source = 'auto'"
+        "JOIN shared_group_decision d ON d.id = t.decision_id "
+        "WHERE d.source = 'auto' AND d.certain = 1"
     )
     if track_ids is None:
         rows = conn.execute(base).fetchall()
@@ -307,10 +315,16 @@ def _apply_decision(conn, decision, group_tracks):
 
 def build(conn):
     """Rebuilds the account's groups, reviewed pairs and aliases from decisions, in
-    one transaction, and commits. Returns whether anything changed.
+    one transaction, and commits. Returns whether anything changed."""
+    changed = rebuild(conn)
+    conn.commit()
+    return changed
 
-    Takes the write lock before reading anything, so a decision saved while this runs
-    waits for it instead of being missed by the lists it loaded."""
+
+def rebuild(conn):
+    """build() without the commit, for a caller that checks the result before it keeps
+    it (migrate_ae2.py). Takes the write lock before reading anything, so a decision
+    saved while this runs waits for it instead of being missed by the lists it loaded."""
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
     inherit = inherits(conn)
@@ -344,12 +358,19 @@ def build(conn):
     canonical.ensure_track_groups(conn)
     group_tracks = {r["track_id"] for r in conn.execute("SELECT track_id FROM track_group")}
 
+    # Lowest precedence first (AE2 §5.3): the guesses, then other accounts' hand
+    # decisions, then the certain auto decisions, then the account's own. A guess
+    # carries no pairs, so only certain and own decisions mark anything reviewed.
+    for decision in autos:
+        if not decision["certain"]:
+            _apply_decision(conn, decision, group_tracks)
     for decision in shared:
         _apply_decision(conn, decision, group_tracks)
     auto_ids = set()
     for decision in autos:
-        for tiers in _apply_decision(conn, decision, group_tracks).values():
-            auto_ids.update(tiers.values())
+        if decision["certain"]:
+            for tiers in _apply_decision(conn, decision, group_tracks).values():
+                auto_ids.update(tiers.values())
     auto_signatures = set()
     if auto_ids:
         mid_tracks, _ = _group_dump(conn)
@@ -371,7 +392,6 @@ def build(conn):
     }
     changed = alias_changed or new_tracks != old_tracks or new_pairs != old_pairs
     db.set_meta(conn, BUILT_KEY, str(version))
-    conn.commit()
     return changed
 
 

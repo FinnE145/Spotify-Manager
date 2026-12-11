@@ -75,7 +75,7 @@ def start():
     threading.Thread(target=_loop, daemon=True).start()
 
 
-def _account_ids():
+def account_ids():
     with closing(store.connect(config.AUTH_DB)) as auth_conn:
         return [row["id"] for row in auth_conn.execute("SELECT id FROM auth_accounts ORDER BY id")]
 
@@ -90,7 +90,7 @@ def serve_due():
     database included, never stops the others -- nothing restarts this thread, so
     an exception that escaped here would end scrobbling for everyone, silently,
     for the life of the container."""
-    for account_id in _account_ids():
+    for account_id in account_ids():
         if not _due(account_id, jobs.now_iso()):
             continue
         # Its schedule moves whether the poll worked or not: a failing account

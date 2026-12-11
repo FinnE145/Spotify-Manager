@@ -207,6 +207,14 @@ body.immersive {
   font-size: 13px;
 }
 
+/* The same slot and size, for a standing condition that is not a fault. */
+.standing-banner {
+  padding: 6px 16px;
+  color: var(--bs-info-text-emphasis);
+  background: var(--bs-info-bg-subtle);
+  font-size: 13px;
+}
+
 /* Bootstrap's .table is 1rem; Symr's pages are dense data listings and read
    better at the 13px the pre-Bootstrap tables always used. One rule, so every
    page has the same density. */

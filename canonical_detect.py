@@ -61,7 +61,21 @@ _NEUTRAL_STRUCTURAL_KEYWORDS = ("arr", "interlude", "skit", "bonus track", "edit
 # "feat" alone.
 _NEUTRAL_CREDIT_KEYWORDS = ("feat", "ft", "featuring", "with")
 
-_DURATION_TOLERANCE_MS = 2000
+# One constant behind every recording-identity check: the certain auto-group
+# rule, the pre-fill's recording and release tiers and the clean/explicit version
+# pair all widen with it. It was 2s. 5s is the owner's choice for consistency
+# (docs/specs/everyone-settings-AE2.md D13): measured against their own groupings
+# it split 7 more of 1,548 judged groups the wrong way, and their own calls on
+# same-ISRC pairs 2-5s apart already went both ways.
+_DURATION_TOLERANCE_MS = 5000
+
+# The identical non-empty suffix on two tracks is one version when their lengths
+# are within this -- two releases of "- 1947 Version" (AE2 §5.2 fix 2).
+_SAME_SUFFIX_TOLERANCE_MS = 10000
+
+# Base titles too generic to be one song on a shared artist alone: three different
+# "Intro"s by one artist are three songs (AE2 §5.2 fix 3).
+_GENERIC_TITLES = frozenset({"intro", "outro", "interlude", "skit", "prelude", "untitled"})
 
 
 # -- Normalization ----------------------------------------------------
@@ -71,6 +85,11 @@ _DURATION_TOLERANCE_MS = 2000
 # artists.py needed one of them and this module needs artists.artist_sets, so
 # the two imported each other. The two below stay here -- they are
 # detection-specific, and nothing outside detection wants a split suffix.
+
+
+def normalize_isrc(isrc):
+    """An ISRC as detection compares it: upper-cased, and None for an empty one."""
+    return isrc.upper() if isrc else None
 
 
 def _split_suffix(s):
@@ -207,7 +226,9 @@ def _fetch_tracks(conn):
             "album_image_url": row["album_image_url"],
             "duration_ms": row["duration_ms"],
             "explicit": row["explicit"],
-            "isrc": row["isrc"],
+            # Compared case-insensitively (one track on the production copy stores
+            # its ISRC in lowercase); normalized here, never in the stored column.
+            "isrc": normalize_isrc(row["isrc"]),
             "live_count": row["live_count"],
             "base": base,
             "suffix": suffix,
@@ -374,7 +395,13 @@ class _Counter:
         return f"{prefix}{self.n}"
 
 
-def _prefill_labels(track_ids, tracks):
+def _prefill_labels(track_ids, tracks, same_artist=True):
+    """The pre-fill, and since AE2 also the auto-group's guess (§5.2): one
+    function, so the queue's pre-fill and the guess cannot differ.
+
+    `same_artist` is True for a same-artist candidate group, the only place the
+    same-ISRC rule may join songs; a cross-artist bucket passes False, because
+    cross-artist candidates stay manual (D15)."""
     labels = {tid: {} for tid in track_ids}
     counter = _Counter()
 
@@ -393,6 +420,15 @@ def _prefill_labels(track_ids, tracks):
         # obviously-related track sitting alone was the more annoying failure,
         # and it's what takes wrong song-tier splits from 131 to 51.
         if _same_real(tracks, a, b, "song"):
+            return True
+        # A generic title is one song only by recording identity (fix 3), whatever
+        # artist the two share.
+        if tracks[a]["base"] in _GENERIC_TITLES or tracks[b]["base"] in _GENERIC_TITLES:
+            return _same_recording_identity(tracks, a, b)
+        # The same ISRC is the same song even with no shared primary artist -- a
+        # soundtrack credited to its composer on one release and its singer on
+        # another (fix 1).
+        if same_artist and tracks[a]["isrc"] and tracks[a]["isrc"] == tracks[b]["isrc"]:
             return True
         return bool(tracks[a]["primary_ids"] & tracks[b]["primary_ids"])
 
@@ -429,6 +465,17 @@ def _prefill_labels(track_ids, tracks):
         # Sounds the same without being the same: a clean edit of the
         # explicit original. Version only -- recording never merges these.
         if _clean_explicit_pair(tracks, a, b):
+            return True
+        # The identical suffix on both, of about the same length, is one version
+        # (fix 2): two releases of "- 1947 Version", which a version- or
+        # neutral-class suffix would otherwise leave standing alone.
+        if (
+            tracks[a]["suffix_norm"]
+            and tracks[a]["suffix_norm"] == tracks[b]["suffix_norm"]
+            and tracks[a]["duration_ms"] is not None
+            and tracks[b]["duration_ms"] is not None
+            and abs(tracks[a]["duration_ms"] - tracks[b]["duration_ms"]) <= _SAME_SUFFIX_TOLERANCE_MS
+        ):
             return True
         return shares_base_version(a) and shares_base_version(b)
 
@@ -551,7 +598,7 @@ def _make_candidate_group(base, track_ids, tracks, reviewed, cross_artist):
         "base": base,
         "track_ids": ids_sorted,
         "tracks": {tid: _display_fields(tracks[tid]) for tid in ids_sorted},
-        "labels": _prefill_labels(ids_sorted, tracks),
+        "labels": _prefill_labels(ids_sorted, tracks, same_artist=not cross_artist),
         "score": scoring.group_score([tracks[tid]["score"] for tid in ids_sorted]),
         "pinned_track_id": _pinned_track_id(ids_sorted, tracks),
         "reviewed": reviewed,

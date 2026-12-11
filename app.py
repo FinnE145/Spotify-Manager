@@ -2,11 +2,12 @@ import json
 import secrets
 from urllib.parse import urlencode
 
-from flask import Flask, abort, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 import api
 import api_log
+import autorefresh
 import config
 import artists
 import backfill
@@ -169,7 +170,8 @@ def create_app():
             # with no token yet sends it to Spotify to connect.
             if not spotify_client.has_app(db.get_db()):
                 # Says why: otherwise every link on the site seems to lead here.
-                return redirect(url_for("settings", problem="no_app"))
+                flash(_SETTINGS_PROBLEMS["no_app"], "problem")
+                return redirect(url_for("settings"))
             return redirect(url_for("spotify_login"))
         return None
 
@@ -251,6 +253,15 @@ def create_app():
     @app.context_processor
     def inject_dev_pages():
         return {"dev_pages": _DEV_PAGES}
+
+    # The standing banners of AE2 §4.2 (a failed automatic refresh, or one waiting
+    # on a first pull). Read on every page rather than flashed: a background run has
+    # no browser to flash to. A page with no account has neither.
+    @app.context_processor
+    def inject_refresh_banner():
+        if g.get("account_id") is None:
+            return {"refresh_banner": None}
+        return {"refresh_banner": autorefresh.banner(db.get_db())}
 
     # The navbar's Generations link exists only while the account has generations
     # (AE1 §3.5). A page with no account (an error before the gate, say) has none.
@@ -866,6 +877,7 @@ def create_app():
             # generations.py's, not snapshot.py's -- see index_data's
             # docstring for why it is fetched here rather than in there.
             pending_generation=generations.pending_new_generation(conn),
+            autorefresh_status=autorefresh.page_status(conn, g.account_id),
             **snapshot.index_data(conn),
         )
 
@@ -983,7 +995,8 @@ def create_app():
             auth_manager = get_auth_manager(g.account_id)
         except NoSpotifyApp:
             # Nothing to authorize against yet: the account makes its app first.
-            return redirect(url_for("settings", problem="no_app"))
+            flash(_SETTINGS_PROBLEMS["no_app"], "problem")
+            return redirect(url_for("settings"))
         state = secrets.token_urlsafe(32)
         session["oauth_state"] = state
         # Where the callback sends the browser afterwards: a closed set, never a
@@ -1037,10 +1050,10 @@ def create_app():
         "shared_saved": "Shared grouping setting saved.",
         "generations_saved": "Generation settings saved.",
         "library_saved": "Library setting saved.",
+        "refresh_saved": "Automatic refresh saved.",
     }
 
-    # Keyed like the messages above, never free text from the query string: a page
-    # that prints whatever ?problem= says lets any link put words on it.
+    # Keyed like the messages above, so a flash is never free text from a request.
     _SETTINGS_PROBLEMS = {
         "no_app": "Add a Spotify app here first. The rest of Symr needs one.",
         "client_id": "The client ID is letters and digits only.",
@@ -1054,15 +1067,17 @@ def create_app():
         "pattern": f"The pattern must be 1 to {generations.MAX_PATTERN_LENGTH} characters.",
     }
 
-    def _settings_redirect(msg=None, problem=None, mail_failed=False):
-        params = {}
+    def _settings_redirect(msg=None, problem=None, mail_failed=False, problem_text=None):
+        """Flashes, then redirects to plain /settings (AE2 §4.1). The text always
+        comes from the closed tables above, never from a request: `problem_text`
+        is for the one message built server-side from a number."""
         if msg:
-            params["msg"] = msg
+            flash(_SETTINGS_MESSAGES[msg], "info")
         if problem:
-            params["problem"] = problem
+            flash(problem_text or _SETTINGS_PROBLEMS[problem], "problem")
         if mail_failed:
-            params["mail"] = "0"
-        return redirect(url_for("settings", **params))
+            flash("Couldn't send the security email.", "problem")
+        return redirect(url_for("settings"))
 
     def _fresh_or_redirect():
         """None when a second factor was entered in the last ten minutes on this
@@ -1097,18 +1112,9 @@ def create_app():
             generation_suggest=generations.suggesting(conn),
             generation_pattern=generations.current_pattern(conn),
             count_others=db.count_others(conn),
+            refresh_choices=autorefresh.CHOICES,
+            refresh_interval=autorefresh.get_interval(conn),
             fresh=flask_layer.principal().fresh,
-            message=_SETTINGS_MESSAGES.get(request.args.get("msg", ""), ""),
-            problem=_SETTINGS_PROBLEMS.get(request.args.get("problem", ""), "")
-            # The status Spotify answered a failed playlist create with, shown only
-            # as a number in the HTTP range, never as the text of the query string.
-            + (
-                f" It answered {status}."
-                if request.args.get("problem") == "loader_create"
-                and 100 <= (status := request.args.get("status", 0, type=int)) <= 599
-                else ""
-            ),
-            mail_failed=request.args.get("mail") == "0",
         )
 
     @app.route("/settings/spotify-app", methods=["POST"], endpoint="settings_spotify_app")
@@ -1175,10 +1181,12 @@ def create_app():
         try:
             roundtrip.create_loader(conn)
         except roundtrip.CreateLoaderError as e:
-            params = {"problem": "loader_create"}
-            if e.status:
-                params["status"] = e.status
-            return redirect(url_for("settings", **params))
+            # The status Spotify answered with, shown only as a number in the HTTP
+            # range, never as free text.
+            text = _SETTINGS_PROBLEMS["loader_create"]
+            if isinstance(e.status, int) and 100 <= e.status <= 599:
+                text += f" It answered {e.status}."
+            return _settings_redirect(problem="loader_create", problem_text=text)
         conn.commit()
         return _settings_redirect("playlist_created")
 
@@ -1220,6 +1228,16 @@ def create_app():
         if changed:
             scoring.recompute(conn)
         return _settings_redirect("library_saved")
+
+    @app.route("/settings/refresh", methods=["POST"], endpoint="settings_refresh")
+    def settings_refresh():
+        conn = db.get_db()
+        try:
+            autorefresh.set_interval(conn, request.form.get("interval", ""))
+        except ValueError:
+            abort(400, description="Unknown refresh interval.")
+        conn.commit()
+        return _settings_redirect("refresh_saved")
 
     @app.route("/settings/shared", methods=["POST"], endpoint="settings_shared")
     def settings_shared():

@@ -161,6 +161,11 @@ CREATE TABLE IF NOT EXISTS catalog_meta (
 CREATE TABLE IF NOT EXISTS shared_group_decision (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     source          TEXT NOT NULL CHECK (source IN ('auto', 'hand')),
+    -- AE2 §5: an auto decision is certain (today's strict rule: applied, marked
+    -- reviewed, beats other accounts' hand decisions) or a guess (the review
+    -- queue's pre-fill: applied at the lowest precedence, marks nothing reviewed).
+    -- Rows that predate the column are certain. Meaningless for a hand decision.
+    certain         INTEGER NOT NULL DEFAULT 1,
     -- The contributing account, NULL for auto. Kept so a deleted account's decisions
     -- can follow it out (AB4), and so an account never inherits its own.
     account_id      INTEGER,
@@ -792,7 +797,7 @@ ENFORCE_VISIBILITY = True
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
 ACCOUNT_SCHEMA_VERSION = 3
-CATALOG_SCHEMA_VERSION = 2
+CATALOG_SCHEMA_VERSION = 3
 
 
 class _Visible:
@@ -992,9 +997,15 @@ def _create_account_file(conn):
 
 
 def _migrate_catalog(conn):
-    """Additive migrations for a catalog older than CATALOG_SCHEMA_VERSION. None
-    yet: the files are born at the current schema, and the pre-AB2 migrations
-    belonged to symr.db, which only migrate_accounts.py reads now."""
+    """Additive migrations for a catalog older than CATALOG_SCHEMA_VERSION. The
+    files are born at the current schema, and the pre-AB2 migrations belonged to
+    symr.db, which only migrate_accounts.py reads now. Version 3 (AE2 §5.2) adds
+    `shared_group_decision.certain`: CREATE IF NOT EXISTS leaves an older table as
+    it was, so it is added here, and only when missing, with every existing row
+    certain."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(shared_group_decision)")}
+    if "certain" not in have:
+        conn.execute("ALTER TABLE shared_group_decision ADD COLUMN certain INTEGER NOT NULL DEFAULT 1")
 
 
 def _migrate_account(conn):

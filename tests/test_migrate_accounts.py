@@ -443,7 +443,10 @@ def test_a_conversion_that_loses_a_decision_fails_and_leaves_nothing(grouped, mo
 
 
 @pytest.mark.parametrize("track, expected", [
-    ("h1", "song groups were split"),                       # the owner's own grouping is lost
+    # The owner's own grouping is lost. Which tier reports it depends on what the
+    # auto-group's guess puts back (since AE2 it re-merges the song), so the check is
+    # on the failure, not on the tier.
+    ("h1", "groups were split"),
     ("c1", "pairs you had separated are merged at song"),   # auto-group overrides a separation
 ])
 def test_a_result_that_splits_or_merges_what_the_owner_decided_fails(grouped, monkeypatch, track, expected):

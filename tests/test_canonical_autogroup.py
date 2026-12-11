@@ -37,8 +37,17 @@ def qualifying_pair(conn, base="Willow", ids=("ta", "tb"), albums=("Album One", 
 
 
 def stored(cat):
-    """{frozenset of (track, release label)} for every auto decision."""
-    return autogroup._stored(cat)
+    """{frozenset of (track, release label)} for every *certain* auto decision."""
+    return {
+        frozenset((member[0], member[4]) for member in members)
+        for certain, members in autogroup._stored(cat)
+        if certain
+    }
+
+
+def guessed(cat):
+    """{frozenset of (track, song, version, recording, release label)} for every guess."""
+    return {members for certain, members in autogroup._stored(cat) if not certain}
 
 
 def test_a_run_stores_one_shared_decision_per_closed_group(conn, cat):
@@ -68,7 +77,8 @@ def test_a_group_the_rule_does_not_close_stores_nothing(conn, cat):
     run = autogroup.run(cat)
 
     assert stored(cat) == set()
-    assert (run["groups"], run["changed"]) == (0, 0)
+    # Nothing certain, but the pre-fill's guess about the pair is stored, which is a change.
+    assert (run["groups"], run["changed"]) == (0, 1)
 
 
 def test_the_result_ignores_every_accounts_reviewed_state(conn, cat):

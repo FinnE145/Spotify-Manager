@@ -15,6 +15,13 @@ from spotify_client import get_spotify_client
 
 LIKED_PLAYLIST_ID = "__liked__"
 
+# What a run leaves for autorefresh.py's scheduler and its page banner
+# (docs/specs/everyone-settings-AE2.md §3.2). They live here, not there, because
+# the run is what knows the outcome and autorefresh imports this module.
+AUTO_FAILED_AT_KEY = "autorefresh_failed_at"
+AUTO_FAILED_ERROR_KEY = "autorefresh_error"
+AUTO_BACKOFF_KEY = "autorefresh_backoff_until"
+
 _status = jobs.AccountStatus(
     "snapshot",
     phase=None,
@@ -181,8 +188,10 @@ def start_full_pull():
     return _start(_run_pull, True)
 
 
-def start_refresh():
-    return _start(_run_pull, False)
+def start_refresh(auto=False):
+    """`auto` is autorefresh.py's: it tells the run to leave a standing failure
+    if it aborts, which a click never needs (the person is looking at it)."""
+    return _start(_run_pull, False, auto)
 
 
 def start_backfill():
@@ -196,11 +205,37 @@ def _start(target, *args):
     return jobs.try_start("snapshot", target, *args)
 
 
+def record_auto_failure(conn, reason):
+    """Stamps the standing failure behind the page banner (AE2 D9). The reason is
+    one of ours, never a token or a response body. Does not commit."""
+    db.set_meta(conn, AUTO_FAILED_AT_KEY, jobs.now_iso())
+    db.set_meta(conn, AUTO_FAILED_ERROR_KEY, reason)
+
+
+def _clear_auto_failure(conn):
+    conn.execute(
+        "DELETE FROM meta WHERE key IN (?, ?)", (AUTO_FAILED_AT_KEY, AUTO_FAILED_ERROR_KEY)
+    )
+
+
+def _failure_reason(exc):
+    """A short reason for the banner from the exception's kind, never its text:
+    a Spotify error's message is a response body."""
+    if isinstance(exc, RateLimited):
+        return f"Spotify rate limit, retry after {exc.retry_at}"
+    if str(exc) == "not_authenticated":
+        return "not connected to Spotify"
+    status = getattr(exc, "http_status", None)
+    if isinstance(status, int):
+        return f"Spotify answered {status}"
+    return f"unexpected error ({type(exc).__name__})"
+
+
 def _reset_status(phase, action):
     _status.reset(phase=phase, action=action, started_at=jobs.now_iso())
 
 
-def _run_pull(force_all):
+def _run_pull(force_all, auto=False):
     account_id = api_log.current_account()
     conn = db.connect(account_id)
     sp = get_spotify_client(account_id)
@@ -256,6 +291,8 @@ def _run_pull(force_all):
             db.set_meta(
                 conn, "last_full_pull_at" if force_all else "last_refresh_at", jobs.now_iso()
             )
+            # Any completed pull, a click's included, ends a standing failure.
+            _clear_auto_failure(conn)
 
         canonical.ensure_track_groups(conn)
         conn.commit()
@@ -268,10 +305,19 @@ def _run_pull(force_all):
         # otherwise recompute()'s own commit would inadvertently make durable
         # a partial write this path means to drop on close.
         conn.rollback()
+        # Persisted, because an app-quota Retry-After can be about a day and a
+        # restart must not spend a request into it -- whoever started the run.
+        db.set_meta(conn, AUTO_BACKOFF_KEY, e.retry_at)
+        if auto:
+            record_auto_failure(conn, _failure_reason(e))
+        conn.commit()
         scoring.recompute(conn)
         _status.set(phase="error", error=str(e), retry_at=e.retry_at, finished_at=jobs.now_iso())
     except Exception as e:
         conn.rollback()
+        if auto:
+            record_auto_failure(conn, _failure_reason(e))
+            conn.commit()
         scoring.recompute(conn)
         _status.set(phase="error", error=str(e), finished_at=jobs.now_iso())
     finally:

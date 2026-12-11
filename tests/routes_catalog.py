@@ -172,6 +172,7 @@ CASES = (
     Case("settings_shared", "POST", "/settings/shared", form={"inherit": "1"}),
     Case("settings_generations", "POST", "/settings/generations", form={"generations": "1"}),
     Case("settings_library", "POST", "/settings/library", form={"count_others": "0"}),
+    Case("settings_refresh", "POST", "/settings/refresh", form={"interval": "default"}),
     Case("song_by_track", "GET", "/song/by-track/{track}"),
     Case("version_by_track", "GET", "/version/by-track/{track}"),
     Case("recording_by_track", "GET", "/recording/by-track/{track}"),

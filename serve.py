@@ -8,6 +8,7 @@ import sys
 
 import waitress
 
+import autorefresh
 import canonical_autogroup
 import jobs
 import scrobble
@@ -32,6 +33,9 @@ if __name__ == "__main__":
     # scrobbling is production-only by construction (docs/specs/scrobbling-R.md
     # §4.1).
     scrobble.start()
+    # Same rule for the scheduled refresh: a dev checkout never spends a Spotify
+    # request it was not asked for (docs/specs/everyone-settings-AE2.md D7).
+    autorefresh.start()
     # Catches the catalog up after a restart: a run is a no-op when nothing changed.
     canonical_autogroup.request_run()
     # 0.0.0.0 is correct here: it's the address inside the container's own

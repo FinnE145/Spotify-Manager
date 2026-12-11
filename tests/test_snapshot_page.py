@@ -178,7 +178,7 @@ def test_the_refresh_route_starts_an_unforced_pull_and_says_it_started(
 
     resp = client.post("/api/snapshot/refresh")
 
-    assert calls == [("snapshot", snapshot._run_pull, (False,))]
+    assert calls == [("snapshot", snapshot._run_pull, (False, False))]
     assert resp.status_code == 200
     assert resp.get_json() == {"started": True}
 

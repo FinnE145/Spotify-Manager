@@ -515,3 +515,143 @@ def test_a_decision_that_differs_from_auto_group_only_at_recording_is_a_correcti
     decide(conn, split_recording)
 
     assert hand_rows(cat) == []
+
+
+# -- Guessed auto decisions (everyone-settings-AE2.md §5.3) ------------------------------
+
+
+def put_guess(cat, members):
+    """A guessed auto decision straight into the catalog: {track: (song, version,
+    recording, release)} labels, certain = 0."""
+    decision_id = cat.execute("INSERT INTO shared_group_decision (source, certain) VALUES ('auto', 0)").lastrowid
+    cat.executemany(
+        "INSERT INTO shared_group_decision_track VALUES (?, ?, ?, ?, ?, ?)",
+        [(decision_id, t, *labels) for t, labels in members.items()],
+    )
+    db.bump_shared_version(cat)
+    cat.commit()
+
+
+GUESS_TOGETHER = ("g-song", "g-version", "g-recording", "g-release")
+
+
+def reviewed(conn, a, b_):
+    return conn.execute(
+        "SELECT 1 FROM reviewed_pair WHERE track_id_a = ? AND track_id_b = ?", tuple(sorted((a, b_)))
+    ).fetchone() is not None
+
+
+def test_a_guessed_group_is_applied_but_not_marked_reviewed(conn, cat):
+    # source: everyone-settings-AE2.md Tests -- "a guessed group is applied and not reviewed,
+    # so it is in the queue"; a certain one beside it is reviewed
+    tracks(conn, "t1", "t2", "t3", "t4")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+    put_auto(cat, {"t3": "auto:release:x", "t4": "auto:release:y"})
+
+    decisions.build(conn)
+
+    assert same_song(conn, "t1", "t2") and same_song(conn, "t3", "t4")
+    assert not reviewed(conn, "t1", "t2")
+    assert reviewed(conn, "t3", "t4")
+
+
+def test_another_accounts_hand_decision_beats_a_guess(conn, b, cat):
+    # source: everyone-settings-AE2.md D16 / Tests -- "another account's hand decision beats a guess"
+    tracks(conn, "t1", "t2")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+    decide(b, apart("t1", "t2"))
+
+    decisions.build(conn)
+
+    assert not same_song(conn, "t1", "t2")
+
+
+def test_a_hand_decision_that_contradicts_a_guess_is_still_contributed(conn, cat):
+    # source: everyone-settings-AE2.md §5.3 / Tests -- "...and is contributed though it
+    # contradicts one" (conflicts_with_auto reads certain decisions only)
+    tracks(conn, "t1", "t2")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+
+    decide(conn, apart("t1", "t2"))
+
+    assert cat.execute("SELECT COUNT(*) FROM shared_group_decision WHERE source = 'hand'").fetchone()[0] == 1
+
+
+def test_a_run_that_stores_a_guess_does_not_retire_a_hand_decision_against_it(conn, cat):
+    # source: everyone-settings-AE2.md §5.3 -- prune_shared_conflicts reads certain decisions only
+    tracks(conn, "t1", "t2")
+    put_hand(cat, 2, apart("t1", "t2"), "2026-01-01T00:00:00Z")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+
+    assert decisions.prune_shared_conflicts(cat) == 0
+    assert cat.execute("SELECT COUNT(*) FROM shared_group_decision WHERE source = 'hand'").fetchone()[0] == 1
+
+
+def test_a_certain_decision_beats_another_accounts_hand_decision_which_beats_a_guess(conn, cat):
+    # source: everyone-settings-AE2.md D16 -- certain auto still beats another account's hand
+    # decision, which beats a guess. Two pairs, so each precedence step is its own assertion.
+    tracks(conn, "t1", "t2", "t3", "t4")
+    put_hand(cat, 2, apart("t1", "t2"), "2026-01-01T00:00:00Z")
+    put_auto(cat, {"t1": "auto:release:x", "t2": "auto:release:y"})
+    put_hand(cat, 2, apart("t3", "t4"), "2026-01-01T00:00:00Z", own_id=2)
+    put_guess(cat, {"t3": GUESS_TOGETHER, "t4": GUESS_TOGETHER})
+
+    decisions.build(conn)
+
+    assert same_song(conn, "t1", "t2")
+    assert not same_song(conn, "t3", "t4")
+
+
+def test_the_accounts_own_decision_beats_a_guess_a_certain_and_a_hand_decision(conn, b, cat):
+    # source: everyone-settings-AE2.md Tests -- "the account's own beats all three"
+    tracks(conn, "t1", "t2", "t3", "t4", "t5", "t6")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+    put_auto(cat, {"t3": "auto:release:x", "t4": "auto:release:y"})
+    decide(b, together("t5", "t6"))
+    for pair in (("t1", "t2"), ("t3", "t4"), ("t5", "t6")):
+        decide(conn, apart(*pair))
+
+    decisions.build(conn)
+
+    assert not any(same_song(conn, x, y) for x, y in (("t1", "t2"), ("t3", "t4"), ("t5", "t6")))
+
+
+def test_a_guess_applies_with_the_inherit_switch_off(conn, cat):
+    # source: everyone-settings-AE2.md §5.3 -- "auto decisions of both kinds apply regardless"
+    tracks(conn, "t1", "t2")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+    decisions.set_inherit(conn, False)
+    conn.commit()
+
+    decisions.build(conn)
+
+    assert same_song(conn, "t1", "t2")
+
+
+def test_only_certain_groups_are_flagged_as_auto_grouped(conn, cat):
+    # source: everyone-settings-AE2.md §5.3 -- "_flag_auto flags certain groups only"
+    tracks(conn, "t1", "t2", "t3", "t4")
+    cat.execute("INSERT INTO auto_group_run DEFAULT VALUES")
+    cat.commit()
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+    put_auto(cat, {"t3": "auto:release:x", "t4": "auto:release:y"})
+
+    decisions.build(conn)
+
+    flagged = lambda t: conn.execute(  # noqa: E731
+        "SELECT auto_run_id FROM canonical_group WHERE id = ?", (song(conn, t),)
+    ).fetchone()[0]
+    assert flagged("t3") is not None and flagged("t1") is None
+
+
+def test_a_hand_decision_over_a_guessed_group_overrides_it_and_is_reviewed(conn, cat):
+    # source: everyone-settings-AE2.md §5.3 -- "Saving a guessed item in the queue is an
+    # ordinary own decision"; a rebuild keeps it over the guess
+    tracks(conn, "t1", "t2")
+    put_guess(cat, {"t1": GUESS_TOGETHER, "t2": GUESS_TOGETHER})
+    decisions.build(conn)
+    decide(conn, apart("t1", "t2"))
+
+    decisions.build(conn)
+
+    assert not same_song(conn, "t1", "t2") and reviewed(conn, "t1", "t2")

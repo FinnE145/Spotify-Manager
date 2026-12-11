@@ -32,6 +32,17 @@
       &middot; Last refresh:
       <span data-field="last_refresh_at" {% if summary.last_refresh_at %}data-datetime="{{ summary.last_refresh_at }}"{% endif %}>{{ summary.last_refresh_at or "never" }}</span>
     </p>
+    <p class="meta">
+      Next automatic refresh:
+      {% if autorefresh_status.state == 'at' %}<span data-datetime="{{ autorefresh_status.at }}">{{ autorefresh_status.at }}</span>
+      {% elif autorefresh_status.state == 'off' %}Off
+      {% elif autorefresh_status.state == 'waiting' %}Waiting for the first pull
+      {% else %}Not running here{% endif %}
+      {% if autorefresh_status.failed_at %}
+      &middot; <span class="error"><i class="bi bi-exclamation-triangle-fill"></i> Last automatic refresh failed: {{ autorefresh_status.failed_error }},
+      <span data-datetime="{{ autorefresh_status.failed_at }}">{{ autorefresh_status.failed_at }}</span></span>
+      {% endif %}
+    </p>
     <div id="snapshot-progress" class="progress" hidden>
       <div id="snapshot-progress-fill" class="progress-bar"></div>
     </div>

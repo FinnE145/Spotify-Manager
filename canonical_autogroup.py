@@ -1,12 +1,17 @@
-"""The server's auto-group run (docs/specs/accounts-AB2.md §9.5; the rule itself is
-docs/specs/grouping-catch-up-E.md §3).
+"""The server's auto-group run (docs/specs/accounts-AB2.md §9.5; the certain rule is
+docs/specs/grouping-catch-up-E.md §3, widened and joined by a guess in
+docs/specs/everyone-settings-AE2.md §5).
 
-Closes every candidate group whose tracks are pairwise "same ISRC + identical
-normalized full title + duration within 2s", as one shared decision per group: one
-song / version / recording and a release per album. Scored 114/114 against the
-491-pair reviewed baseline before adoption -- re-score after any change to
+Two kinds of shared decision, in one pass. **Certain**: every candidate group whose
+tracks are pairwise "same ISRC + identical normalized full title + duration within
+5s", one song / version / recording and a release per album; applied, marked reviewed,
+and the only kind a hand decision is checked against. Scored 114/114 against the
+491-pair reviewed baseline before it was adopted (at 2s) -- re-score after any change to
 canonical_detect._auto_group_pair, because that baseline is the only ground truth in
-the project.
+the project. **Guessed**: over every other same-artist candidate group of two or more
+tracks, the review queue's pre-fill (`canonical_detect._prefill_labels`) run with no
+saved state; applied at the lowest precedence and marking nothing reviewed, so every
+guessed group is still in the queue.
 
 **A pure function of the catalog and the shared aliases.** It reads every track in
 `catalog.db` and the shared hand alias decisions, never any account's own aliases or
@@ -36,51 +41,107 @@ _NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
 
 
 def _catalog_tracks(conn, alias_state):
-    """Every catalog track with the fields the rule reads. `conn` is the catalog
+    """Every catalog track with the fields the rules read. `conn` is the catalog
     alone, so these are the real tables, with no visibility filter and no account's
-    alias view: credits resolve through the shared aliases only."""
+    alias view: credits resolve through the shared aliases only.
+
+    Primary and featured credits are worked out here the way the `track_artist_role`
+    view does for an account (primary = also an album artist on the track's own album,
+    every credit when none is): that view needs an account's file, and a test holds
+    the two to the same answer."""
     aliases = alias_state["aliases"]
+
+    def resolve(artist_id):
+        return aliases[artist_id][0] if artist_id in aliases else artist_id
+
     credits = defaultdict(set)
     for row in conn.execute("SELECT track_id, artist_id FROM track_artist"):
-        credits[row["track_id"]].add(aliases[row["artist_id"]][0] if row["artist_id"] in aliases else row["artist_id"])
+        credits[row["track_id"]].add(resolve(row["artist_id"]))
+    album_artists = defaultdict(set)
+    for row in conn.execute("SELECT album_id, artist_id FROM album_artist"):
+        album_artists[row["album_id"]].add(resolve(row["artist_id"]))
     tracks = {}
     for row in conn.execute(
-        "SELECT t.track_id, t.name, t.duration_ms, t.explicit, t.isrc, a.name AS album_name "
+        "SELECT t.track_id, t.name, t.duration_ms, t.explicit, t.isrc, t.album_id, a.name AS album_name "
         "FROM track t LEFT JOIN album a ON a.album_id = t.album_id"
     ):
         base, suffix = canonical_detect.normalize_title(row["name"])
+        artist_ids = credits.get(row["track_id"], set())
+        primary = artist_ids & album_artists.get(row["album_id"], set()) or artist_ids
         tracks[row["track_id"]] = {
             "base": base,
+            "suffix": suffix,
             "suffix_norm": canonical_detect.normalize_suffix(suffix),
-            "artist_ids": credits.get(row["track_id"], set()),
-            "isrc": row["isrc"],
+            "suffix_class": canonical_detect.classify_suffix(suffix),
+            "artist_ids": artist_ids,
+            "primary_ids": primary,
+            "featured_ids": artist_ids - primary,
+            "isrc": canonical_detect.normalize_isrc(row["isrc"]),
             "duration_ms": row["duration_ms"],
             "explicit": row["explicit"],
             "album_norm": normalize.base_string(row["album_name"] or ""),
+            # No saved state: a guess is a function of the catalog and the shared
+            # aliases alone, like the certain rule (AE2 §5.2).
+            "real_groups": None,
         }
     return tracks
 
 
 def compute(conn):
-    """The decisions a run would store, as {frozenset of (track_id, release label)}.
-    Writes nothing."""
+    """The decisions a run would store, as {(certain, frozenset of (track_id, song,
+    version, recording, release) labels)}. Writes nothing."""
     tracks = _catalog_tracks(conn, artists.shared_alias_state(conn))
-    return {
-        frozenset(
-            (tid, f"auto:release:{group['album_norms'][tid]}") for tid in group["track_ids"]
+    wanted = set()
+    closed = set()
+    for group in canonical_detect.auto_group_closable(tracks):
+        closed.update(group["track_ids"])
+        # Song, version and recording are one label for the whole group; the release
+        # label is what tells the albums apart.
+        wanted.add(
+            (
+                True,
+                frozenset(
+                    (tid, "auto:song", "auto:version", "auto:recording", f"auto:release:{group['album_norms'][tid]}")
+                    for tid in group["track_ids"]
+                ),
+            )
         )
-        for group in canonical_detect.auto_group_closable(tracks)
-    }
+    for _base, components in canonical_detect._bucket_components(tracks):
+        for comp in components:
+            if len(comp) < 2 or comp[0] in closed:
+                continue
+            labels = canonical_detect._prefill_labels(sorted(comp), tracks)
+            # A guess that relates no two tracks at any tier decides nothing.
+            if not any(
+                len({labels[tid][tier] for tid in comp}) < len(comp)
+                for tier in ("song", "version", "recording", "release")
+            ):
+                continue
+            wanted.add(
+                (
+                    False,
+                    frozenset(
+                        (tid, labels[tid]["song"], labels[tid]["version"], labels[tid]["recording"], labels[tid]["release"])
+                        for tid in comp
+                    ),
+                )
+            )
+    return wanted
 
 
 def _stored(conn):
     held = defaultdict(set)
+    certain = {}
     for row in conn.execute(
-        "SELECT t.decision_id, t.track_id, t.release_label FROM shared_group_decision_track t "
+        "SELECT t.decision_id, d.certain, t.track_id, t.song_label, t.version_label, t.recording_label, "
+        "t.release_label FROM shared_group_decision_track t "
         "JOIN shared_group_decision d ON d.id = t.decision_id WHERE d.source = 'auto'"
     ):
-        held[row["decision_id"]].add((row["track_id"], row["release_label"]))
-    return {frozenset(members) for members in held.values()}
+        held[row["decision_id"]].add(
+            (row["track_id"], row["song_label"], row["version_label"], row["recording_label"], row["release_label"])
+        )
+        certain[row["decision_id"]] = bool(row["certain"])
+    return {(certain[i], frozenset(members)) for i, members in held.items()}
 
 
 def run(conn):
@@ -93,26 +154,25 @@ def run(conn):
         changed = wanted != _stored(conn)
         if changed:
             conn.execute("DELETE FROM shared_group_decision WHERE source = 'auto'")
-            for members in sorted(wanted, key=sorted):
+            for certain, members in sorted(wanted, key=lambda w: (not w[0], sorted(w[1]))):
                 decision_id = conn.execute(
-                    "INSERT INTO shared_group_decision (source) VALUES ('auto')"
+                    "INSERT INTO shared_group_decision (source, certain) VALUES ('auto', ?)", (int(certain),)
                 ).lastrowid
-                # Song, version and recording are one label for the whole group; the
-                # release label is what tells the albums apart.
                 conn.executemany(
                     "INSERT INTO shared_group_decision_track (decision_id, track_id, song_label, "
-                    "version_label, recording_label, release_label) VALUES (?, ?, 'auto:song', "
-                    "'auto:version', 'auto:recording', ?)",
-                    [(decision_id, tid, release) for tid, release in sorted(members)],
+                    "version_label, recording_label, release_label) VALUES (?, ?, ?, ?, ?, ?)",
+                    [(decision_id, *member) for member in sorted(members)],
                 )
             # Auto-group is what a hand decision must agree with to be shared, so a
-            # changed run can retire shared ones that were fine until now.
+            # changed run can retire shared ones that were fine until now. Against the
+            # certain decisions only (decisions.auto_index).
             decisions.prune_shared_conflicts(conn)
             db.bump_shared_version(conn)
+        certain_runs = [members for certain, members in wanted if certain]
         conn.execute(
             f"UPDATE auto_group_run SET finished_at = {_NOW}, groups = ?, tracks = ?, changed = ? "
             "WHERE id = ?",
-            (len(wanted), sum(len(m) for m in wanted), int(changed), run_id),
+            (len(certain_runs), sum(len(m) for m in certain_runs), int(changed), run_id),
         )
         conn.commit()
     except Exception as exc:

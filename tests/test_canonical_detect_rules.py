@@ -622,12 +622,12 @@ def test_the_auto_group_rule_refuses_a_differing_explicit_flag(conn):
 
 @pytest.mark.parametrize(
     "duration_ms, matches",
-    [(202_000, True), (202_001, False)],
+    [(204_900, True), (205_000, True), (205_100, False)],
 )
-def test_the_auto_group_rules_duration_tolerance_is_two_seconds(conn, duration_ms, matches):
-    # source: E §3.1 -- "both durations are non-null and differ by <= 2,000
-    # ms". Both sides of the boundary, because a `<` written for a `<=` is
-    # invisible on any other input.
+def test_the_auto_group_rules_duration_tolerance_is_five_seconds(conn, duration_ms, matches):
+    # source: everyone-settings-AE2.md D13 / Tests -- "a same-title, same-ISRC pair 4.9s apart
+    # closes, 5.1s does not" (replaces E §3.1's 2s). The exact boundary too, because a `<`
+    # written for a `<=` is invisible on any other input.
     make(conn, "ta", "Willow", isrc="ISRC-SAME", duration_ms=200_000)
     make(conn, "tb", "Willow", isrc="ISRC-SAME", duration_ms=duration_ms, album="Album Two")
 
@@ -789,9 +789,10 @@ def test_pinned_flag_reads_only_the_song_tier_representative(conn):
     assert tracks[version_pinned]["pinned"] is False
 
 
-@pytest.mark.parametrize("duration_ms, matches", [(202_000, True), (202_001, False)])
-def test_the_clean_explicit_rules_duration_tolerance_is_two_seconds(conn, duration_ms, matches):
-    # source: S_sweep.md §3 -- cmp<= at canonical_detect.py:353. Mirrors the
+@pytest.mark.parametrize("duration_ms, matches", [(205_000, True), (205_001, False)])
+def test_the_clean_explicit_rules_duration_tolerance_is_five_seconds(conn, duration_ms, matches):
+    # source: everyone-settings-AE2.md D13 -- the one constant behind every recording-identity
+    # check widens to 5s. Originally S_sweep.md §3 -- cmp<= at canonical_detect.py:353. Mirrors the
     # existing duration-tolerance boundary test for _auto_group_pair, at the
     # rule that actually owns this line: same base, shared artist, differing
     # explicit -- so only the duration comparison can decide it.
