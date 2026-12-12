@@ -16,6 +16,7 @@ each held their own lock and checked the other's status without one, which raced
 and by try_start's thread, never a module global -- a pull for one account and a
 page load for another run at the same moment."""
 
+import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,8 @@ from datetime import datetime, timedelta, timezone
 from spotipy.exceptions import SpotifyException
 
 import api_log
+
+logger = logging.getLogger("jobs")
 
 # The one lock and the job slots.
 _lock = threading.Lock()
@@ -62,10 +65,17 @@ def active_accounts():
         return sorted(_active)
 
 
-def try_start(name, target, *args):
+def try_start(name, target, *args, after=None):
     """Claims the thread's account's job slot and spawns the daemon thread, or
     returns False if that account's slot is held. The slot is released in a
-    finally, so a job that crashes can never wedge the app."""
+    finally, so a job that crashes can never wedge the app.
+
+    `after(result)`, if given, runs in the job's own thread once the slot is free,
+    with what `target` returned -- and not at all if `target` raised. It exists
+    because a job cannot start another from inside itself (it still holds the slot),
+    and is the one place a job's end starts a job: the history import's start of an
+    automatic round-trip (docs/specs/advanced-mode-AF1.md §7). A failure in it is
+    logged and goes no further."""
     account_id = api_log.current_account()
     with _lock:
         if account_id in _active:
@@ -81,8 +91,9 @@ def try_start(name, target, *args):
         # api_log.api_context) -- and it is where the job learns whose it is.
         api_log.account_context.set(account_id)
         api_log.api_context.set(name)
+        result = None
         try:
-            target(*args)
+            result = target(*args)
         finally:
             with _lock:
                 _active.pop(account_id, None)
@@ -92,6 +103,12 @@ def try_start(name, target, *args):
             import canonical_autogroup
 
             canonical_autogroup.request_run()
+        # Only reached when the target returned: a raise leaves run() above.
+        if after is not None:
+            try:
+                after(result)
+            except Exception:
+                logger.exception("after-hook of the %s job failed", name)
 
     threading.Thread(target=run, daemon=True).start()
     return True

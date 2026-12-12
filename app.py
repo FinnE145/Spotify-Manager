@@ -20,12 +20,15 @@ import entities
 import generations
 import history_import
 import jobs
+import play_context
+import resources
 import roundtrip
 import scoring
 import scrobble
 import search
 import snapshot
 import spotify_client
+import suggestions
 from auth import accounts as auth_accounts, api_keys, flask_layer, gate, store as auth_store
 from config import (
     APP_DEBUG,
@@ -39,7 +42,7 @@ from grouping import render_export_text
 from spotify_client import NoSpotifyApp, get_auth_manager, get_spotify_client
 
 
-# /dev/canonical's two scrolling listings render every row they're given, which
+# /grouping's two scrolling listings render every row they're given, which
 # unfiltered was ~800 four-tier trees and ~600 buckets -- 4.3MB of HTML. Both
 # are capped unless you've searched; a search is taken as asking for all of its
 # matches, so `%` (a LIKE wildcard in both filters) still gets you everything.
@@ -234,25 +237,63 @@ def create_app():
             "scoring_error": status["error"],
         }
 
-    # The dev tool list, in one place because it is rendered twice: /dev's own
-    # list-group and the navbar gear's hover menu (ui-framework-W.md §9). Two
-    # copies would drift the first time a dev page was added.
-    _DEV_PAGES = [
-        # Every blurb is an instruction, not a description: this is an index of
-        # tools, so the useful thing is what you would go there to do.
-        ("dev_snapshot", "Snapshot", "Pull and browse the library snapshot."),
-        ("dev_canonical", "Canonical Tracks", "Review the four-tier track grouping."),
-        ("dev_artists", "Artists", "Merge Spotify's duplicate artist ids."),
-        ("dev_import", "Play History", "Import a streaming-history export and check its coverage."),
-        ("dev_roundtrip", "Round-trip",
+    # The Advanced pages, in one place because they are rendered twice: the
+    # navbar icon's hover menu and the Advanced layout's sidebar
+    # (advanced-mode-AF1.md §2.3). Two copies would drift the first time a page
+    # was added. Every blurb is an instruction, not a description: this is an
+    # index of tools, so the useful thing is what you would go there to do.
+    _ADVANCED_PAGES = [
+        ("advanced_library", "Library pulls",
+         "Pull the whole library, backfill it and manage excluded playlists."),
+        ("advanced_grouping", "Grouping", "Work the review queues and read the grouping stats."),
+        ("advanced_import", "Data Import",
+         "Read the import history in detail and check the scrobbler."),
+        ("advanced_roundtrip", "Round-trip",
          "Resolve played-but-unknown URIs. Writes to Spotify."),
-        ("dev_scoring", "Scoring", "Inspect materialized scores and recompute them."),
-        ("dev_scrobble", "Scrobble", "Check polling status and the last 50 plays."),
+        ("advanced_scoring", "Scoring", "Inspect materialized scores and recompute them."),
+    ]
+
+    # The pages in the navbar, and the cards on the home page, from this one
+    # list (§5): two copies would drift. (endpoint, label, shown). Home itself is
+    # left out of both lists, since it is where the cards are.
+    _NAV_PAGES = [
+        ("playlists_page", "Playlists"),
+        ("plays_page", "Plays"),
+        ("grouping_page", "Grouping"),
+        ("import_page", "Data Import"),
+        ("canvas", "Canvas"),
+        ("generations_page", "Generations"),
     ]
 
     @app.context_processor
-    def inject_dev_pages():
-        return {"dev_pages": _DEV_PAGES}
+    def inject_navigation():
+        """`advanced_on` (read by both shells and every cross-link, the
+        generations_on pattern), the Advanced pages, and the shared nav list. A
+        page with no account has neither the switch nor Generations."""
+        if g.get("account_id") is None:
+            return {"advanced_on": False, "advanced_pages": _ADVANCED_PAGES,
+                    "nav_pages": [p for p in _NAV_PAGES if p[0] != "generations_page"]}
+        conn = db.get_db()
+        gens = generations.enabled(conn)
+        return {
+            "advanced_on": db.advanced_enabled(conn),
+            "advanced_pages": _ADVANCED_PAGES,
+            "nav_pages": [p for p in _NAV_PAGES if p[0] != "generations_page" or gens],
+        }
+
+    def _advanced_or_404(conn):
+        """First line of every Advanced page and of every endpoint only they use
+        (§2.2, §4), as _generations_or_404 is for the generation pages: the
+        switch is the account's, so off means the page does not exist."""
+        if not db.advanced_enabled(conn):
+            abort(404, description="Advanced options are off.")
+
+    def _render_advanced(template, conn, **context):
+        """An Advanced page: its template plus the request counts the sidebar
+        shows (moved from the old /dev landing page)."""
+        return render_template(
+            template, request_counts=api_log.request_counts(conn), **context
+        )
 
     # The standing banners of AE2 §4.2 (a failed automatic refresh, or one waiting
     # on a first pull). Read on every page rather than flashed: a background run has
@@ -330,7 +371,22 @@ def create_app():
 
     @app.route("/")
     def index():
-        return render_template("home.html", active="home")
+        return render_template(
+            "home.html", active="home", suggestions=suggestions.for_home(db.get_db())
+        )
+
+    @app.route("/suggestions/dismiss", methods=["POST"], endpoint="suggestions_dismiss")
+    def suggestions_dismiss():
+        """Hides one kind of suggestion until something new arrives (§6). The kind
+        is a closed set; what is stored is recomputed here, never read off the
+        request."""
+        conn = db.get_db()
+        try:
+            suggestions.dismiss(conn, request.form.get("kind", ""))
+        except ValueError:
+            abort(400, description="Unknown suggestion.")
+        conn.commit()
+        return redirect(url_for("index"))
 
     @app.route("/canvas")
     def canvas():
@@ -471,19 +527,26 @@ def create_app():
             abort(400, description="type must be one of songs/albums/artists/playlists")
         return jsonify({"html": render_template(f"_search_{type_}_rows.html", rows=search.search_more(conn, q, type_))})
 
-    @app.route("/dev")
-    def dev_index():
-        conn = db.get_db()
-        return render_template(
-            "dev.html", active="dev", request_counts=api_log.request_counts(conn)
-        )
+    # -- Advanced pages (docs/specs/advanced-mode-AF1.md §2, §3) ----------------
+    #
+    # Everything below that begins `_advanced_or_404(conn)` answers 404 while the
+    # account has Advanced options off, and so does each endpoint only those pages
+    # use. A route that does not call it is never gated by the switch (§4).
 
-    @app.route("/dev/scoring", endpoint="dev_scoring")
-    def dev_scoring_index():
+    @app.route("/advanced", endpoint="advanced_index")
+    def advanced_index():
         conn = db.get_db()
-        return render_template(
-            "scoring.html",
-            active="dev_scoring",
+        _advanced_or_404(conn)
+        return _render_advanced("advanced.html", conn, active="advanced_index")
+
+    @app.route("/advanced/scoring", endpoint="advanced_scoring")
+    def advanced_scoring_page():
+        conn = db.get_db()
+        _advanced_or_404(conn)
+        return _render_advanced(
+            "advanced_scoring.html",
+            conn,
+            active="advanced_scoring",
             tier_counts=scoring.tier_counts(conn),
             recompute_status=scoring.recompute_status(),
         )
@@ -499,44 +562,52 @@ def create_app():
         # same {"error", "detail"} JSON shape every other /api/* failure uses;
         # scoring.js reads either that or this success shape off the response.
         conn = db.get_db()
+        _advanced_or_404(conn)
         scoring.recompute(conn)
         return jsonify({"tier_counts": scoring.tier_counts(conn), "status": scoring.recompute_status()})
 
-    @app.route("/dev/artists", endpoint="dev_artists")
-    def artists_index():
+    @app.route("/import", endpoint="import_page")
+    def import_index():
         conn = db.get_db()
-        others = request.args.get("others") == "1"
+        # The round-trip's status line (§3.4): how many played tracks are waiting
+        # to be looked up, and where to set the playlist that does it when there
+        # is none. Nothing else of the round-trip is on this page.
         return render_template(
-            "artists.html",
-            active="dev_artists",
-            pairs=artists.candidate_pairs(conn),
-            merged=artists.merged_groups(conn),
-            others=others,
-            shared_pairs=artists.shared_pair_rows(conn) if others else [],
+            "import.html",
+            active="import_page",
+            coverage=history_import.coverage_counts(conn),
+            has_upload=history_import.latest_upload(conn) is not None,
+            remaining_uris=roundtrip.counts(conn)["remaining_uris"],
+            loader_set=bool(db.get_meta(conn, roundtrip.LOADER_META_KEY)),
         )
 
-    @app.route("/dev/import", endpoint="dev_import")
-    def history_import_index():
+    @app.route("/advanced/import", endpoint="advanced_import")
+    def advanced_import_index():
         conn = db.get_db()
-        return render_template(
-            "history_import.html",
-            active="dev_import",
+        _advanced_or_404(conn)
+        return _render_advanced(
+            "advanced_import.html",
+            conn,
+            active="advanced_import",
             coverage=history_import.coverage_counts(conn),
             imports=history_import.import_rows(conn),
             has_upload=history_import.latest_upload(conn) is not None,
+            **scrobble.index_data(conn),
         )
 
-    @app.route("/dev/roundtrip", endpoint="dev_roundtrip")
+    @app.route("/advanced/round-trip", endpoint="advanced_roundtrip")
     def roundtrip_index():
         conn = db.get_db()
+        _advanced_or_404(conn)
         rt_counts = roundtrip.counts(conn)
-        return render_template(
-            "roundtrip.html",
-            active="dev_roundtrip",
+        return _render_advanced(
+            "advanced_roundtrip.html",
+            conn,
+            active="advanced_roundtrip",
             counts=rt_counts,
             runs=roundtrip.run_rows(conn),
             failures=roundtrip.failed_uri_rows(conn),
-            review_rows=roundtrip.manual_alias_rows(conn),
+            auto_on=roundtrip.auto_enabled(conn),
             state_labels=roundtrip.STATE_LABELS,
             loader_name=roundtrip.LOADER_NAME,
             # Server-rendered, no Spotify calls (spec M §4.6) -- the numbers
@@ -552,13 +623,6 @@ def create_app():
             ),
         )
 
-    @app.route("/dev/scrobble", endpoint="dev_scrobble")
-    def scrobble_index():
-        conn = db.get_db()
-        return render_template(
-            "scrobble.html", active="dev_scrobble", **scrobble.index_data(conn)
-        )
-
     @app.route("/api/scrobble/poll", methods=["POST"])
     def api_scrobble_poll():
         # poll() handles a missing/invalid token itself (records a
@@ -567,6 +631,7 @@ def create_app():
         # it's designed to work everywhere, including the laptop where
         # nothing is authenticated to scrobble against yet.
         conn = db.get_db()
+        _advanced_or_404(conn)
         scrobble.poll(conn)
         return jsonify(_scrobble_payload(conn))
 
@@ -574,36 +639,45 @@ def create_app():
     def api_scrobble_toggle():
         body = request.get_json()
         conn = db.get_db()
+        _advanced_or_404(conn)
         scrobble.set_enabled(conn, bool(body.get("enabled")))
         # The same payload /api/scrobble/poll returns, so the page's whole
         # status block re-renders from one shape -- pausing changes the
         # next-poll line too, not just which button is showing.
         return jsonify(_scrobble_payload(conn))
 
-    @app.route("/dev/canonical", endpoint="dev_canonical")
-    def canonical_index():
+    # -- Grouping and Aliases, and Grouping (§3.3) -------------------------------
+
+    @app.route("/grouping", endpoint="grouping_page")
+    def grouping_index():
+        """Today's Canonical Tracks and Artists pages as one, plus the round-trip's
+        manual-alias picker (§3.3): tracks at the top, `#artists` and `#aliases`
+        below."""
         conn = db.get_db()
         canonical.ensure_track_groups(conn)
         conn.commit()
 
         q = request.args.get("q", "").strip()
         show_singletons = request.args.get("singletons") == "1"
-        cross_q = request.args.get("cross", "").strip()
         search_q = request.args.get("search", "").strip()
         expand_song_id = request.args.get("expand", type=int)
+        others = request.args.get("others") == "1"
 
         return render_template(
-            "canonical.html",
-            active="dev_canonical",
+            "grouping.html",
+            active="grouping_page",
             q=q,
             show_singletons=show_singletons,
-            cross_q=cross_q,
             search_q=search_q,
             expand_song_id=expand_song_id,
-            # canonical_autogroup imports canonical_detect, so these two stay
-            # here rather than moving into index_data (P3_refactor.md §4.1.1).
-            last_auto_run=canonical_autogroup.last_run(conn),
+            others=others,
+            # canonical_autogroup imports canonical_detect, so this stays here
+            # rather than moving into index_data (P3_refactor.md §4.1.1).
             auto_grouped=canonical.auto_grouped_ids(conn),
+            pairs=artists.candidate_pairs(conn),
+            merged=artists.merged_groups(conn),
+            shared_pairs=artists.shared_pair_rows(conn) if others else [],
+            review_rows=roundtrip.manual_alias_rows(conn),
             **canonical_detect.index_data(
                 conn,
                 q,
@@ -616,7 +690,25 @@ def create_app():
             ),
         )
 
-    @app.route("/dev/canonical/group/<int:group_id>")
+    @app.route("/advanced/grouping", endpoint="advanced_grouping")
+    def advanced_grouping_index():
+        """The queues' entry points, the cross-artist listing and the stats (§3.3).
+        The listing itself is fetched after paint from /api/canonical/cross/listing:
+        it needs full detection (~350ms), which is why it is not on this load."""
+        conn = db.get_db()
+        _advanced_or_404(conn)
+        canonical.ensure_track_groups(conn)
+        conn.commit()
+        return _render_advanced(
+            "advanced_grouping.html",
+            conn,
+            active="advanced_grouping",
+            cross_q=request.args.get("cross", "").strip(),
+            last_auto_run=canonical_autogroup.last_run(conn),
+            **canonical_detect.stats_data(conn),
+        )
+
+    @app.route("/grouping/group/<int:group_id>", endpoint="grouping_group_deep_link")
     def canonical_group_deep_link(group_id):
         conn = db.get_db()
         row = conn.execute(
@@ -630,22 +722,38 @@ def create_app():
             abort(404, description="Group has no members.")
         song_id = canonical.groups_for_track(conn, members[0])["song"]
 
-        return redirect(url_for("dev_canonical", expand=song_id) + f"#group-{group_id}")
+        return redirect(url_for("grouping_page", expand=song_id) + f"#group-{group_id}")
 
-    @app.route("/dev/canonical/review")
+    # One view and one template under two routes (§3.3): the ad-hoc review Group
+    # selected opens, which is normal, and the queues, which are Advanced.
+    @app.route("/grouping/review", endpoint="grouping_review")
+    @app.route("/advanced/grouping/review", endpoint="advanced_grouping_review")
     def canonical_review():
+        queues = request.endpoint == "advanced_grouping_review"
+        if queues:
+            _advanced_or_404(db.get_db())
         tracks_param = request.args.get("tracks")
         if tracks_param is not None and len([t for t in tracks_param.split(",") if t]) < 2:
             abort(400, description="tracks= needs at least 2 track ids")
-        return render_template("canonical_review.html", active="dev_canonical")
+        # The ad-hoc screen is only ever reached with a pair of tracks to edit.
+        if not queues and tracks_param is None:
+            abort(400, description="tracks= needs at least 2 track ids")
+        return render_template(
+            "canonical_review.html",
+            active="advanced_grouping" if queues else "grouping_page",
+            exit_endpoint="advanced_grouping" if queues else "grouping_page",
+            exit_label="Grouping" if queues else "Grouping and Aliases",
+        )
 
-    @app.route("/dev/canonical/cross")
+    @app.route("/advanced/grouping/cross", endpoint="advanced_grouping_cross")
     def canonical_cross():
-        return render_template("canonical_cross.html", active="dev_canonical")
+        _advanced_or_404(db.get_db())
+        return render_template("canonical_cross.html", active="advanced_grouping")
 
     @app.route("/api/canonical/cross")
     def api_canonical_cross():
         conn = db.get_db()
+        _advanced_or_404(conn)
         canonical.ensure_track_groups(conn)
         conn.commit()
 
@@ -670,7 +778,7 @@ def create_app():
 
     @app.route("/api/canonical/cross/listing")
     def api_canonical_cross_listing():
-        """The /dev/canonical cross-artist pane, plus the two unreviewed counts
+        """The /advanced/grouping cross-artist pane, plus the two unreviewed counts
         that sit in its Stats panel. Split out of the page because all three
         need full detection (~350ms), which is most of what that page used to
         spend before painting anything.
@@ -682,6 +790,7 @@ def create_app():
         only ever fetched by that page, and a GET returning a listing has no
         business taking a write lock."""
         conn = db.get_db()
+        _advanced_or_404(conn)
         cross_q = request.args.get("cross", "").strip()
 
         unreviewed_main, unreviewed_cross, all_groups = canonical_detect.canonical_page_groups(conn)
@@ -716,10 +825,11 @@ def create_app():
         body = request.get_json()
         track_ids = body.get("track_ids") or []
         assignments = body.get("assignments") or []
+        conn = db.get_db()
+        _advanced_or_404(conn)
         if len(track_ids) < 2:
             abort(400, description="track_ids needs at least 2 track ids")
 
-        conn = db.get_db()
         canonical.ensure_track_groups(conn)
         bucket = set(track_ids)
 
@@ -777,10 +887,13 @@ def create_app():
     @app.route("/api/canonical/queue")
     def api_canonical_queue():
         conn = db.get_db()
+        tracks_param = request.args.get("tracks")
+        # The ad-hoc review is normal; every queue is Advanced (§3.3, §4).
+        if tracks_param is None:
+            _advanced_or_404(conn)
         canonical.ensure_track_groups(conn)
         conn.commit()
 
-        tracks_param = request.args.get("tracks")
         if tracks_param is not None:
             track_ids = [t for t in tracks_param.split(",") if t]
             if len(track_ids) < 2:
@@ -868,17 +981,80 @@ def create_app():
         scoring.request_recompute()
         return jsonify({"ok": True})
 
-    @app.route("/dev/snapshot", endpoint="dev_snapshot")
-    def snapshot_index():
+    # -- Playlists, Plays, Library pulls (§3.1, §3.2, §3.7) ----------------------
+
+    _PLAYLISTS_PER_PAGE = 100
+    _PLAYS_PER_PAGE = 50
+
+    def _page_arg():
+        """?page=, one-based; anything unreadable or below 1 is page 1."""
+        return max(request.args.get("page", 1, type=int) or 1, 1)
+
+    @app.route("/playlists", endpoint="playlists_page")
+    def playlists_index():
         conn = db.get_db()
+        # Built in-process from v1's own playlist builder (§8), so this table and
+        # GET /api/v1/playlists can never disagree about a playlist. Last changed
+        # first, then name; one that has never changed goes last. Unfollowed
+        # playlists are never listed by the builder (W §9.14b).
+        data = resources.list_entities(
+            conn, "playlist", {}, [("last_changed", True), ("name", False)],
+            resources.make_window(), _page_arg(), _PLAYLISTS_PER_PAGE,
+        )
         return render_template(
-            "snapshot.html",
-            active="dev_snapshot",
-            # generations.py's, not snapshot.py's -- see index_data's
-            # docstring for why it is fetched here rather than in there.
-            pending_generation=generations.pending_new_generation(conn),
+            "playlists.html",
+            active="playlists_page",
+            playlists=data["items"],
+            page=data["page"],
+            pages=max(-(-data["total"] // _PLAYLISTS_PER_PAGE), 1),
+            total=data["total"],
+            summary=snapshot.summary_counts(conn),
             autorefresh_status=autorefresh.page_status(conn, g.account_id),
-            **snapshot.index_data(conn),
+        )
+
+    @app.route("/plays", endpoint="plays_page")
+    def plays_index():
+        conn = db.get_db()
+        data = resources.plays_list(
+            conn, None, None, resources.make_window(), False, _page_arg(), _PLAYS_PER_PAGE
+        )
+        # context_link takes play_context.describe's shape; v1's compact context
+        # carries the same facts under other names, so it is mapped rather than
+        # fetched a second time. A context Symr could not summarize links out.
+        for play in data["items"]:
+            c = play["context"]
+            if c is not None:
+                entity = c["entity"]
+                c["link"] = {
+                    "known": entity is not None,
+                    "entity_type": entity["type"] if entity else None,
+                    "entity_id": entity["id"] if entity else None,
+                    "name": c["name"], "spotify_url": c["spotify_url"], "kind": c["kind"],
+                }
+        return render_template(
+            "plays.html",
+            active="plays_page",
+            plays=data["items"],
+            page=data["page"],
+            pages=max(-(-data["total"] // _PLAYS_PER_PAGE), 1),
+            total=data["total"],
+        )
+
+    @app.route("/advanced/library", endpoint="advanced_library")
+    def library_index():
+        conn = db.get_db()
+        _advanced_or_404(conn)
+        data = snapshot.index_data(conn)
+        # Followed, not excluded: what the Add control offers (§3.2).
+        addable = [p for p in data["playlists"] if not p["unfollowed_at"] and not p["excluded"]]
+        return _render_advanced(
+            "advanced_library.html",
+            conn,
+            active="advanced_library",
+            autorefresh_status=autorefresh.page_status(conn, g.account_id),
+            excluded_playlists=[p for p in data["playlists"] if p["excluded"]],
+            addable_playlists=addable,
+            **data,
         )
 
     # -- Generations & tenure -------------------------------------------
@@ -951,7 +1127,7 @@ def create_app():
         decision = request.form.get("decision")
         # Closed set rather than trusting an arbitrary path back from the
         # form, even though it's this app's own hidden field.
-        return_to = {"dev_snapshot": "dev_snapshot", "generations_page": "generations_page"}.get(
+        return_to = {"index": "index", "generations_page": "generations_page"}.get(
             request.form.get("return_to"), "generations_page"
         )
         if decision not in ("yes", "no"):
@@ -1051,6 +1227,8 @@ def create_app():
         "generations_saved": "Generation settings saved.",
         "library_saved": "Library setting saved.",
         "refresh_saved": "Automatic refresh saved.",
+        "advanced_saved": "Advanced options saved.",
+        "roundtrip_auto_saved": "Automatic round-trip saved.",
     }
 
     # Keyed like the messages above, so a flash is never free text from a request.
@@ -1114,6 +1292,8 @@ def create_app():
             count_others=db.count_others(conn),
             refresh_choices=autorefresh.CHOICES,
             refresh_interval=autorefresh.get_interval(conn),
+            advanced=db.advanced_enabled(conn),
+            roundtrip_auto=roundtrip.auto_enabled(conn),
             fresh=flask_layer.principal().fresh,
         )
 
@@ -1239,6 +1419,29 @@ def create_app():
         conn.commit()
         return _settings_redirect("refresh_saved")
 
+    def _switch_arg(name):
+        """A switch sent with a hidden "0" ahead of its checkbox: True or False. A
+        missing field or any other value is a 400 (an unknown value is never read
+        as either)."""
+        values = request.form.getlist(name)
+        if not values or values[-1] not in ("0", "1"):
+            abort(400, description=f"{name} must be 0 or 1.")
+        return values[-1] == "1"
+
+    @app.route("/settings/advanced", methods=["POST"], endpoint="settings_advanced")
+    def settings_advanced():
+        conn = db.get_db()
+        db.set_advanced(conn, _switch_arg("advanced"))
+        conn.commit()
+        return _settings_redirect("advanced_saved")
+
+    @app.route("/settings/roundtrip-auto", methods=["POST"], endpoint="settings_roundtrip_auto")
+    def settings_roundtrip_auto():
+        conn = db.get_db()
+        roundtrip.set_auto(conn, _switch_arg("roundtrip_auto"))
+        conn.commit()
+        return _settings_redirect("roundtrip_auto_saved")
+
     @app.route("/settings/shared", methods=["POST"], endpoint="settings_shared")
     def settings_shared():
         conn = db.get_db()
@@ -1274,6 +1477,7 @@ def create_app():
 
     @app.route("/api/snapshot/pull", methods=["POST"])
     def pull_snapshot():
+        _advanced_or_404(db.get_db())
         if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         if not snapshot.start_full_pull():
@@ -1290,6 +1494,7 @@ def create_app():
 
     @app.route("/api/snapshot/backfill", methods=["POST"])
     def backfill_snapshot():
+        _advanced_or_404(db.get_db())
         if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         if not snapshot.start_backfill():
@@ -1301,6 +1506,7 @@ def create_app():
         # Cooperative, like every other job's stop: finishes the current
         # playlist (or track, for a backfill), commits, then ends in the
         # stopped-early state.
+        _advanced_or_404(db.get_db())
         return jsonify({"stopping": jobs.request_stop("snapshot")})
 
     @app.route("/api/snapshot/status")
@@ -1314,9 +1520,10 @@ def create_app():
     def exclude_snapshot_playlists():
         body = request.get_json()
         playlist_ids = body.get("playlist_ids") or []
+        conn = db.get_db()
+        _advanced_or_404(conn)
         if not playlist_ids:
             abort(400, description="playlist_ids required")
-        conn = db.get_db()
         snapshot.set_excluded(conn, playlist_ids, bool(body.get("excluded")))
         return jsonify({"ok": True})
 
@@ -1341,6 +1548,7 @@ def create_app():
     @app.route("/api/history/reimport", methods=["POST"])
     def reimport_history():
         conn = db.get_db()
+        _advanced_or_404(conn)
         latest = history_import.latest_upload(conn)
         if latest is None:
             abort(400, description="Nothing uploaded yet — there's no folder to re-import.")
@@ -1363,6 +1571,7 @@ def create_app():
     @app.route("/api/roundtrip/start", methods=["POST"], defaults={"reconcile_only": False})
     @app.route("/api/roundtrip/reconcile", methods=["POST"], defaults={"reconcile_only": True})
     def start_roundtrip(reconcile_only):
+        _advanced_or_404(db.get_db())
         if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         if not db.get_meta(db.get_db(), roundtrip.LOADER_META_KEY):
@@ -1376,11 +1585,13 @@ def create_app():
     def stop_roundtrip():
         # Cooperative: the run finishes its current batch, commits, skips the
         # clear, and ends in the stopped-early state.
+        _advanced_or_404(db.get_db())
         return jsonify({"stopping": jobs.request_stop("roundtrip")})
 
     @app.route("/api/roundtrip/status")
     def roundtrip_status():
         conn = db.get_db()
+        _advanced_or_404(conn)
         status = roundtrip.get_status()
         status.update(roundtrip.counts(conn))
         status["active_job"] = jobs.active()
@@ -1405,6 +1616,7 @@ def create_app():
     @app.route("/api/roundtrip/clear-failures", methods=["POST"])
     def clear_roundtrip_failures():
         conn = db.get_db()
+        _advanced_or_404(conn)
         roundtrip.clear_failures(conn)
         return jsonify({"ok": True})
 
@@ -1420,9 +1632,10 @@ def create_app():
         # confirm step.
         body = request.get_json()
         source = body.get("source")
+        conn = db.get_db()
+        _advanced_or_404(conn)
         if source not in _WANTED_SOURCES:
             abort(400, description=f"source must be one of {_WANTED_SOURCES}")
-        conn = db.get_db()
         conn.execute("DELETE FROM wanted_uri WHERE source = ?", (source,))
         conn.commit()
         return jsonify({"ok": True})
@@ -1434,6 +1647,7 @@ def create_app():
         # (_WORK_LIST_SQL reads it as a correlated subquery).
         body = request.get_json()
         conn = db.get_db()
+        _advanced_or_404(conn)
         db.set_meta(conn, "roundtrip_listening_muted", "1" if body.get("muted") else "0")
         conn.commit()
         return jsonify({"ok": True})
@@ -1444,6 +1658,7 @@ def create_app():
         # re-add, so this settles the current set into track_isrc_absent
         # rather than deleting anything (scrobbling-R.md §5.3).
         conn = db.get_db()
+        _advanced_or_404(conn)
         roundtrip.settle_incomplete_isrc(conn)
         return jsonify({"ok": True})
 
@@ -1453,6 +1668,7 @@ def create_app():
 
     @app.route("/api/backfill/start", methods=["POST"])
     def start_backfill_job():
+        _advanced_or_404(db.get_db())
         if get_spotify_client(g.account_id) is None:
             return api_error("spotify_not_connected", 503)
         body = request.get_json()
@@ -1477,10 +1693,12 @@ def create_app():
     def stop_backfill_job():
         # Cooperative, like every other job's stop: finishes the current
         # album, commits, then ends in the stopped-early state.
+        _advanced_or_404(db.get_db())
         return jsonify({"stopping": jobs.request_stop("backfill")})
 
     @app.route("/api/backfill/status")
     def backfill_status():
+        _advanced_or_404(db.get_db())
         status = backfill.get_status()
         status["active_job"] = jobs.active()
         return jsonify(status)

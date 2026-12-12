@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime_span, entity_link, cover_cell, score_display, advanced_link %}
+
+{% block title %}Symr | Playlists{% endblock %}
+
+{% block content %}
+<main class="page">
+  <div class="heading-row">
+    <h1>Playlists</h1>
+    {% if advanced_on %}{{ advanced_link('advanced_library', 'Library pulls') }}{% endif %}
+  </div>
+
+  {# When the library last refreshed and what the automatic refresh is doing, then the one
+     button (advanced-mode-AF1.md §3.1). snapshot.js drives the progress bar and counts
+     from /api/snapshot/status; the other controls are on Library pulls. #}
+  <div id="snapshot-status">
+    <p class="meta">
+      Last refresh:
+      <span data-field="last_refresh_at" {% if summary.last_refresh_at %}data-datetime="{{ summary.last_refresh_at }}"{% endif %}>{{ summary.last_refresh_at or "never" }}</span>
+      &middot; Next automatic refresh:
+      {% if autorefresh_status.state == 'at' %}<span data-datetime="{{ autorefresh_status.at }}">{{ autorefresh_status.at }}</span>
+      {% elif autorefresh_status.state == 'off' %}Off
+      {% elif autorefresh_status.state == 'waiting' %}Waiting for the first pull
+      {% else %}Not running here{% endif %}
+      {% if autorefresh_status.failed_at %}
+      &middot; <span class="error"><i class="bi bi-exclamation-triangle-fill"></i> Last automatic refresh failed: {{ autorefresh_status.failed_error }},
+      <span data-datetime="{{ autorefresh_status.failed_at }}">{{ autorefresh_status.failed_at }}</span></span>
+      {% endif %}
+    </p>
+    <div id="snapshot-progress" class="progress" hidden>
+      <div id="snapshot-progress-fill" class="progress-bar"></div>
+    </div>
+    <div class="progress-meta">
+      <p id="snapshot-progress-label" class="meta" hidden></p>
+      <p id="snapshot-requests" class="meta" hidden><span data-field="requests">0</span> requests</p>
+    </div>
+  </div>
+
+  <div class="button-row">
+    <button id="refresh-btn" type="button" class="btn btn-sm btn-primary">Refresh</button>
+  </div>
+  <p id="snapshot-error" class="error" hidden></p>
+
+  {% if playlists %}
+  <table class="table table-sm table-hover align-middle" id="playlist-table">
+    <thead>
+      <tr>
+        <th></th>
+        <th>Name</th>
+        <th>Owner</th>
+        <th>Tracks</th>
+        <th>Last changed</th>
+        <th>Score</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in playlists %}
+      <tr>
+        {{ cover_cell(p.cover_url, 'liked' if p.is_liked else 'playlist') }}
+        <td>{{ entity_link('playlist', p.id, p.name) }}</td>
+        <td class="muted">{{ p.owner or "" }}</td>
+        <td>{{ "{:,}".format(p.live_count) }}</td>
+        <td class="muted">{{ datetime_span(p.last_changed_at) }}</td>
+        <td>{{ score_display(p.score.all_time if p.score else none, label=false) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if pages > 1 %}
+  <nav aria-label="Pages">
+    <ul class="pagination pagination-sm">
+      {% for n in range(1, pages + 1) %}
+      <li class="page-item {{ 'active' if n == page }}">
+        <a class="page-link" href="{{ url_for('playlists_page', page=n) }}" {% if n == page %}aria-current="page"{% endif %}>{{ n }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+  </nav>
+  {% endif %}
+  {% else %}
+  <p class="empty">No playlists yet. Refresh to read them from Spotify.</p>
+  {% endif %}
+</main>
+<script src="{{ url_for('static', filename='js/snapshot.js') }}"></script>
+{% endblock %}

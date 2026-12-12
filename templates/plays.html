@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime_span, entity_link, cover_cell, context_link %}
+
+{% block title %}Symr | Plays{% endblock %}
+
+{% block content %}
+<main class="page">
+  <h1>Plays</h1>
+
+  {% if plays %}
+  <table class="table table-sm table-hover align-middle" id="plays-table">
+    <thead>
+      <tr><th>When</th><th></th><th>Track</th><th>Artist</th><th>Album</th><th>Played from</th></tr>
+    </thead>
+    <tbody>
+      {% for p in plays %}
+      <tr>
+        <td class="muted">{{ datetime_span(p.ts) }}</td>
+        {% if p.track %}
+        {{ cover_cell(p.track.cover_url, 'song') }}
+        <td>{{ entity_link('track', p.track.id, p.track.name) }}</td>
+        <td>{% for a in p.track.artists %}{{ entity_link('artist', a.id, a.name) }}{{ ", " if not loop.last }}{% endfor %}</td>
+        <td>{% if p.track.album %}{{ entity_link('album', p.track.album.id, p.track.album.name) }}{% endif %}</td>
+        {% else %}
+        {# Not a track Symr holds: the names the export reported, unlinked. #}
+        {{ cover_cell(none, 'song') }}
+        <td>{{ p.reported.track_name or "" }}</td>
+        <td>{{ p.reported.artist_name or "" }}</td>
+        <td>{{ p.reported.album_name or "" }}</td>
+        {% endif %}
+        <td>{% if p.context %}{{ context_link(p.context.link) }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <nav class="d-flex justify-content-between align-items-center" aria-label="Pages">
+    <span>{% if page > 1 %}<a href="{{ url_for('plays_page', page=page - 1) }}"><i class="bi bi-arrow-left"></i> Newer</a>{% endif %}</span>
+    <span class="meta">Page {{ "{:,}".format(page) }} of {{ "{:,}".format(pages) }}</span>
+    <span>{% if page < pages %}<a href="{{ url_for('plays_page', page=page + 1) }}">Older <i class="bi bi-arrow-right"></i></a>{% endif %}</span>
+  </nav>
+  {% else %}
+  <p class="empty">No plays yet. Import an export on the Data Import page.</p>
+  {% endif %}
+</main>
+{% endblock %}

@@ -67,7 +67,7 @@ def pending_rows(conn):
 # -- The cross-listing split (P1-009) ---------------------------------------
 
 
-def test_the_page_load_does_not_run_detection(conn, client, monkeypatch):
+def test_the_page_load_does_not_run_detection(conn, client, monkeypatch, advanced_on):
     """P1-009's real claim, asserted as the absence of a call.
 
     `_fetch_tracks` is the ~350ms whole-library path detection starts from.
@@ -84,7 +84,7 @@ def test_the_page_load_does_not_run_detection(conn, client, monkeypatch):
     real = detect._fetch_tracks
     monkeypatch.setattr(detect, "_fetch_tracks", lambda c: calls.append(True) or real(c))
 
-    assert client.get("/dev/canonical").status_code == 200
+    assert client.get("/grouping").status_code == 200
     assert calls == []
 
     # The control: the async endpoint that took the work over does run it, so
@@ -93,7 +93,7 @@ def test_the_page_load_does_not_run_detection(conn, client, monkeypatch):
     assert calls == [True]
 
 
-def test_the_cross_listing_returns_what_the_pane_needs(conn, client):
+def test_the_cross_listing_returns_what_the_pane_needs(conn, client, advanced_on):
     # source: api_canonical_cross_listing's docstring -- "The /dev/canonical
     # cross-artist pane, plus the two unreviewed counts that sit in its Stats
     # panel", returning "rendered HTML rather than JSON rows so the entity
@@ -109,7 +109,7 @@ def test_the_cross_listing_returns_what_the_pane_needs(conn, client):
     assert "willow" in body["html"].lower()
 
 
-def test_the_cross_listing_honours_the_filter(conn, client):
+def test_the_cross_listing_honours_the_filter(conn, client, advanced_on):
     # source: filter_groups' docstring -- the pane's filter is the same
     # LIKE-style match as the Groups box, and `?cross=` is what
     # canonical_viewer.js syncs via replaceState.
@@ -131,7 +131,7 @@ def apply_cross(client, track_ids, assignments):
     )
 
 
-def test_the_route_marks_cross_component_pairs_only(conn, client):
+def test_the_route_marks_cross_component_pairs_only(conn, client, advanced_on):
     """M1's fix, at the site it was made.
 
     Answering the bucket must settle it without touching `ta`/`tb`, which the
@@ -157,7 +157,7 @@ def test_the_route_marks_cross_component_pairs_only(conn, client):
     assert [g["track_ids"] for g in detect.candidate_groups(conn)] == [["ta", "tb"]]
 
 
-def test_the_one_keypress_none_of_these_answer_still_settles(conn, client):
+def test_the_one_keypress_none_of_these_answer_still_settles(conn, client, advanced_on):
     # source: M §1.1 -- the cross queue is shaped so "the overwhelmingly
     # common answer, 'no, none of these are related', costs one keypress",
     # which posts no assignments at all. It must still settle the bucket.
@@ -171,7 +171,7 @@ def test_the_one_keypress_none_of_these_answer_still_settles(conn, client):
     assert detect.cross_buckets(conn) == []
 
 
-def test_an_assignment_shares_the_song_but_keeps_the_finer_tiers(conn, client):
+def test_an_assignment_shares_the_song_but_keeps_the_finer_tiers(conn, client, advanced_on):
     """E §4.4's rule: a song-tier decision must not silently detach a newcomer
     from a finer-tier group it is already in."""
     # source: app.py's cross-apply comment, per spec E §4.4 -- "One shared song
@@ -191,7 +191,7 @@ def test_an_assignment_shares_the_song_but_keeps_the_finer_tiers(conn, client):
     assert after["release"] == before["release"]
 
 
-def test_an_assigned_newcomer_owes_a_tier_pass(conn, client):
+def test_an_assigned_newcomer_owes_a_tier_pass(conn, client, advanced_on):
     # source: E §4.5 -- `pending_tier_review` is written for the newcomers an
     # assignment moved, because the cross queue decides song tier only and the
     # finer tiers still need a pass.
@@ -203,7 +203,7 @@ def test_an_assigned_newcomer_owes_a_tier_pass(conn, client):
     assert pending_rows(conn) == {"tc"}
 
 
-def test_a_track_outside_the_bucket_is_rejected(conn, client):
+def test_a_track_outside_the_bucket_is_rejected(conn, client, advanced_on):
     # source: app.py's cross-apply guard -- "The bucket is the only thing this
     # page is allowed to touch." A stale page must not be able to regroup
     # something it never displayed.
@@ -217,7 +217,7 @@ def test_a_track_outside_the_bucket_is_rejected(conn, client):
     assert reviewed_pairs(conn) == set()
 
 
-def test_a_bucket_of_fewer_than_two_tracks_is_rejected(conn, client):
+def test_a_bucket_of_fewer_than_two_tracks_is_rejected(conn, client, advanced_on):
     # source: app.py's cross-apply guard -- "track_ids needs at least 2 track
     # ids"; there is no cross-artist question to answer below that.
     bucket(conn)
@@ -239,7 +239,7 @@ def test_an_api_error_carries_the_shared_json_shape(conn, client):
 # -- Async recompute call sites (async-recompute-N.md §4.2) -----------------
 
 
-def test_cross_apply_requests_an_async_recompute(conn, client, route_recompute_calls):
+def test_cross_apply_requests_an_async_recompute(conn, client, route_recompute_calls, advanced_on):
     # source: async-recompute-N.md §4.2's table -- /api/canonical/cross/apply
     # is async, per §4.1's rule: "Async where you are working a queue."
     ids = bucket(conn)
@@ -361,7 +361,7 @@ def test_the_unfiltered_page_caps_at_fifty_groups(conn, client):
     for i in range(51):
         builders.make_group(conn, [f"ta{i}", f"tb{i}"])
 
-    html = client.get("/dev/canonical").get_data(as_text=True)
+    html = client.get("/grouping").get_data(as_text=True)
 
     assert html.count('class="song-group"') == 50
 
@@ -383,7 +383,7 @@ def test_the_deep_link_redirects_to_the_shared_song_regardless_of_member_order(c
     group = builders.make_group(conn, ["tb", "ta"])
     recording_id = group["recording"]
 
-    resp = client.get(f"/dev/canonical/group/{recording_id}", follow_redirects=False)
+    resp = client.get(f"/grouping/group/{recording_id}", follow_redirects=False)
 
     assert f"expand={group['song']}" in resp.headers["Location"]
 
@@ -395,4 +395,4 @@ def test_the_review_page_accepts_exactly_two_tracks(client):
     # source: S_survivors.md app.py:426 -- `len(...) < 2` is the guard
     # ("tracks= needs at least 2 track ids"); exactly two must not be
     # rejected, which the < 2/<= 2/< 3 mutants all do.
-    assert client.get("/dev/canonical/review?tracks=ta,tb").status_code == 200
+    assert client.get("/grouping/review?tracks=ta,tb").status_code == 200

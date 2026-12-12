@@ -54,6 +54,11 @@ class Case:
     #: silently write one over the other and compare() would report no diff
     #: for a route it never actually compared (P2-008).
     variant: str | None = None
+    #: True for a route that answers 404 while the account has Advanced options off
+    #: (advanced-mode-AF1.md §4). The switch's test reads this rather than a second
+    #: hand-kept list, so a route added without it is caught by the "Advanced routes
+    #: are gated" test failing, not by nobody remembering.
+    advanced: bool = False
 
     @property
     def slug(self):
@@ -134,22 +139,27 @@ CASES = (
     # test_routes.py carries the semantic assertion for the real one).
     Case("search_page", "GET", "/search?q=a", variant="short_query"),
     Case("search_page", "GET", "/search?q=ab", variant="real_query"),
-    # -- Dev pages --------------------------------------------------------
-    Case("dev_index", "GET", "/dev"),
-    Case("dev_scoring", "GET", "/dev/scoring"),
-    Case("dev_artists", "GET", "/dev/artists"),
-    Case("dev_import", "GET", "/dev/import"),
-    Case("dev_roundtrip", "GET", "/dev/roundtrip"),
-    Case("dev_scrobble", "GET", "/dev/scrobble"),
-    Case("dev_snapshot", "GET", "/dev/snapshot"),
-    Case("dev_canonical", "GET", "/dev/canonical"),
+    # -- The normal pages the old /dev pages became (advanced-mode-AF1.md §3) -------
+    Case("playlists_page", "GET", "/playlists"),
+    Case("plays_page", "GET", "/plays"),
+    Case("grouping_page", "GET", "/grouping"),
+    Case("import_page", "GET", "/import"),
+    # -- The Advanced pages (404 while the switch is off) -----------------------------
+    Case("advanced_index", "GET", "/advanced", advanced=True),
+    Case("advanced_library", "GET", "/advanced/library", advanced=True),
+    Case("advanced_grouping", "GET", "/advanced/grouping", advanced=True),
+    Case("advanced_import", "GET", "/advanced/import", advanced=True),
+    Case("advanced_roundtrip", "GET", "/advanced/round-trip", advanced=True),
+    Case("advanced_scoring", "GET", "/advanced/scoring", advanced=True),
     Case("generations_page", "GET", "/generations"),
     Case("generations_tenure", "GET", "/generations/tenure"),
-    Case("canonical_review", "GET", "/dev/canonical/review"),
-    Case("canonical_cross", "GET", "/dev/canonical/cross"),
+    Case("advanced_grouping_review", "GET", "/advanced/grouping/review", advanced=True),
+    Case("advanced_grouping_cross", "GET", "/advanced/grouping/cross", advanced=True),
+    # The ad-hoc review needs a pair of tracks (a 400 without), so its case is the
+    # `tracks` variant below.
     # A redirect by design (302 to the viewer, deep-linked) -- a stable
     # document, so it snapshots fine.
-    Case("canonical_group_deep_link", "GET", "/dev/canonical/group/{song}"),
+    Case("grouping_group_deep_link", "GET", "/grouping/group/{song}"),
     # -- Spotify's connection, and /health ---------------------------------
     # Neither renders a stable document: /spotify/login redirects into Spotify's
     # authorize URL with a fresh random state per request, and /callback errors
@@ -173,15 +183,18 @@ CASES = (
     Case("settings_generations", "POST", "/settings/generations", form={"generations": "1"}),
     Case("settings_library", "POST", "/settings/library", form={"count_others": "0"}),
     Case("settings_refresh", "POST", "/settings/refresh", form={"interval": "default"}),
+    Case("settings_advanced", "POST", "/settings/advanced", form={"advanced": "0"}),
+    Case("settings_roundtrip_auto", "POST", "/settings/roundtrip-auto", form={"roundtrip_auto": "1"}),
+    Case("suggestions_dismiss", "POST", "/suggestions/dismiss", form={"kind": "artists"}),
     Case("song_by_track", "GET", "/song/by-track/{track}"),
     Case("version_by_track", "GET", "/version/by-track/{track}"),
     Case("recording_by_track", "GET", "/recording/by-track/{track}"),
     Case("release_by_track", "GET", "/release/by-track/{track}"),
     # -- Canonical API ----------------------------------------------------
-    Case("api_canonical_queue", "GET", "/api/canonical/queue"),
+    Case("api_canonical_queue", "GET", "/api/canonical/queue", advanced=True),
     Case("api_canonical_queue_check", "GET", "/api/canonical/queue/check?tracks={track},{track}"),
-    Case("api_canonical_cross", "GET", "/api/canonical/cross"),
-    Case("api_canonical_cross_listing", "GET", "/api/canonical/cross/listing"),
+    Case("api_canonical_cross", "GET", "/api/canonical/cross", advanced=True),
+    Case("api_canonical_cross_listing", "GET", "/api/canonical/cross/listing", advanced=True),
     Case(
         "api_canonical_apply",
         "POST",
@@ -192,55 +205,52 @@ CASES = (
         "api_canonical_cross_apply",
         "POST",
         "/api/canonical/cross/apply",
-        json={"track_ids": ["{track}"], "assignments": {}},
-    ),
+        json={"track_ids": ["{track}"], "assignments": {}}, advanced=True),
     Case("api_canonical_pin", "POST", "/api/canonical/pin", json={"track_id": "{track}"}),
     # -- Search API (better-search-L.md §5) --------------------------------
     Case("api_search", "GET", "/api/search?q=ab"),
     Case("api_search_more", "GET", "/api/search/more?q=ab&type=songs"),
     # -- Snapshot API -----------------------------------------------------
     Case("snapshot_status", "GET", "/api/snapshot/status"),
-    Case("pull_snapshot", "POST", "/api/snapshot/pull"),
+    Case("pull_snapshot", "POST", "/api/snapshot/pull", advanced=True),
     Case("refresh_snapshot", "POST", "/api/snapshot/refresh"),
-    Case("backfill_snapshot", "POST", "/api/snapshot/backfill"),
-    Case("stop_snapshot", "POST", "/api/snapshot/stop"),
+    Case("backfill_snapshot", "POST", "/api/snapshot/backfill", advanced=True),
+    Case("stop_snapshot", "POST", "/api/snapshot/stop", advanced=True),
     Case(
         "exclude_snapshot_playlists",
         "POST",
         "/api/snapshot/exclude",
-        json={"playlist_ids": ["{playlist}"], "excluded": True},
-    ),
+        json={"playlist_ids": ["{playlist}"], "excluded": True}, advanced=True),
     # -- History API ------------------------------------------------------
     Case("history_status", "GET", "/api/history/status"),
     # No file part: the upload path itself is history_import.py's subject
     # (session 1). What the sweep asserts here is that the missing-file
     # precondition is a clean 4xx, not a 500.
     Case("import_history", "POST", "/api/history/import"),
-    Case("reimport_history", "POST", "/api/history/reimport"),
+    Case("reimport_history", "POST", "/api/history/reimport", advanced=True),
     # -- Round-trip API ---------------------------------------------------
-    Case("roundtrip_status", "GET", "/api/roundtrip/status"),
-    Case("start_roundtrip", "POST", "/api/roundtrip/start"),
-    Case("start_roundtrip", "POST", "/api/roundtrip/reconcile", variant="reconcile"),
-    Case("stop_roundtrip", "POST", "/api/roundtrip/stop"),
+    Case("roundtrip_status", "GET", "/api/roundtrip/status", advanced=True),
+    Case("start_roundtrip", "POST", "/api/roundtrip/start", advanced=True),
+    Case("start_roundtrip", "POST", "/api/roundtrip/reconcile", variant="reconcile", advanced=True),
+    Case("stop_roundtrip", "POST", "/api/roundtrip/stop", advanced=True),
     Case("alias_roundtrip_uris", "POST", "/api/roundtrip/alias", json={"aliases": []}),
-    Case("clear_roundtrip_failures", "POST", "/api/roundtrip/clear-failures"),
-    Case("clear_wanted_uris", "POST", "/api/roundtrip/wanted/clear", json={"source": "album"}),
+    Case("clear_roundtrip_failures", "POST", "/api/roundtrip/clear-failures", advanced=True),
+    Case("clear_wanted_uris", "POST", "/api/roundtrip/wanted/clear", json={"source": "album"}, advanced=True),
     Case(
         "mute_roundtrip_listening",
         "POST",
         "/api/roundtrip/listening/mute",
-        json={"muted": True},
-    ),
-    Case("clear_incomplete_isrc", "POST", "/api/roundtrip/incomplete-isrc/clear"),
+        json={"muted": True}, advanced=True),
+    Case("clear_incomplete_isrc", "POST", "/api/roundtrip/incomplete-isrc/clear", advanced=True),
     # -- Scrobble API -------------------------------------------------------
-    Case("api_scrobble_poll", "POST", "/api/scrobble/poll"),
-    Case("api_scrobble_toggle", "POST", "/api/scrobble/toggle", json={"enabled": True}),
+    Case("api_scrobble_poll", "POST", "/api/scrobble/poll", advanced=True),
+    Case("api_scrobble_toggle", "POST", "/api/scrobble/toggle", json={"enabled": True}, advanced=True),
     # -- Backfill API -----------------------------------------------------
-    Case("backfill_status", "GET", "/api/backfill/status"),
-    Case("start_backfill_job", "POST", "/api/backfill/start", json={"generations": 2}),
-    Case("stop_backfill_job", "POST", "/api/backfill/stop"),
+    Case("backfill_status", "GET", "/api/backfill/status", advanced=True),
+    Case("start_backfill_job", "POST", "/api/backfill/start", json={"generations": 2}, advanced=True),
+    Case("stop_backfill_job", "POST", "/api/backfill/stop", advanced=True),
     # -- Scoring API ------------------------------------------------------
-    Case("api_scoring_recompute", "POST", "/api/scoring/recompute"),
+    Case("api_scoring_recompute", "POST", "/api/scoring/recompute", advanced=True),
     # -- Artists API ------------------------------------------------------
     Case(
         "alias_artists",
@@ -340,36 +350,38 @@ CASES = (
         "/playlist/{playlist}?generation=1&tier=song",
         variant="generation_song",
     ),
-    Case("dev_canonical", "GET", "/dev/canonical?q=zzz", variant="q"),
-    Case("dev_canonical", "GET", "/dev/canonical?cross=zzz", variant="cross"),
-    Case("dev_canonical", "GET", "/dev/canonical?search=zzz", variant="search"),
-    Case("dev_canonical", "GET", "/dev/canonical?singletons=1", variant="singletons"),
-    Case("dev_canonical", "GET", "/dev/canonical?expand={song}", variant="expand"),
-    Case(
-        "canonical_review",
-        "GET",
-        "/dev/canonical/review?tracks={track},{track2}",
-        variant="tracks",
-    ),
+    Case("grouping_page", "GET", "/grouping?q=zzz", variant="q"),
+    Case("grouping_page", "GET", "/grouping?search=zzz", variant="search"),
+    Case("grouping_page", "GET", "/grouping?singletons=1", variant="singletons"),
+    Case("grouping_page", "GET", "/grouping?expand={song}", variant="expand"),
+    Case("grouping_page", "GET", "/grouping?others=1", variant="others"),
+    Case("grouping_review", "GET", "/grouping/review?tracks={track},{track2}", variant="tracks"),
+    Case("advanced_grouping", "GET", "/advanced/grouping?cross=zzz", variant="cross_filter", advanced=True),
+    Case("advanced_grouping_review", "GET", "/advanced/grouping/review?queue=pending",
+         variant="pending", advanced=True),
+    Case("advanced_grouping_review", "GET", "/advanced/grouping/review?others=1",
+         variant="others", advanced=True),
+    Case("playlists_page", "GET", "/playlists?page=2", variant="page2"),
+    Case("plays_page", "GET", "/plays?page=2", variant="page2"),
     Case(
         "api_canonical_queue",
         "GET",
         "/api/canonical/queue?tracks={track},{track2}",
         variant="tracks",
     ),
-    Case("api_canonical_queue", "GET", "/api/canonical/queue?queue=pending", variant="pending"),
+    Case("api_canonical_queue", "GET", "/api/canonical/queue?queue=pending", variant="pending", advanced=True),
     Case(
         "api_canonical_cross",
         "GET",
         "/api/canonical/cross?tracks={track},{track2}",
         variant="tracks",
+        advanced=True,
     ),
     Case(
         "api_canonical_cross_listing",
         "GET",
         "/api/canonical/cross/listing?cross=zzz",
-        variant="cross",
-    ),
+        variant="cross_filter", advanced=True),
     Case("generations_page", "GET", "/generations?tier=song", variant="song"),
     Case("generations_tenure", "GET", "/generations/tenure?tier=song", variant="song"),
     Case(
@@ -478,6 +490,7 @@ def cases_for(conn):
             form=_fill(case.form, ids),
             golden=case.golden,
             variant=case.variant,
+            advanced=case.advanced,
         )
         for case in CASES
     ]

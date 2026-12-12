@@ -6,17 +6,54 @@
 <main class="page">
   <h1>Symr</h1>
 
+  {# Things that want this account's attention (advanced-mode-AF1.md §6), absent when
+     there are none. Dismissing hides a kind until something new of it arrives. #}
+  {% if suggestions %}
+  <section class="suggestions">
+    <h2>Suggestions</h2>
+    <ul class="list-group mb-4">
+      {% for s in suggestions %}
+      <li class="list-group-item d-flex align-items-center gap-2" data-suggestion="{{ s.kind }}">
+        <span class="flex-grow-1">
+          {% if s.kind == 'generation' %}<code>{{ s.name }}</code> looks like a new generation. Add it?
+          {% elif s.kind == 'artists' %}{{ "{:,}".format(s.count) }} duplicate artist{{ "" if s.count == 1 else "s" }} to check
+          {% elif s.kind == 'aliases' %}{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} need{{ "s" if s.count == 1 }} a manual alias
+          {% elif s.kind == 'loader' %}{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} can't be looked up without a round-trip playlist
+          {% endif %}
+        </span>
+        {% if s.kind == 'generation' %}
+        <form method="post" action="{{ url_for('generations_confirm') }}" class="d-flex gap-2 mb-0">
+          <input type="hidden" name="playlist_id" value="{{ s.playlist_id }}">
+          <input type="hidden" name="return_to" value="index">
+          <button type="submit" name="decision" value="yes" class="btn btn-primary btn-sm">Yes</button>
+          <button type="submit" name="decision" value="no" class="btn btn-outline-secondary btn-sm">No</button>
+        </form>
+        {% elif s.kind == 'artists' %}
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('grouping_page') }}#artists" aria-label="Go to artists"><i class="bi bi-arrow-right"></i></a>
+        {% elif s.kind == 'aliases' %}
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('grouping_page') }}#aliases" aria-label="Go to track aliases"><i class="bi bi-arrow-right"></i></a>
+        {% elif s.kind == 'loader' %}
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('settings') }}#round-trip" aria-label="Go to the round-trip playlist setting"><i class="bi bi-arrow-right"></i></a>
+        {% endif %}
+        <form method="post" action="{{ url_for('suggestions_dismiss') }}" class="mb-0">
+          <input type="hidden" name="kind" value="{{ s.kind }}">
+          <button type="submit" class="btn-close" aria-label="Dismiss"></button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
   <section class="quick-links">
     <h2>Jump to</h2>
     <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 g-3">
-      {% for link in [
-        ('canvas', 'Org Canvas', true),
-        ('generations_page', 'Generations', generations_on),
-      ] if link[2] %}
+      {# The navbar's own list (app.py's _NAV_PAGES), Home aside. #}
+      {% for endpoint, label in nav_pages %}
       <div class="col">
-        <a class="card h-100 text-decoration-none" href="{{ url_for(link[0]) }}">
+        <a class="card h-100 text-decoration-none" href="{{ url_for(endpoint) }}">
           <div class="card-body">
-            <span class="card-title">{{ link[1] }}</span>
+            <span class="card-title">{{ label }}</span>
           </div>
         </a>
       </div>

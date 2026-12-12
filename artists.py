@@ -298,7 +298,7 @@ def are_merged(conn, artist_id_a, artist_id_b):
 
 
 def shared_pair_rows(conn):
-    """For /dev/artists' "Show others' decisions": the alias decisions other accounts
+    """For /grouping' "Show others' decisions": the alias decisions other accounts
     made by hand over artists this account can see and has no decision over, each
     with both artists and whether they are merged here now."""
     from decisions import inherited_alias_pairs  # decisions imports this module
@@ -354,13 +354,10 @@ def _sample_tracks(conn, artist_id, limit=4):
     ]
 
 
-def candidate_pairs(conn):
-    """Pairs whose names normalize equal but whose ids differ, minus those
-    already judged or already resolving to the same canonical artist.
-
-    Name collision is the only automatic signal, so a Kanye West / Ye split
-    needs a hand-written row -- nothing depends on this being exhaustive."""
-    rows = _artist_rows(conn)
+def _candidate_id_pairs(conn, rows):
+    """`(a, b)` artist ids, a < b, for every candidate pair: the decision of which
+    pairs exist, with none of the per-pair detail candidate_pairs hydrates (the
+    suggestions queue needs only the identities)."""
     reviewed = {
         (r["artist_id_a"], r["artist_id_b"])
         for r in conn.execute("SELECT artist_id_a, artist_id_b FROM reviewed_artist_pair")
@@ -384,12 +381,29 @@ def candidate_pairs(conn):
                     continue
                 if resolved.get(a, a) == resolved.get(b, b):
                     continue
-                pairs.append(
-                    {
-                        "a": {**rows[a], "sample_tracks": _sample_tracks(conn, a)},
-                        "b": {**rows[b], "sample_tracks": _sample_tracks(conn, b)},
-                    }
-                )
+                pairs.append((a, b))
+    return pairs
+
+
+def candidate_pair_ids(conn):
+    """The candidate pairs as `(a, b)` id tuples, cheaply."""
+    return _candidate_id_pairs(conn, _artist_rows(conn))
+
+
+def candidate_pairs(conn):
+    """Pairs whose names normalize equal but whose ids differ, minus those
+    already judged or already resolving to the same canonical artist.
+
+    Name collision is the only automatic signal, so a Kanye West / Ye split
+    needs a hand-written row -- nothing depends on this being exhaustive."""
+    rows = _artist_rows(conn)
+    pairs = [
+        {
+            "a": {**rows[a], "sample_tracks": _sample_tracks(conn, a)},
+            "b": {**rows[b], "sample_tracks": _sample_tracks(conn, b)},
+        }
+        for a, b in _candidate_id_pairs(conn, rows)
+    ]
     # Scored as one 2-artist collection rather than comparing two separate
     # numbers (docs/specs/scoring-H.md §11.1) -- the combiner doesn't know or
     # care whether it's combining one artist or several, and "the pair's

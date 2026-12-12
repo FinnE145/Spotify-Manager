@@ -202,7 +202,7 @@ def test_the_app_uses_the_test_database(client):
     assert conftest.TMP_DIR in config.DB_PATH
 
 
-@pytest.mark.parametrize("path", ["/", "/canvas", "/dev", "/search"])
+@pytest.mark.parametrize("path", ["/", "/canvas", "/playlists", "/search"])
 def test_a_few_pages_render_on_an_empty_database(client, path):
     # source: characterization -- an empty fixture DB must not 500; this is the
     # floor the session-4 route sweep builds on

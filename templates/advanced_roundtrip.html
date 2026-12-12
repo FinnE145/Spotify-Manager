@@ -1,18 +1,25 @@
-{% extends "base.html" %}
-{% from "_macros.html" import datetime_span, spotify_track_link %}
+{% extends "advanced_base.html" %}
+{% from "_macros.html" import datetime_span, spotify_track_link, back_link %}
 
 {% block title %}Symr | Round-trip{% endblock %}
 
-{% block content %}
+{% block advanced_content %}
 <main class="page">
-  <h1>Foreign-track round-trip</h1>
+  <div class="heading-row">
+    <h1>Round-trip</h1>
+    <span class="d-flex gap-3">
+      {{ back_link('import_page', 'Data Import') }}
+      {{ back_link('grouping_page', 'Grouping and Aliases') }}
+    </span>
+  </div>
   <p class="warn">
     Writes to Spotify. Replaces the contents of the private <strong>{{ loader_name }}</strong>
     playlist only.
   </p>
 
-  <p class="meta">
-    <a href="{{ url_for('dev_import') }}">Upload new plays <i class="bi bi-arrow-right"></i></a>
+  <p class="meta" id="roundtrip-auto-line">
+    Runs automatically: {{ "on" if auto_on else "off" }}
+    &middot; <a href="{{ url_for('settings') }}#round-trip">Settings</a>
   </p>
 
   {# The sticky action bar (ui-framework-W.md §9.9). Everything to do with a live
@@ -167,50 +174,6 @@
       </table>
     </div>
   </div>
-
-  {% if review_rows %}
-  <section>
-    <h2>Manual aliases</h2>
-    <p class="meta">
-      Spotify served a different track for these URIs without naming what it replaced, and title
-      and artist did not match closely enough to alias automatically.
-    </p>
-    <table class="table table-sm table-hover align-middle">
-      <thead>
-        <tr><th>Played as</th><th>Artist</th><th>Plays</th><th>Alias to</th></tr>
-      </thead>
-      <tbody>
-        {% for row in review_rows %}
-        <tr data-review-uri="{{ row.requested_uri }}">
-          <td>{{ spotify_track_link(row.requested_uri, row.name) }}</td>
-          <td>{{ row.artist or "" }}</td>
-          <td>{{ row.plays }}</td>
-          <td>
-            {% if row.candidates %}
-            <select class="form-select form-select-sm" data-review-select>
-              <option value="">— choose —</option>
-              {% for c in row.candidates %}
-              <option value="{{ c.track_id }}">
-                {{ c.name }} &middot; {{ c.artists }}{% if c.album %} [{{ c.album }}{% if c.release_year %}, {{ c.release_year }}{% endif %}]{% endif %}
-              </option>
-              {% endfor %}
-            </select>
-            {% else %}
-            <span class="muted">no candidate with a matching title</span>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    <div class="button-row">
-      <button id="review-save-btn" type="button" class="btn btn-sm btn-primary" disabled>Save aliases</button>
-    </div>
-    <p id="review-error" class="error" hidden></p>
-  </section>
-
-  <hr>
-  {% endif %}
 
   <section>
     {# One feed for both jobs -- the page used to carry two, in two places, and

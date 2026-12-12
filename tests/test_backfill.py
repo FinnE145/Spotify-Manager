@@ -753,7 +753,7 @@ def test_the_job_reports_not_authenticated_rather_than_running(conn, monkeypatch
 # -- The start route (§4.5) -------------------------------------------------
 
 
-def test_the_start_route_accepts_exactly_the_two_button_counts(client, run_jobs_inline):
+def test_the_start_route_accepts_exactly_the_two_button_counts(client, run_jobs_inline, advanced_on):
     """The two buttons *are* the budget control, so the route's whitelist is
     what stops an arbitrary N being posted at it."""
     # source: S_sweep.md §3 -- `num` at app.py:940. M §4 -- "no budget
@@ -779,7 +779,7 @@ def test_the_start_route_accepts_exactly_the_two_button_counts(client, run_jobs_
     assert run_jobs_inline == ["backfill", "backfill"]
 
 
-def test_a_started_backfill_says_so_in_its_response(client, run_jobs_inline):
+def test_a_started_backfill_says_so_in_its_response(client, run_jobs_inline, advanced_on):
     """The JS reads this flag to decide whether to start polling for status."""
     # source: S_sweep.md §3 -- `true` at app.py:952. The `{"started": False}`
     # mutant reports a refusal for a run that really did claim the slot: the
@@ -923,7 +923,7 @@ def test_the_score_job_runs_the_chosen_button_and_says_which(conn, fake_spotify)
     assert {args[0] for method, args, _ in fake_spotify.calls if method == "album"} == {"a1", "a2", "a3"}
 
 
-def test_the_start_endpoint_offers_one_kind_of_button_per_switch(client, conn, fake_spotify, run_jobs_inline):
+def test_the_start_endpoint_offers_one_kind_of_button_per_switch(client, conn, fake_spotify, run_jobs_inline, advanced_on):
     # source: everyone-settings-AE1.md §6 -- generations on keeps 7/2; off shows
     # the 50/200 score buttons. The kind that is not on the page is refused.
     import generations
@@ -941,17 +941,17 @@ def test_the_start_endpoint_offers_one_kind_of_button_per_switch(client, conn, f
     assert (status["songs"], status["generations"]) == (50, None)
 
 
-def test_the_backfill_box_shows_the_buttons_of_the_current_switch(client, conn):
+def test_the_backfill_box_shows_the_buttons_of_the_current_switch(client, conn, advanced_on):
     # source: everyone-settings-AE1.md §6 / D9 -- Top 50 songs and Top 200 songs
     # with generations off, the generation scopes with them on.
     import generations
 
-    on = client.get("/dev/roundtrip").get_data(as_text=True)
+    on = client.get("/advanced/round-trip").get_data(as_text=True)
     assert 'data-backfill-kind="generations"' in on and "Top 50 songs" not in on
 
     generations.set_settings(conn, on=False)
     conn.commit()
-    off = client.get("/dev/roundtrip").get_data(as_text=True)
+    off = client.get("/advanced/round-trip").get_data(as_text=True)
 
     assert "Top 50 songs" in off and "Top 200 songs" in off
     assert 'data-backfill-kind="songs"' in off and 'data-backfill-kind="generations"' not in off

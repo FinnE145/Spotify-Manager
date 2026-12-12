@@ -207,7 +207,7 @@ def test_a_successful_recompute_re_arms_auto_retry(conn, monkeypatch):
     assert _st().failed_fingerprint is None
 
 
-def test_the_manual_button_retries_a_suppressed_fingerprint(conn, client, monkeypatch):
+def test_the_manual_button_retries_a_suppressed_fingerprint(conn, client, monkeypatch, advanced_on):
     # source: async-recompute-N.md §6.2 -- "The manual button always
     # retries, since it calls `recompute()` directly and never consults
     # `_failed_fingerprint`."

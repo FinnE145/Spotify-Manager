@@ -3,7 +3,7 @@
     return fetch(path, options).then((r) => r.json());
   }
 
-  // ---------- exclude toggles (index playlist table + playlist detail header) ----------
+  // ---------- exclude toggle (playlist detail header) ----------
 
   document.querySelectorAll("[data-exclude-toggle]").forEach((el) => {
     el.addEventListener("change", () => {
@@ -17,6 +17,46 @@
       });
     });
   });
+
+  // ---------- excluded playlists (Library pulls) ----------
+  // The list's Remove buttons and the Add control, both through the same endpoint
+  // as the toggle above; the page reloads so the list and the table beside it
+  // cannot disagree about what is excluded.
+
+  const excludeError = document.getElementById("exclude-error");
+
+  function setExcluded(button, playlistId, excluded) {
+    if (excludeError) excludeError.hidden = true;
+    button.disabled = true;
+    api("/api/snapshot/exclude", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playlist_ids: [playlistId], excluded }),
+    })
+      .then((data) => {
+        if (data.error) throw new Error(data.detail || data.error);
+        window.location.reload();
+      })
+      .catch((e) => {
+        button.disabled = false;
+        if (excludeError) {
+          excludeError.hidden = false;
+          excludeError.textContent = `Could not change that: ${e.message || e}`;
+        }
+      });
+  }
+
+  document.querySelectorAll("[data-exclude-set]").forEach((btn) => {
+    btn.addEventListener("click", () => setExcluded(btn, btn.dataset.playlistId, false));
+  });
+
+  const excludeAddBtn = document.getElementById("exclude-add-btn");
+  const excludeAddSelect = document.getElementById("exclude-add-select");
+  if (excludeAddBtn && excludeAddSelect) {
+    excludeAddBtn.addEventListener("click", () => {
+      if (excludeAddSelect.value) setExcluded(excludeAddBtn, excludeAddSelect.value, true);
+    });
+  }
 
   // ---------- pull / refresh controls (index page) ----------
 

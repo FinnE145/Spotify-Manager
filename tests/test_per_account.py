@@ -345,7 +345,7 @@ def test_parse_playlist_id_keeps_only_the_id(text, expected):
     assert roundtrip.parse_playlist_id(text) == expected
 
 
-def test_with_no_playlist_set_the_round_trip_refuses_to_start(client, conn):
+def test_with_no_playlist_set_the_round_trip_refuses_to_start(client, conn, advanced_on):
     # source: accounts-AB2.md §6.4 -- no playlist set -> refuses
     conn.execute("DELETE FROM meta WHERE key = ?", (roundtrip.LOADER_META_KEY,))
     conn.commit()
@@ -666,7 +666,7 @@ def test_an_inherited_merge_never_shows_another_accounts_artists(app, client, co
         seen, unknown = other.get(f"/artist/{artist_id}"), other.get("/artist/ar-no-such")
         assert seen.status_code == unknown.status_code == 404
         assert seen.data.replace(artist_id.encode(), b"X") == unknown.data.replace(b"ar-no-such", b"X")
-    for path in ("/dev/artists", "/dev/artists?others=1"):
+    for path in ("/grouping", "/grouping?others=1"):
         body = other.get(path).get_data(as_text=True)
         assert "ar-xylo" not in body and "Xylophonic" not in body
 

@@ -208,7 +208,7 @@ def test_the_navbar_box_carries_the_query_on_search_and_only_there(client, corpu
     assert nav_value(body) == "Corpus"
     assert body.count('name="q"') == 1  # the navbar's box, and no second one on the page
 
-    other = client.get("/dev/canonical?q=Corpus")
+    other = client.get("/grouping?q=Corpus")
 
     assert other.status_code == 200
     assert nav_value(other.get_data(as_text=True)) == ""
@@ -304,10 +304,10 @@ def test_generations_page_renders_generation_names(client, corpus):
     assert "v1.0.0" in resp.get_data(as_text=True)
 
 
-def test_large_counts_render_with_thousands_separators(client, conn):
+def test_large_counts_render_with_thousands_separators(client, conn, advanced_on):
     # source: CLAUDE.md's frontend rule -- "Any count that can exceed 999
     # renders with thousands separators, both halves of the path." Build
-    # more than 999 plays so /dev/import's coverage count crosses the
+    # more than 999 plays so Advanced Data Import's coverage count crosses the
     # threshold; assert the comma form appears and the bare digit form does
     # not (a bug that formats one but not the other is the failure mode
     # named in CLAUDE.md).
@@ -315,7 +315,7 @@ def test_large_counts_render_with_thousands_separators(client, conn):
         builders.make_play(conn, track_id="t-shared", ts=builders.days_ago(1), row_hash=f"hash-{i}")
     conn.commit()
 
-    resp = client.get("/dev/import")
+    resp = client.get("/advanced/import")
 
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
@@ -420,11 +420,11 @@ def test_album_credit_under_alias_and_canonical_id_renders_once(client, conn, fa
 
 def test_edit_link_resolves_through_the_deep_link_to_the_viewer(client, corpus):
     # source: entity-pages-K.md -- the Edit link on a group page resolves to
-    # /dev/canonical/group/<id>, which redirects into the viewer
+    # /grouping/group/<id>, which redirects into the viewer
     # (dev_canonical) deep-linked with ?expand= and a #group- fragment.
     version_id = corpus["groups"]["version"]
 
-    resp = client.get(f"/dev/canonical/group/{version_id}", follow_redirects=False)
+    resp = client.get(f"/grouping/group/{version_id}", follow_redirects=False)
 
     assert resp.status_code == 302
     assert "expand=" in resp.headers["Location"]
@@ -599,7 +599,7 @@ def test_the_canonical_groups_filter_actually_filters(client, corpus, conn):
     canonical.ensure_track_groups(conn)
     conn.commit()
 
-    body = client.get("/dev/canonical?q=Corpus").get_data(as_text=True)
+    body = client.get("/grouping?q=Corpus").get_data(as_text=True)
 
     assert "Corpus Track One" in body
     assert "Totally Unrelated Song" not in body
@@ -641,7 +641,7 @@ def test_the_ad_hoc_queue_refuses_an_unknown_track_id(client, corpus):
     assert resp.status_code == 400
 
 
-def test_the_pending_queue_is_a_different_queue_from_the_main_one(client, corpus):
+def test_the_pending_queue_is_a_different_queue_from_the_main_one(client, corpus, advanced_on):
     # source: canonical_detect.pending_tier_items -- `?queue=pending` serves
     # the cross-artist assignments owing a tier pass. Naming the queue back is
     # what distinguishes it; the corpus has none pending, so the item list is
@@ -889,7 +889,7 @@ def _zip_upload():
     }
 
 
-def test_every_job_start_route_reports_the_slot_is_taken(client, corpus, conn, monkeypatch):
+def test_every_job_start_route_reports_the_slot_is_taken(client, corpus, conn, monkeypatch, advanced_on):
     """One job slot, four jobs, **eight** start routes. Each must refuse
     cleanly with a 409 rather than starting a second job or 500ing.
 
@@ -1144,9 +1144,9 @@ def test_singleton_groups_are_hidden_until_asked_for(client, corpus, conn):
     canonical.ensure_track_groups(conn)
     conn.commit()
 
-    assert "Solo Singleton Track" not in client.get("/dev/canonical").get_data(as_text=True)
+    assert "Solo Singleton Track" not in client.get("/grouping").get_data(as_text=True)
     assert "Solo Singleton Track" in client.get(
-        "/dev/canonical?singletons=1"
+        "/grouping?singletons=1"
     ).get_data(as_text=True)
 
 
@@ -1162,9 +1162,9 @@ def test_the_canonical_search_box_finds_a_track_the_listing_omits(client, corpus
     canonical.ensure_track_groups(conn)
     conn.commit()
 
-    assert "Solo Searchable Track" not in client.get("/dev/canonical").get_data(as_text=True)
+    assert "Solo Searchable Track" not in client.get("/grouping").get_data(as_text=True)
     assert "Solo Searchable Track" in client.get(
-        "/dev/canonical?search=Searchable"
+        "/grouping?search=Searchable"
     ).get_data(as_text=True)
 
 
@@ -1185,9 +1185,9 @@ def test_a_deep_linked_group_is_shown_even_when_the_cap_excludes_it(client, corp
     monkeypatch.setattr(app_module, "_LISTING_CAP", 0)
     song_id = corpus["groups"]["song"]
 
-    assert "Corpus Track One" not in client.get("/dev/canonical").get_data(as_text=True)
+    assert "Corpus Track One" not in client.get("/grouping").get_data(as_text=True)
     assert "Corpus Track One" in client.get(
-        f"/dev/canonical?expand={song_id}"
+        f"/grouping?expand={song_id}"
     ).get_data(as_text=True)
 
 
@@ -1358,20 +1358,21 @@ def test_a_search_lifts_the_listing_cap(client, corpus, monkeypatch):
 
     monkeypatch.setattr(app_module, "_LISTING_CAP", 0)
 
-    assert "Corpus Track One" not in client.get("/dev/canonical").get_data(as_text=True)
-    assert "Corpus Track One" in client.get("/dev/canonical?q=Corpus").get_data(as_text=True)
+    assert "Corpus Track One" not in client.get("/grouping").get_data(as_text=True)
+    assert "Corpus Track One" in client.get("/grouping?q=Corpus").get_data(as_text=True)
 
 
-def test_the_canonical_filter_boxes_keep_what_was_searched_for(client, corpus):
+def test_the_canonical_filter_boxes_keep_what_was_searched_for(client, corpus, advanced_on):
     # source: canonical.html:101 and :181 -- the Groups and cross-artist
     # filter inputs render `value="{{ q }}"` / `value="{{ cross_q }}"` from
     # the route's echo. Losing an echo empties the box on every result page
     # while the rows stay correctly filtered, so nothing about the listing
     # looks wrong -- which is why only a byte-exact baseline saw it.
-    body = client.get("/dev/canonical?q=Corpus&cross=Zzz").get_data(as_text=True)
-
+    # The cross-artist filter moved to Advanced Grouping with its listing (AF1 §3.3).
+    body = client.get("/grouping?q=Corpus").get_data(as_text=True)
     assert 'name="q" value="Corpus"' in body
-    assert 'name="cross" id="cross-input" value="Zzz"' in body
+    cross = client.get("/advanced/grouping?cross=Zzz").get_data(as_text=True)
+    assert 'name="cross" id="cross-input" value="Zzz"' in cross
 
 
 def test_the_singletons_checkbox_stays_ticked_after_it_is_used(client, corpus):
@@ -1380,8 +1381,8 @@ def test_the_singletons_checkbox_stays_ticked_after_it_is_used(client, corpus):
     # the other half, that the control reporting the state agrees with it. A
     # page whose rows include singletons but whose box is unticked invites
     # exactly one wrong click.
-    assert "checked" not in client.get("/dev/canonical").get_data(as_text=True)
-    assert "checked" in client.get("/dev/canonical?singletons=1").get_data(as_text=True)
+    assert "checked" not in client.get("/grouping").get_data(as_text=True)
+    assert "checked" in client.get("/grouping?singletons=1").get_data(as_text=True)
 
 
 def test_a_deep_linked_group_is_rendered_already_open(client, corpus):
@@ -1391,13 +1392,13 @@ def test_a_deep_linked_group_is_rendered_already_open(client, corpus):
     # arrived at the right page and shown nothing.
     song_id = corpus["groups"]["song"]
 
-    body = client.get(f"/dev/canonical?expand={song_id}").get_data(as_text=True)
+    body = client.get(f"/grouping?expand={song_id}").get_data(as_text=True)
 
     assert f'id="song-{song_id}" open' in body
-    assert f'id="song-{song_id}" open' not in client.get("/dev/canonical").get_data(as_text=True)
+    assert f'id="song-{song_id}" open' not in client.get("/grouping").get_data(as_text=True)
 
 
-def test_the_auto_group_status_line_and_badge_come_from_the_run_record(client, corpus, conn):
+def test_the_auto_group_status_line_and_badge_come_from_the_run_record(client, corpus, conn, advanced_on):
     # source: canonical.html:78-83 and its auto_badge macro. Both values stay
     # in the route rather than moving into index_data, because
     # canonical_autogroup imports canonical_detect and reaching for them there
@@ -1412,29 +1413,29 @@ def test_the_auto_group_status_line_and_badge_come_from_the_run_record(client, c
     )
     conn.commit()
 
-    body = client.get("/dev/canonical").get_data(as_text=True)
+    body = client.get("/advanced/grouping").get_data(as_text=True)
 
     # Asserted as two fragments because the template breaks the line between
     # them; both numbers come from last_auto_run, so a missing echo takes
     # both with it.
     assert "3 groups," in body
     assert "9 tracks" in body
-    assert 'title="Created by an auto-group run"' in body
+    # The badge is on the track listing, which is the normal page (AF1 §3.3).
+    assert 'title="Created by an auto-group run"' in client.get("/grouping").get_data(as_text=True)
 
 
-def test_the_snapshot_page_offers_an_undeclared_generation(client, corpus, conn):
-    # source: snapshot.html:10 -- generation_confirm_banner(pending_generation).
-    # That value is generations.py's and is fetched in the route, deliberately
-    # not inside snapshot.index_data (snapshot.py has no dependency on
-    # generations.py and gains none). The route is therefore the only side
-    # that can be observed, and nothing was observing it.
+def test_the_home_page_offers_an_undeclared_generation(client, corpus, conn):
+    # source: advanced-mode-AF1.md §6 -- the `generation` suggestion, which
+    # replaces the banner /dev/snapshot carried. generations.py's value is
+    # fetched by suggestions.py, so the route is where it can be observed.
     builders.make_playlist(conn, "p-v2", name="v2.0.0")
     conn.commit()
 
-    body = client.get("/dev/snapshot").get_data(as_text=True)
+    body = client.get("/").get_data(as_text=True)
 
-    assert 'id="generation-confirm-form"' in body
+    assert 'data-suggestion="generation"' in body
     assert "v2.0.0" in body
+    assert 'name="return_to" value="index"' in body
 
 
 
@@ -1449,7 +1450,7 @@ def test_liked_songs_is_the_one_row_that_draws_a_heart(client, conn):
     builders.make_playlist(conn, "p-plain", name="Plain", image_url=None)
     conn.commit()
 
-    body = client.get("/dev/snapshot").get_data(as_text=True)
+    body = client.get("/playlists").get_data(as_text=True)
 
     assert body.count("bi-heart-fill") == 1
     assert body.count("bi-music-note-beamed") == 1
@@ -1458,21 +1459,21 @@ def test_liked_songs_is_the_one_row_that_draws_a_heart(client, conn):
 # -- Scrobbling (docs/specs/scrobbling-R.md) ---------------------------------
 
 
-def test_the_scrobble_page_shows_a_stored_scrobble(client, corpus, conn):
+def test_the_scrobble_page_shows_a_stored_scrobble(client, corpus, conn, advanced_on):
     # source: scrobbling-R.md §7 -- "The last 50 plays ... each linked
-    # through the entity_link macro." The catalog's dev_scrobble case only
+    # through the entity_link macro." The catalog's advanced_import case only
     # proves the page responds (P2-010); this proves a real play renders on
     # it rather than an empty state.
     builders.make_play(
         conn, track_id=corpus["tracks"][0], source="scrobble", ts=builders.days_ago(0)
     )
 
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert "Corpus Track One" in body
 
 
-def test_the_scrobble_toggle_flips_the_meta_key_in_both_directions(client, corpus, conn):
+def test_the_scrobble_toggle_flips_the_meta_key_in_both_directions(client, corpus, conn, advanced_on):
     # source: scrobbling-R.md Tests clause 14 -- "/api/scrobble/toggle flips
     # the meta key in both directions."
     resp = client.post("/api/scrobble/toggle", json={"enabled": False})
@@ -1794,12 +1795,14 @@ def test_the_generations_page_draws_each_playlists_cover(client, conn):
     assert body.count("bi-music-note-beamed") == 1
 
 
-def test_the_dev_index_and_the_gear_menu_list_every_dev_page(client, app):
-    # source: ui-framework-W.md 9 (navbar gear) -- _DEV_PAGES is the one list
-    # both /dev's list-group and the gear's hover menu render from. Emptying it
-    # blanks both and fails nothing else; here every dev endpoint's href must
-    # appear twice, once per surface.
-    body = client.get("/dev").get_data(as_text=True)
+def test_the_advanced_index_the_sidebar_and_the_gear_menu_list_every_advanced_page(
+    client, app, advanced_on
+):
+    # source: advanced-mode-AF1.md §2.3 -- _ADVANCED_PAGES is the one list the
+    # index, the sidebar and the gear's hover menu all render from. Emptying it
+    # blanks all three and fails nothing else; here every Advanced endpoint's href
+    # must appear three times, once per surface.
+    body = client.get("/advanced").get_data(as_text=True)
 
     with app.test_request_context():
         from flask import url_for
@@ -1807,12 +1810,12 @@ def test_the_dev_index_and_the_gear_menu_list_every_dev_page(client, app):
         hrefs = [
             url_for(endpoint)
             for endpoint in (
-                "dev_snapshot", "dev_canonical", "dev_artists", "dev_import",
-                "dev_roundtrip", "dev_scoring", "dev_scrobble",
+                "advanced_library", "advanced_grouping", "advanced_import",
+                "advanced_roundtrip", "advanced_scoring",
             )
         ]
     for href in hrefs:
-        assert body.count(f'href="{href}"') == 2, href
+        assert body.count(f'href="{href}"') == 3, href
     # Only the gear's menu: the account menu beside it has dropdown items of its own.
-    gear = body.split('class="nav-dev dropdown"')[1]
-    assert gear.count('class="dropdown-item') == 7
+    gear = body.split('class="nav-dev dropdown"')[1].split("</ul>")[0]
+    assert gear.count('class="dropdown-item') == 5

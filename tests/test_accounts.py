@@ -95,10 +95,10 @@ def test_every_catalog_route_refuses_a_stranger_unless_it_is_on_the_allowlist(
 def test_an_unknown_path_answers_exactly_like_a_gated_known_one(anon_client):
     # source: accounts-AB1.md §4.6 -- "any unknown path: gate -- answers exactly
     # like a gated known one", before any 404.
-    known = anon_client.get("/dev/snapshot", headers=HTML)
+    known = anon_client.get("/playlists", headers=HTML)
     unknown = anon_client.get("/no/such/page", headers=HTML)
     assert known.status_code == unknown.status_code == 303
-    assert known.headers["Location"] == "/login?next=/dev/snapshot"
+    assert known.headers["Location"] == "/login?next=/playlists"
     assert unknown.headers["Location"] == "/login?next=/no/such/page"
 
     known, unknown = anon_client.get("/api/canonical/queue"), anon_client.get("/api/no/such")
@@ -205,7 +205,7 @@ def test_signed_in_without_a_spotify_token_a_page_goes_to_spotify_and_an_api_cal
     # `spotify_app` fixture), the page goes to Spotify to connect it.
     monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
-    page = client.get("/dev/snapshot")
+    page = client.get("/playlists")
     api = client.get("/api/snapshot/status")
     job = client.post("/api/snapshot/refresh")
 
@@ -220,7 +220,7 @@ def test_with_no_spotify_app_a_page_goes_to_settings_and_an_api_call_still_gets_
     # the internal /api/* still answers 503 spotify_not_connected in both cases"
     monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
 
-    page = client.get("/dev/snapshot")
+    page = client.get("/playlists")
     api = client.get("/api/snapshot/status")
 
     assert page.status_code == 302 and page.headers["Location"].endswith("/settings")
@@ -411,7 +411,7 @@ def test_a_renewed_sign_in_cookie_is_set_for_forty_days_again(client, freezer):
 
     freezer.tick(timedelta(days=8))  # past TOUCH_GAP, and past flow's own 7 days
 
-    resp = client.get("/dev")
+    resp = client.get("/playlists")
 
     cookies = [h for h in resp.headers.getlist("Set-Cookie") if h.startswith("symr_session=")]
     assert len(cookies) == 1
@@ -450,13 +450,13 @@ def test_the_sign_in_pages_redirect_once_onto_the_canonical_host_keeping_path_an
     # non-canonical hostname redirect once to the canonical origin with path and
     # query kept". The sign-in cookie is per host, and the origin check compares
     # against the canonical origin.
-    resp = anon_client.get(f"{path}?next=/dev&x=1", base_url="http://127.0.0.1:45660")
+    resp = anon_client.get(f"{path}?next=/playlists&x=1", base_url="http://127.0.0.1:45660")
 
     assert resp.status_code == 302
     target = urlsplit(resp.headers["Location"])
     assert f"{target.scheme}://{target.netloc}" == config.SPOTIFY_CANONICAL_ORIGIN
     assert target.path == path
-    assert parse_qs(target.query) == {"next": ["/dev"], "x": ["1"], "canonical": ["1"]}
+    assert parse_qs(target.query) == {"next": ["/playlists"], "x": ["1"], "canonical": ["1"]}
 
 
 def test_a_different_port_alone_does_not_redirect(anon_client):
@@ -490,9 +490,9 @@ def test_a_gated_page_on_the_wrong_host_still_ends_at_login(anon_client):
     # source: accounts-AB1.md §4.2 -- "a gated page on a non-canonical host has no
     # cookie, goes to /login, and lands on the canonical host": the gate answers
     # (a path-only redirect), the canonical-host hook does not touch a page.
-    resp = anon_client.get("/dev", headers=HTML, base_url="http://127.0.0.1:45660")
+    resp = anon_client.get("/playlists", headers=HTML, base_url="http://127.0.0.1:45660")
 
-    assert resp.status_code == 303 and resp.headers["Location"] == "/login?next=/dev"
+    assert resp.status_code == 303 and resp.headers["Location"] == "/login?next=/playlists"
 
 
 # -- The auth pages' headers (§3.3) ---------------------------------------------------------
@@ -522,7 +522,7 @@ def test_the_auth_pages_and_the_site_render_the_same_theme_script(anon_client, c
     # source: accounts-AB1.md §3.3 -- "the same no-flash inline <head> script as
     # templates/base.html (one source, both templates render it)"
     auth_page = anon_client.get("/login").get_data(as_text=True)
-    site_page = client.get("/dev").get_data(as_text=True)
+    site_page = client.get("/playlists").get_data(as_text=True)
 
     assert _inline_script(auth_page) == _inline_script(site_page)
 
@@ -537,7 +537,7 @@ def test_the_auth_pages_carry_no_site_navbar(anon_client):
 def test_the_site_pages_get_the_app_wide_pair_and_no_csp(client):
     # source: accounts-AB1.md §3.3 -- "The site's own pages keep no CSP (unchanged);
     # they gain nosniff and Referrer-Policy: same-origin"
-    resp = client.get("/dev")
+    resp = client.get("/playlists")
 
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
     assert resp.headers["Referrer-Policy"] == "same-origin"
@@ -557,7 +557,7 @@ def test_the_account_menu_signs_out_the_current_sign_in(client, conn):
     ids = [r[0] for r in auth_db.execute("SELECT id FROM auth_sign_ins")]
     auth_db.close()
     assert len(ids) == 1
-    page = client.get("/dev").get_data(as_text=True)
+    page = client.get("/playlists").get_data(as_text=True)
 
     assert 'href="/account"' in page
     form = f'action="/account/sign-ins/{ids[0]}/revoke"'
@@ -566,8 +566,8 @@ def test_the_account_menu_signs_out_the_current_sign_in(client, conn):
     out = client.post(f"/account/sign-ins/{ids[0]}/revoke")
     assert out.status_code == 303 and out.headers["Location"].startswith("/login")
 
-    after = client.get("/dev", headers=HTML)
-    assert after.status_code == 303 and after.headers["Location"] == "/login?next=/dev"
+    after = client.get("/playlists", headers=HTML)
+    assert after.status_code == 303 and after.headers["Location"] == "/login?next=/playlists"
 
 
 def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
@@ -580,7 +580,7 @@ def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
     secret = open(config.DEV_LOGIN_FILE).read().strip()
     assert dev.post("/dev-login", data={"secret": secret}).status_code == 200
 
-    page = dev.get("/dev").get_data(as_text=True)
+    page = dev.get("/playlists").get_data(as_text=True)
 
     assert '<a class="nav-icon" href="/dev-login" title="Dev sign-in">dev</a>' in page
     assert 'href="/account"' not in page

@@ -608,7 +608,7 @@ def _make_candidate_group(base, track_ids, tracks, reviewed, cross_artist):
 
 def _order(groups):
     """The one ordering key for every candidate-group listing -- main queue,
-    cross-artist buckets, and the /dev/canonical listings both read
+    cross-artist buckets, and the /grouping listings both read
     (docs/specs/scoring-H.md §11.1: `impact` retired in favour of score)."""
     return sorted(groups, key=lambda g: (-g["score"], -len(g["track_ids"]), g["base"]))
 
@@ -653,7 +653,7 @@ def filter_groups(groups, query):
 
     Matched with SQL LIKE's `%` wildcard rather than a plain substring so this
     filter behaves like the LIKE-backed Groups filter beside it on
-    `/dev/canonical` -- in particular, searching `%` lists everything, which is
+    `/grouping` -- in particular, searching `%` lists everything, which is
     how you get past that listing's unfiltered cap."""
     if not query:
         return groups
@@ -669,7 +669,7 @@ def filter_groups(groups, query):
 
 
 def canonical_page_groups(conn):
-    """The three results `/dev/canonical`'s cross-artist pane needs -- the
+    """The three results `/advanced/grouping`'s cross-artist pane needs -- the
     unreviewed main queue, the unreviewed cross-artist bucket count, and every
     candidate for the listing -- derived from a single _build_all_groups()
     instead of the three separate rebuilds calling them one at a time would
@@ -681,7 +681,7 @@ def canonical_page_groups(conn):
     return unreviewed_main, unreviewed_cross, all_groups
 
 
-# -- The /dev/canonical page (P3_refactor.md §4.1.1) --------------------
+# -- The /grouping page (P3_refactor.md §4.1.1) --------------------
 #
 # Here rather than in canonical.py, which would need canonical -> scoring
 # and so invert the direction CLAUDE.md documents. This module already
@@ -689,9 +689,28 @@ def canonical_page_groups(conn):
 # above (canonical_page_groups, filter_groups, pending_song_ids).
 
 
+def stats_data(conn):
+    """The grouping stats: track and per-tier group counts, how many pairs are
+    reviewed and when last, and how many groups await a tier review. What
+    `/advanced/grouping` renders of this; `index_data` carries the same keys.
+    Cheap SQL only -- detection is deliberately not here."""
+    reviewed_row = conn.execute(
+        "SELECT COUNT(*) AS c, MAX(decided_at) AS latest FROM reviewed_pair"
+    ).fetchone()
+    return {
+        "total_tracks": conn.execute("SELECT COUNT(*) FROM track").fetchone()[0],
+        "tier_counts": canonical.tier_counts(conn),
+        "reviewed_count": reviewed_row["c"],
+        "reviewed_latest": reviewed_row["latest"],
+        "pending_tier_count": len(pending_song_ids(conn)),
+    }
+
+
 def index_data(conn, q, show_singletons, search_q, expand_song_id, cap):
-    """Everything /dev/canonical renders except its two autogroup-status
-    values, as the template's kwargs.
+    """Everything `/grouping`'s track listing renders, plus the stats keys
+    (`stats_data`), as the template's kwargs. (Called /grouping's before
+    advanced-mode-AF1.md split the page; the stats now render on
+    /advanced/grouping, and this still returns them.)
 
     The route owns parsing all five inputs off the query string, echoes
     them back to the template itself, and keeps `last_auto_run` /
@@ -704,10 +723,6 @@ def index_data(conn, q, show_singletons, search_q, expand_song_id, cap):
     Detection is deliberately absent -- it cost ~350ms of this page's
     ~500ms and feeds only the cross-artist pane and the two unreviewed
     counts, so /api/canonical/cross/listing serves both after paint."""
-    reviewed_row = conn.execute(
-        "SELECT COUNT(*) AS c, MAX(decided_at) AS latest FROM reviewed_pair"
-    ).fetchone()
-
     all_song_groups = canonical.song_group_rows(
         conn, query=q, include_singletons=show_singletons
     )
@@ -761,15 +776,11 @@ def index_data(conn, q, show_singletons, search_q, expand_song_id, cap):
     credit_track_ids.update(t["track_id"] for t in search_results)
 
     return {
-        "total_tracks": conn.execute("SELECT COUNT(*) FROM track").fetchone()[0],
-        "tier_counts": canonical.tier_counts(conn),
-        "reviewed_count": reviewed_row["c"],
-        "reviewed_latest": reviewed_row["latest"],
+        **stats_data(conn),
         "groups": groups,
         "group_total": len(all_song_groups),
         "trees": trees,
         "search_results": search_results,
-        "pending_tier_count": len(pending_song_ids(conn)),
         "artist_credits": canonical.artist_credits_for_tracks(conn, list(credit_track_ids)),
     }
 
@@ -934,7 +945,7 @@ def pending_song_ids(conn):
     `track_group` wholesale and can detach an assigned newcomer, and a manual
     ungroup in the viewer does the same. This filter is the *only* one:
     pending_tier_items() serves exactly what this returns, so the count on
-    /dev/canonical and the queue behind it can never disagree.
+    /grouping and the queue behind it can never disagree.
 
     The pending row itself is deliberately left in place rather than deleted.
     It still records that the track owes a tier pass, so if a later merge puts
@@ -953,7 +964,7 @@ def pending_song_ids(conn):
 
 def pending_tier_items(conn):
     """Each pending song group's *current* members, for
-    /dev/canonical/review?queue=pending.
+    /advanced/grouping/review?queue=pending.
 
     A full candidate group, **not** ad_hoc_group: the whole point of the
     pending queue is to assign the finer tiers, so the prefill has to run and
@@ -1098,7 +1109,7 @@ def ad_hoc_group(conn, track_ids):
         current = canonical.groups_for_track(conn, tid)
         if current is None:
             # No track_group row yet. ensure_track_groups() runs ahead of every
-            # /dev/canonical* request so this shouldn't happen -- but fall back
+            # /grouping* request so this shouldn't happen -- but fall back
             # to labels unique to this track rather than one shared sentinel,
             # which would silently merge every ungrouped track in the item.
             labels[tid] = {tier: f"ungrouped:{tid}:{tier}" for tier in canonical.TIER_ORDER}

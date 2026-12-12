@@ -112,7 +112,27 @@ def _start(action, folder, original_name):
     # One job slot for the whole app -- an import, a snapshot pull and a
     # round-trip are mutually exclusive, and jobs.try_start settles that
     # with a single atomic check-and-set.
-    return jobs.try_start("history_import", _run_import, action, folder, original_name)
+    return jobs.try_start(
+        "history_import", _run_import, action, folder, original_name, after=_after_import
+    )
+
+
+def _after_import(succeeded):
+    """Once the slot is free, a successful import asks for the automatic round-trip
+    (docs/specs/advanced-mode-AF1.md §7, the owner's call): the plays it added are
+    what the round-trip resolves. roundtrip decides whether it may -- including that
+    this is the process serve.py runs -- and this only offers. Imported here, as
+    jobs.py does for its own late edge, so this module gains no static dependency on
+    the one that writes to Spotify."""
+    if not succeeded:
+        return
+    import roundtrip
+
+    conn = db.connect(api_log.current_account())
+    try:
+        roundtrip.maybe_auto_start(conn, after_import=True)
+    finally:
+        conn.close()
 
 
 def _reset_status(action):
@@ -161,6 +181,7 @@ def _run_import(action, folder, original_name):
         _finish(conn, import_id, counts, None)
         scoring.recompute(conn)
         _status.set(phase="done", current_file=None, finished_at=jobs.now_iso())
+        return True
     except Exception as e:
         # Partial imports are kept: the committed chunks stay, only the
         # in-flight one is discarded. A re-import fills the rest -- the row
@@ -170,6 +191,7 @@ def _run_import(action, folder, original_name):
             _finish(conn, import_id, counts, str(e))
             scoring.recompute(conn)
         _status.set(phase="error", error=str(e), finished_at=jobs.now_iso())
+        return False
     finally:
         conn.close()
 

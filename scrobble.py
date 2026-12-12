@@ -174,7 +174,7 @@ def poll(conn):
     A plain try/except, not jobs.call -- a single request doesn't justify a
     JobStatus (§4.5). Every path that doesn't reach a real request (paused,
     backing off) returns before writing anything: those aren't polls, they
-    never asked Spotify anything, so there's nothing for /dev/scrobble's
+    never asked Spotify anything, so there's nothing for /advanced/import (scrobble)'s
     liveness signal to say about them beyond what scrobble_enabled and
     scrobble_backoff_until already show directly.
     """
@@ -403,11 +403,11 @@ def _ingest(conn, started_at, items):
     return rows_inserted
 
 
-# -- /dev/scrobble -----------------------------------------------------------
+# -- /advanced/import (scrobble) -----------------------------------------------------------
 
 
 def index_data(conn):
-    """/dev/scrobble's whole read path (P3_refactor.md's rule for a dev
+    """/advanced/import (scrobble)'s whole read path (P3_refactor.md's rule for a dev
     page), returning exactly the template's kwargs."""
     last_poll = _last_poll_row(conn)
     return {

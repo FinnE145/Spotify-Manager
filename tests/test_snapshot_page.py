@@ -151,8 +151,7 @@ def _slot_recorder(monkeypatch):
 
 
 def test_the_pull_route_starts_a_forced_full_pull_and_says_it_started(
-    client, monkeypatch
-):
+    client, monkeypatch, advanced_on):
     # source: S_sweep.md §3 -- `true` at app.py:772. The mutant answers
     # {"started": false} from a route that did start the job, so the page
     # reports a failure that did not happen. The dispatch half is the level
@@ -184,8 +183,7 @@ def test_the_refresh_route_starts_an_unforced_pull_and_says_it_started(
 
 
 def test_the_backfill_route_starts_the_backfill_and_says_it_started(
-    client, monkeypatch
-):
+    client, monkeypatch, advanced_on):
     # source: S_sweep.md §3 -- `true` at app.py:788, same mutant again. The
     # third entry point is the one with a different target entirely
     # (_run_backfill, no argument), so it is asserted by name rather than
@@ -205,7 +203,7 @@ def _excluded_flags(conn):
     )
 
 
-def test_the_exclude_route_toggles_exactly_the_playlists_it_was_given(client, conn):
+def test_the_exclude_route_toggles_exactly_the_playlists_it_was_given(client, conn, advanced_on):
     """Both directions, and a bystander playlist that must not move.
 
     The route is the only way the exclude checkbox reaches `set_excluded`, and
@@ -235,7 +233,7 @@ def test_the_exclude_route_toggles_exactly_the_playlists_it_was_given(client, co
     assert _excluded_flags(conn) == {"p-bystander": 0, "p-target": 0}
 
 
-def test_the_exclude_route_confirms_the_write_with_ok_true(client, conn):
+def test_the_exclude_route_confirms_the_write_with_ok_true(client, conn, advanced_on):
     """The body the checkbox handler gets back on success.
 
     `snapshot.js` reverts the checkbox from `.catch()` only, so a mutated

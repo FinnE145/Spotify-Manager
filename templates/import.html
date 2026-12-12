@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import advanced_link %}
+
+{% block title %}Symr | Data Import{% endblock %}
+
+{% block content %}
+<main class="page">
+  <div class="heading-row">
+    <h1>Data Import</h1>
+    {% if advanced_on %}
+    <span class="d-flex gap-3">
+      {{ advanced_link('advanced_import', 'Data Import') }}
+      {{ advanced_link('advanced_roundtrip', 'Round-trip') }}
+    </span>
+    {% endif %}
+  </div>
+
+  <form id="upload-form" class="mb-0">
+    <div class="input-group input-group-sm">
+      <input type="file" class="form-control" id="history-file" name="file" accept=".zip,application/zip">
+      <button id="upload-btn" type="submit" class="btn btn-primary">Upload &amp; import</button>
+    </div>
+  </form>
+
+  <p id="snapshot-busy-note" class="meta" hidden></p>
+  <div id="import-progress" class="progress" hidden>
+    <div id="import-progress-fill" class="progress-bar"></div>
+  </div>
+  <p id="import-progress-label" class="meta" hidden></p>
+  <p id="import-error" class="error" hidden></p>
+
+  <p>
+    <span data-field="known_uris">{{ "{:,}".format(coverage.known_uris) }}</span> played tracks known to Symr
+    &middot; <span data-field="in_library_uris">{{ "{:,}".format(coverage.in_library_uris) }}</span> in your library
+  </p>
+
+  {# The round-trip's whole presence here (advanced-mode-AF1.md §3.4). #}
+  <p id="roundtrip-line">
+    {{ "{:,}".format(remaining_uris) }} track{{ "" if remaining_uris == 1 else "s" }} waiting to be looked up on Spotify
+    {%- if not loader_set and remaining_uris %}
+    &middot; <a href="{{ url_for('settings') }}#round-trip">Set a round-trip playlist</a>
+    {%- endif %}
+  </p>
+</main>
+<script src="{{ url_for('static', filename='js/history_import.js') }}"></script>
+{% endblock %}

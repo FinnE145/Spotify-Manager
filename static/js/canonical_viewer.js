@@ -47,7 +47,7 @@
   if (groupBtn) {
     groupBtn.addEventListener("click", () => {
       if (selection.size < 2) return;
-      window.location.href = "/dev/canonical/review?tracks=" + encodeURIComponent([...selection].join(","));
+      window.location.href = "/grouping/review?tracks=" + encodeURIComponent([...selection].join(","));
     });
   }
 

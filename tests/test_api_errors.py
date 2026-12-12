@@ -22,7 +22,7 @@ def test_generic_abort_has_exactly_error_and_detail_keys(client, fake_spotify):
     assert set(resp.get_json().keys()) == {"error", "detail"}
 
 
-def test_uncaught_exception_has_exactly_error_and_detail_keys(client, fake_spotify, monkeypatch):
+def test_uncaught_exception_has_exactly_error_and_detail_keys(client, fake_spotify, monkeypatch, advanced_on):
     # source: same clause -- the generic Exception handler path (not an
     # abort()), which render_error's HTML-vs-JSON branch also covers.
     import canonical_detect
@@ -38,7 +38,7 @@ def test_uncaught_exception_has_exactly_error_and_detail_keys(client, fake_spoti
     assert set(resp.get_json().keys()) == {"error", "detail"}
 
 
-def test_hand_written_already_running_has_exactly_error_and_detail_keys(client, fake_spotify):
+def test_hand_written_already_running_has_exactly_error_and_detail_keys(client, fake_spotify, advanced_on):
     # source: P1-014's Test field -- "the hand-written precondition checks"
     # -- already_running is one of api_error's own hand-picked slugs
     # (app.py's pull_snapshot et al.).

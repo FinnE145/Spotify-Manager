@@ -1028,8 +1028,7 @@ def test_a_run_with_no_client_is_an_error_not_a_crash(conn, monkeypatch):
 
 
 def test_the_start_route_runs_the_main_pass_over_the_work_list(
-    client, conn, loader, run_jobs_inline
-):
+    client, conn, loader, run_jobs_inline, advanced_on):
     """`/api/roundtrip/start` -- the `reconcile_only=False` decorator.
 
     The discriminating assertion is that the queued uri reached the loader
@@ -1054,7 +1053,7 @@ def test_the_start_route_runs_the_main_pass_over_the_work_list(
     ).fetchone() is not None
 
 
-def test_the_reconcile_route_skips_the_main_pass(client, conn, loader, run_jobs_inline):
+def test_the_reconcile_route_skips_the_main_pass(client, conn, loader, run_jobs_inline, advanced_on):
     """`/api/roundtrip/reconcile` -- the second decorator on the same view,
     and the only thing that separates the two is the `reconcile_only` default.
 
@@ -1169,7 +1168,7 @@ def test_the_alias_route_refuses_a_half_formed_entry_before_the_module_sees_it(
     assert alias_target(conn, uri("x")) is None
 
 
-def test_the_clear_failures_route_reopens_every_failed_uri(client, conn):
+def test_the_clear_failures_route_reopens_every_failed_uri(client, conn, advanced_on):
     """[Clear] beside the failed-uri table. The point is not that rows
     disappear but that the uris come *back into the work list* -- clearing
     only ever re-opens work, which is why it needs no confirm step.
@@ -1197,7 +1196,7 @@ def test_the_clear_failures_route_reopens_every_failed_uri(client, conn):
     }
 
 
-def test_clearing_one_wanted_source_leaves_the_other_source_intact(client, conn):
+def test_clearing_one_wanted_source_leaves_the_other_source_intact(client, conn, advanced_on):
     """The queue box's two [Clear] buttons, and the reason this test asserts
     on *which* rows survive rather than how many.
 
@@ -1231,7 +1230,7 @@ def test_clearing_one_wanted_source_leaves_the_other_source_intact(client, conn)
     assert (counts["album_page_uris"], counts["album_backfill_uris"]) == (0, 1)
 
 
-def test_the_mute_route_drops_the_listening_arm_and_unmutes_it_again(client, conn):
+def test_the_mute_route_drops_the_listening_arm_and_unmutes_it_again(client, conn, advanced_on):
     """The listening row's [Clear] and [Re-add]. One endpoint serves both, and
     what it stores is derived from the request body -- so a route that ignored
     `muted` and always stored "1" would answer both calls identically.
@@ -1265,7 +1264,7 @@ def test_the_mute_route_drops_the_listening_arm_and_unmutes_it_again(client, con
     assert roundtrip.counts(conn)["listening_muted"] is False
 
 
-def test_the_isrc_clear_route_closes_its_own_queue_row_and_no_other(client, conn):
+def test_the_isrc_clear_route_closes_its_own_queue_row_and_no_other(client, conn, advanced_on):
     """The fourth queue row's [Clear]. It settles rather than deletes, so the
     observable outcome is that *that row's* count goes to zero -- the other
     arms of the partition are untouched, and a track that has an ISRC was

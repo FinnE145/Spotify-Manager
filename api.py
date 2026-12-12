@@ -440,9 +440,13 @@ def _make_list_view(type_):
         ))
 
     view.__name__ = f"list_{plural}"
-    extra = "" if type_ == "playlist" else (
-        ", `memberships` (live membership rows across its tracks), `generations` (how many "
-        "generations it was present in) and `tenure` (its longest consecutive run of them)")
+    if type_ == "playlist":
+        extra = (". `sort=-last_changed` puts the most recently changed playlist first (the "
+                 "summary's `last_changed_at`); one that has never changed sorts as the oldest")
+    else:
+        extra = (
+            ", `memberships` (live membership rows across its tracks), `generations` (how many "
+            "generations it was present in) and `tenure` (its longest consecutive run of them)")
     if type_ in resources.CONTEXTED:
         extra += (". `context_plays` is the plays shape plus `last_played_at`, counting only plays "
                   "*played from* it (`sort=context_plays` / `last_played`; an entity never played "

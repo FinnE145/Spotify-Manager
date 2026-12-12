@@ -484,7 +484,7 @@ def test_dev_snapshot_says_when_the_next_automatic_refresh_is(client, conn, star
     elif setup == "off":
         _connect(conn, last_refresh_ago=timedelta(hours=1), interval="off")
         _pass()
-    page = client.get("/dev/snapshot").get_data(as_text=True)
+    page = client.get("/playlists").get_data(as_text=True)
     line = page.split("Next automatic refresh:")[1].split("</p>")[0]
     assert " ".join(line.split()).startswith(expected)
     assert "Last automatic refresh failed" not in line
@@ -496,7 +496,7 @@ def test_dev_snapshot_shows_the_next_time_and_a_standing_failure(client, conn, s
     snapshot.record_auto_failure(conn, "Spotify answered 403")
     conn.commit()
     _pass()
-    page = client.get("/dev/snapshot").get_data(as_text=True)
+    page = client.get("/playlists").get_data(as_text=True)
     line = page.split("Next automatic refresh:")[1].split("</p>")[0]
     assert f'data-datetime="{_iso(FROZEN_NOW + timedelta(hours=11))}"' in line
     assert "Last automatic refresh failed: Spotify answered 403" in line

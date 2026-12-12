@@ -60,7 +60,7 @@ def _without_origin(client):
 # -- Origin, when present, must equal the configured origin exactly --------------
 
 
-def test_the_configured_origin_passes_and_the_handler_runs(client, starts):
+def test_the_configured_origin_passes_and_the_handler_runs(client, starts, advanced_on):
     # source: accounts-AB1.md §4.4 -- "Origin, when present, must equal the
     # configured origin exactly". The handler must actually run.
     resp = client.post(ROUNDTRIP_START, headers={"Origin": ORIGIN})
@@ -118,7 +118,7 @@ def test_a_foreign_origin_is_refused_whatever_sec_fetch_site_says(client, starts
 # -- With no Origin, only Sec-Fetch-Site: same-origin passes ----------------------
 
 
-def test_same_origin_fetch_metadata_passes_without_an_origin(client, starts):
+def test_same_origin_fetch_metadata_passes_without_an_origin(client, starts, advanced_on):
     # source: accounts-AB1.md §4.4 / Tests -- "same-origin passes"
     resp = _without_origin(client).post(ROUNDTRIP_START, headers={"Sec-Fetch-Site": "same-origin"})
 
@@ -188,7 +188,7 @@ def test_a_same_origin_form_post_still_confirms(client, confirms):
 # -- What is not checked, and who is ----------------------------------------------
 
 
-def test_cross_site_reads_pass(client, starts):
+def test_cross_site_reads_pass(client, starts, advanced_on):
     # source: accounts-AB1.md §4.4 -- GET, HEAD and OPTIONS are never refused.
     # An implementation checking every method refuses these.
     got = client.get("/api/roundtrip/status", headers={"Sec-Fetch-Site": "cross-site"})

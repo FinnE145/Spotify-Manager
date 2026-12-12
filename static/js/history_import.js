@@ -1,10 +1,12 @@
 (() => {
+  // Two pages run this: Data Import (an upload form, no Re-import) and its Advanced
+  // page (Re-import, no form). Whichever controls are present are the ones driven.
   const uploadForm = document.getElementById("upload-form");
-  if (!uploadForm) return;
+  const reimportBtn = document.getElementById("reimport-btn");
+  if (!uploadForm && !reimportBtn) return;
 
   const fileInput = document.getElementById("history-file");
   const uploadBtn = document.getElementById("upload-btn");
-  const reimportBtn = document.getElementById("reimport-btn");
   const busyNote = document.getElementById("snapshot-busy-note");
   const errorEl = document.getElementById("import-error");
   const progressEl = document.getElementById("import-progress");
@@ -28,7 +30,7 @@
   // Tracked separately from `running` so the re-import button isn't enabled
   // before anything has been uploaded, and a snapshot pull greys both
   // buttons out rather than letting a ~66 MB upload end in a 409.
-  let hasUpload = !reimportBtn.disabled;
+  let hasUpload = reimportBtn ? !reimportBtn.disabled : false;
   let blockingJob = null;
   // Whether this page has actually watched a run, so a finished_at left over
   // from an earlier import doesn't announce itself on a fresh page load.
@@ -65,9 +67,9 @@
 
   function setRunning(running) {
     const blocked = running || Boolean(blockingJob);
-    fileInput.disabled = blocked;
-    uploadBtn.disabled = blocked;
-    reimportBtn.disabled = blocked || !hasUpload;
+    if (fileInput) fileInput.disabled = blocked;
+    if (uploadBtn) uploadBtn.disabled = blocked;
+    if (reimportBtn) reimportBtn.disabled = blocked || !hasUpload;
     busyNote.hidden = !blockingJob;
     if (blockingJob) {
       busyNote.textContent = `${JOB_NAMES[blockingJob] || blockingJob} is running. Imports wait for it.`;
@@ -162,7 +164,7 @@
     setRunning(false);
   }
 
-  uploadForm.addEventListener("submit", (e) => {
+  if (uploadForm) uploadForm.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!fileInput.files.length) {
       errorEl.hidden = false;
@@ -184,7 +186,7 @@
       .catch(failed);
   });
 
-  reimportBtn.addEventListener("click", () => {
+  if (reimportBtn) reimportBtn.addEventListener("click", () => {
     errorEl.hidden = true;
     api("/api/history/reimport", { method: "POST" }).then(started).catch(failed);
   });

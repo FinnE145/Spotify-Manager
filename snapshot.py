@@ -108,7 +108,7 @@ def backfill_pending(conn):
 
 
 def index_data(conn):
-    """Everything /dev/snapshot renders, as the template's kwargs
+    """Everything /advanced/library renders, as the template's kwargs
     (docs/codebase-health/P3_refactor.md §4.1).
 
     The page's pending-generation prompt stays in the route: it belongs to

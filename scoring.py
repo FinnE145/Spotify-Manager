@@ -41,7 +41,7 @@ import jobs
 # one of them invalidates every row already in the `score` table, because two
 # rows would then reflect two different algorithms. After editing a value,
 # call recompute() immediately (or use the "Recompute scores" button on
-# /dev/scoring) -- if you forget, the §9.3 read-time backstop will eventually
+# /advanced/scoring) -- if you forget, the §9.3 read-time backstop will eventually
 # catch the drift and recompute on its own, but only after paying its
 # fingerprint check on some later request.
 # ============================================================================
@@ -578,7 +578,7 @@ def recompute(conn):
     Called explicitly at the end of every job/write path that touches a
     scoring input, and as a catch-all by the read-time backstop
     (ensure_fresh()) below for any path that isn't. Records its own outcome
-    for /dev/scoring via recompute_status() either way -- a failure is
+    for /advanced/scoring via recompute_status() either way -- a failure is
     re-raised afterward, so the status is an extra receipt, never the only
     place the error surfaces.
 
@@ -647,7 +647,7 @@ def recompute(conn):
 
 def tier_counts(conn):
     """{tier: count} of materialized scores, for each of the four stored
-    tiers (§9.1) -- what /dev/scoring shows."""
+    tiers (§9.1) -- what /advanced/scoring shows."""
     counts = {
         row["tier"]: row["c"]
         for row in conn.execute("SELECT tier, COUNT(*) AS c FROM score GROUP BY tier")
@@ -660,7 +660,7 @@ def recompute_status(account_id=None):
     process -- purely in-memory, like jobs.JobStatus, so it reads as "no run yet"
     right after a restart. That's brief in practice: the §9.3 backstop recomputes
     on the very first request after any restart, so by the time anyone loads
-    /dev/scoring there has almost always already been one.
+    /advanced/scoring there has almost always already been one.
 
     With no account at all (a sign-in page rendering the shared base template) it
     reads as "no run yet" too, rather than raising."""
@@ -1074,7 +1074,7 @@ def artist_group_score(conn, artist_ids):
     """{"all_time": display, "recent": display} for the UNION of one or more
     artists' credited versions, scored as one collection. A single artist_id
     is the ordinary per-artist score; several score a *group* of artists --
-    e.g. a candidate duplicate-artist pair on /dev/artists, where "the
+    e.g. a candidate duplicate-artist pair on /grouping, where "the
     pair's score" is the score of everything either credits, not a
     comparison of two separately-computed numbers, so the group is scored
     on its best ARTIST_BEST_K versions like any one artist."""

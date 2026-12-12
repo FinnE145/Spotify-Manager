@@ -855,7 +855,7 @@ def test_playlist_album_and_artist_pages_show_played_from_here(client, conn):
     assert "Never played from here" in client.get("/playlist/pl-z").get_data(as_text=True)
 
 
-def test_dev_scrobble_has_a_context_column_that_links_or_dashes(client, conn):
+def test_dev_scrobble_has_a_context_column_that_links_or_dashes(client, conn, advanced_on):
     # source: play-context-AC.md §5.2 -- the Context column, `—` when none.
     make_playlist(conn, "pl-k", "Known List")
     make_track(conn, "t1", "Song One")
@@ -863,14 +863,14 @@ def test_dev_scrobble_has_a_context_column_that_links_or_dashes(client, conn):
     ctx_play(conn, "t1", "spotify:playlist:pl-k", days_ago(1))
     make_play(conn, "t2", ts=days_ago(2), source="scrobble")
 
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert "<th>Context</th>" in body
     assert 'href="/playlist/pl-k"' in body
     assert '<span class="muted">—</span>' in body
 
 
-def test_the_import_history_shows_how_many_contexts_were_carried(client, conn):
+def test_the_import_history_shows_how_many_contexts_were_carried(client, conn, advanced_on):
     # source: play-context-AC.md §3 / §5.2 -- `/dev/import`'s run history.
     conn.execute(
         "INSERT INTO play_import (kind, folder, files_parsed, rows_read, rows_inserted, "
@@ -878,7 +878,7 @@ def test_the_import_history_shows_how_many_contexts_were_carried(client, conn):
     )
     conn.commit()
 
-    body = client.get("/dev/import").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert "Contexts carried" in body and "Contexts unmatched" in body
     assert "<td>7</td>" in body and "<td>3</td>" in body

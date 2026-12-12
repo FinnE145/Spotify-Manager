@@ -138,7 +138,7 @@ def test_a_sent_security_email_says_nothing_about_mail(client):
     assert "security email" not in page
 
 
-@pytest.mark.parametrize("path", ["/spotify/login", "/dev/snapshot"])
+@pytest.mark.parametrize("path", ["/spotify/login", "/playlists"])
 def test_a_page_needing_an_app_sends_you_to_settings_saying_why(client, monkeypatch, path):
     # source: everyone-settings-AE2.md §4.1 -- "including the two problem="no_app" redirects
     # (require_spotify and /spotify/login)"

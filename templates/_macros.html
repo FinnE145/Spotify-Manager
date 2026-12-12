@@ -20,10 +20,10 @@
 <a href="https://open.spotify.com/track/{{ track_id }}" target="_blank" rel="noreferrer">{{ text or track_id }}</a>
 {%- endmacro %}
 
-{# The new-generation confirm line shared by /dev/snapshot and
-   /generations (docs/specs/generations-B.md). return_to is a closed set
-   ("dev_snapshot" or "generations_page") that the confirm route maps back to
-   a real endpoint -- never a raw path trusted from form data. #}
+{# The new-generation confirm line on /generations (docs/specs/generations-B.md);
+   the home page's suggestion posts the same form. return_to is a closed set
+   ("index" or "generations_page") that the confirm route maps back to a real
+   endpoint -- never a raw path trusted from form data. #}
 {% macro generation_confirm_banner(pending, return_to) -%}
 {%- if pending %}
 <div class="generation-confirm">
@@ -71,7 +71,7 @@
 {# A play context (play_context.describe's shape) as a link: into Symr when Symr
    has the entity, out to Spotify when it doesn't, plain text when there is
    nothing to open at all (an unrecognised uri). Shared by the track page's
-   `Played from` table and /dev/scrobble's Context column so the two can't
+   `Played from` table, the Plays page and Data Import's plays table so the two can't
    drift. #}
 {% macro context_link(c) -%}
 {%- if c.known %}{{ entity_link(c.entity_type, c.entity_id, c.name) }}
@@ -122,7 +122,7 @@
    two ways in two templates is exactly the drift entity_link exists to prevent. #}
 
 {% macro edit_link(track_ids) -%}
-<a class="edit-link" href="{{ url_for('canonical_review', tracks=track_ids|join(',')) }}">Edit in queue <i class="bi bi-arrow-right"></i></a>
+<a class="edit-link" href="{{ url_for('grouping_review', tracks=track_ids|join(',')) }}">Edit in queue <i class="bi bi-arrow-right"></i></a>
 {%- endmacro %}
 
 {% macro explicit_badge(explicit) -%}
@@ -176,7 +176,7 @@
 {%- if not live_count %}<span class="badge muted" title="No live playlist membership">not in library</span>{% endif -%}
 {%- endmacro %}
 
-{# Both /dev/canonical listings are capped on an unfiltered load (see app.py's
+{# Both /grouping listings are capped on an unfiltered load (see app.py's
    _LISTING_CAP); this is how you find out you're not looking at all of it. #}
 {% macro listing_cap_note(shown, total) -%}
 {%- if shown < total %}
@@ -256,4 +256,16 @@
     {% endfor %}
   </ol>
 </nav>
+{%- endmacro %}
+
+{# The small link between a normal page and its Advanced counterpart, and back
+   (advanced-mode-AF1.md §2.4). The caller wraps it in `{% if advanced_on %}`: a
+   macro imported without context cannot see the switch, and an Advanced link on
+   a page that cannot open it would be a dead end. #}
+{% macro advanced_link(endpoint, label) -%}
+<a class="advanced-link" href="{{ url_for(endpoint) }}"><i class="bi bi-sliders"></i> {{ label }}</a>
+{%- endmacro %}
+
+{% macro back_link(endpoint, label, anchor='') -%}
+<a class="advanced-link" href="{{ url_for(endpoint) }}{{ anchor }}"><i class="bi bi-arrow-left"></i> {{ label }}</a>
 {%- endmacro %}

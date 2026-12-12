@@ -1,13 +1,14 @@
-{% extends "base.html" %}
-{% from "_macros.html" import datetime_span, generation_confirm_banner, entity_link, cover_cell %}
+{% extends "advanced_base.html" %}
+{% from "_macros.html" import datetime_span, entity_link, cover_cell, back_link %}
 
-{% block title %}Symr | Snapshot{% endblock %}
+{% block title %}Symr | Library pulls{% endblock %}
 
-{% block content %}
+{% block advanced_content %}
 <main class="page">
-  <h1>Snapshot</h1>
-
-  {{ generation_confirm_banner(pending_generation, "dev_snapshot") }}
+  <div class="heading-row">
+    <h1>Library pulls</h1>
+    {{ back_link('playlists_page', 'Playlists') }}
+  </div>
 
   {# Status and Controls carry no panel and no heading (ui-framework-W.md §9.3):
      the status *is* the top of the page, and a row of buttons announces itself. #}
@@ -64,6 +65,37 @@
   <p id="snapshot-error" class="error" hidden></p>
 
   <section>
+    <h2>Excluded playlists</h2>
+    {# Both go through POST /api/snapshot/exclude, as the playlist page's toggle does. #}
+    {% if excluded_playlists %}
+    <ul class="list-group mb-3" id="excluded-list">
+      {% for p in excluded_playlists %}
+      <li class="list-group-item d-flex align-items-center gap-2" data-playlist-id="{{ p.playlist_id }}">
+        <span class="flex-grow-1">{{ entity_link('playlist', p.playlist_id, p.name) }}</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-exclude-set="0"
+                data-playlist-id="{{ p.playlist_id }}">Remove</button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No playlists are excluded.</p>
+    {% endif %}
+    {% if addable_playlists %}
+    <div class="input-group input-group-sm w-auto">
+      <select id="exclude-add-select" class="form-select" aria-label="Playlist to exclude">
+        {% for p in addable_playlists %}
+        <option value="{{ p.playlist_id }}">{{ p.name }}</option>
+        {% endfor %}
+      </select>
+      <button id="exclude-add-btn" type="button" class="btn btn-outline-secondary">Add</button>
+    </div>
+    {% endif %}
+    <p id="exclude-error" class="error" hidden></p>
+  </section>
+
+  <hr>
+
+  <section>
     {# Collapsed by default: 154 rows made this the whole page. A collapse rather
        than an inner scroll region, which traps the wheel on the way down the
        page (ui-framework-W.md §9.3). #}
@@ -85,10 +117,8 @@
           <tr>
             <th></th>
             <th>Name</th>
-            <th>Owner</th>
-            <th>Tracks</th>
-            <th>Last changed</th>
-            <th>Captured</th>
+            <th>Last pulled</th>
+            <th>Stale</th>
             <th>Excluded</th>
           </tr>
         </thead>
@@ -97,11 +127,9 @@
           <tr class="{{ 'unfollowed' if p.unfollowed_at }}" {% if p.last_pull_error or p.unfollowed_at %}data-uncapturable="1" hidden{% endif %}>
             {{ cover_cell(p.image_url, 'liked' if p.is_liked else 'playlist') }}
             <td>{{ entity_link('playlist', p.playlist_id, p.name) }}</td>
-            <td class="muted">{{ p.owner or "" }}</td>
-            <td>{{ p.track_count if p.track_count is not none else "" }}</td>
-            <td class="muted">{{ datetime_span(p.last_changed_at) }}</td>
-            <td class="muted">{% if p.tracks_pulled_at %}yes{% elif p.last_pull_error %}<span title="{{ p.last_pull_error }}">blocked</span>{% else %}no{% endif %}</td>
-            <td><input class="form-check-input" type="checkbox" data-exclude-toggle data-playlist-id="{{ p.playlist_id }}" {{ 'checked' if p.excluded }}></td>
+            <td class="muted">{% if p.tracks_pulled_at %}{{ datetime_span(p.tracks_pulled_at) }}{% elif p.last_pull_error %}<span title="{{ p.last_pull_error }}">blocked</span>{% else %}never{% endif %}</td>
+            <td>{% if not p.excluded and not p.is_liked and (p.tracks_pulled_snapshot_id is none or p.tracks_pulled_snapshot_id != p.snapshot_id) %}stale{% endif %}</td>
+            <td>{{ "excluded" if p.excluded }}</td>
           </tr>
           {% endfor %}
         </tbody>

@@ -112,8 +112,8 @@ def test_confirming_the_suggestion_adds_it_and_declining_only_mutes_it(client, c
 
     conn.execute("UPDATE snapshot SET generation_declined = 0")
     conn.commit()
-    resp = client.post("/generations/confirm", data={"playlist_id": "p-next", "decision": "yes", "return_to": "dev_snapshot"})
-    assert resp.headers["Location"].endswith("/dev/snapshot") and calls == [1]
+    resp = client.post("/generations/confirm", data={"playlist_id": "p-next", "decision": "yes", "return_to": "index"})
+    assert resp.headers["Location"] == "/" and calls == [1]
     assert conn.execute("SELECT COUNT(*) FROM generation").fetchone()[0] == 2
 
 
@@ -141,11 +141,11 @@ def test_off_the_pages_answer_404_and_the_navbar_link_goes(client, conn, lib):
 def test_off_no_strip_no_playlist_view_no_banner(client, conn, lib):
     # source: everyone-settings-AE1.md §3.6 -- no strip on any entity page, no
     # ?generation=1 view on the playlist page (the parameter is ignored), no confirm
-    # banner on /dev/snapshot.
+    # suggestion on the home page.
     group = lib["groups"]
     assert "<h2>Generations</h2>" in client.get(f"/version/{group['version']}").get_data(as_text=True)
     assert "Show generation 1" in client.get("/playlist/p-gen").get_data(as_text=True)
-    assert "looks like a new generation" in client.get("/dev/snapshot").get_data(as_text=True)
+    assert "looks like a new generation" in client.get("/").get_data(as_text=True)
 
     switch(conn, False)
 
@@ -153,7 +153,7 @@ def test_off_no_strip_no_playlist_view_no_banner(client, conn, lib):
     assert "<h2>Generations</h2>" not in client.get("/artist/ar-none").get_data(as_text=True)
     page = client.get("/playlist/p-gen?generation=1").get_data(as_text=True)
     assert "Show generation" not in page and "Generation 1 on" not in page and "survived into the next" not in page
-    assert "looks like a new generation" not in client.get("/dev/snapshot").get_data(as_text=True)
+    assert "looks like a new generation" not in client.get("/").get_data(as_text=True)
 
 
 def test_off_the_artist_page_has_no_strip_either(client, conn):

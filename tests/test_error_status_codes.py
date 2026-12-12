@@ -27,10 +27,10 @@ import builders
         # source: app.py canonical_group_deep_link -- an id with no
         # canonical_group row is a 404, distinct from the "exists but empty"
         # 404 below it, which is why the description is asserted too.
-        ("get", "/dev/canonical/group/98765", {}, 404, "No such canonical group."),
+        ("get", "/grouping/group/98765", {}, 404, "No such canonical group."),
         # source: app.py canonical_review -- an ad-hoc selection needs at least
         # two ids to be a grouping at all.
-        ("get", "/dev/canonical/review?tracks=onlyone", {}, 400,
+        ("get", "/grouping/review?tracks=onlyone", {}, 400,
          "tracks= needs at least 2 track ids"),
         # source: app.py generations_confirm -- the decision is a closed
         # yes/no set; anything else is a malformed submission, not a "no".
@@ -79,8 +79,7 @@ import builders
     ],
 )
 def test_error_paths_return_their_exact_status_and_reason(
-    client, method, path, kwargs, status, fragment
-):
+    client, method, path, kwargs, status, fragment, advanced_on):
     # source: S_sweep.md §3.3 -- every one of these abort() codes survived
     # mutation because the only assertion covering the route was "non-5xx".
     resp = getattr(client, method)(path, **kwargs)
@@ -100,13 +99,13 @@ def test_canonical_group_deep_link_404s_for_a_group_with_no_members(client, conn
     conn.commit()
     empty_group_id = cur.lastrowid
 
-    resp = client.get(f"/dev/canonical/group/{empty_group_id}")
+    resp = client.get(f"/grouping/group/{empty_group_id}")
 
     assert resp.status_code == 404
     assert "Group has no members." in resp.get_data(as_text=True)
 
 
-def test_cross_apply_rejects_a_newcomer_with_no_track_group_row(client, conn):
+def test_cross_apply_rejects_a_newcomer_with_no_track_group_row(client, conn, advanced_on):
     # source: S_sweep.md §3.4 A -- api_canonical_cross_apply's per-target
     # groups_for_track() check. ensure_track_groups() gives every real track a
     # track_group row, so this only fires for an id that names no track at
@@ -127,7 +126,7 @@ def test_cross_apply_rejects_a_newcomer_with_no_track_group_row(client, conn):
     assert f"no track_group row for {bogus}" in resp.get_data(as_text=True)
 
 
-def test_cross_apply_wraps_a_nested_consistency_violation_as_400(client, conn):
+def test_cross_apply_wraps_a_nested_consistency_violation_as_400(client, conn, advanced_on):
     # source: S_sweep.md §3.4 C -- apply_partition's _validate_labels raises
     # ValueError when one recording group's members already span two
     # different version groups, which the route has to catch and report

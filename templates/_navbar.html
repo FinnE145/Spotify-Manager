@@ -9,10 +9,10 @@
         <a class="navbar-brand mb-0 fs-6 fw-bold" href="{{ url_for('index') }}">Symr</a>
         <ul class="navbar-nav flex-row gap-3">
           <li class="nav-item"><a class="nav-link p-0 {{ 'active' if active == 'home' }}" href="{{ url_for('index') }}">Home</a></li>
-          <li class="nav-item"><a class="nav-link p-0 {{ 'active' if active == 'canvas' }}" href="{{ url_for('canvas') }}">Canvas</a></li>
-          {% if generations_on %}
-          <li class="nav-item"><a class="nav-link p-0 {{ 'active' if active == 'generations_page' }}" href="{{ url_for('generations_page') }}">Generations</a></li>
-          {% endif %}
+          {# The same list the home page's cards render from (app.py's _NAV_PAGES), so the two cannot drift. #}
+          {% for endpoint, label in nav_pages %}
+          <li class="nav-item"><a class="nav-link p-0 {{ 'active' if active == endpoint }}" href="{{ url_for(endpoint) }}">{{ label }}</a></li>
+          {% endfor %}
         </ul>
       </div>
       <div class="nav-utility d-flex align-items-center gap-3">
@@ -20,7 +20,7 @@
         <form method="get" action="{{ url_for('search_page') }}" class="nav-search" id="nav-search-form">
           {# On /search this box IS the page's search box -- search.html has none of its own,
              so the navbar one carries the current query. Keyed on the endpoint, not on `q`
-             simply being defined: /dev/canonical passes its own unrelated `q`. #}
+             simply being defined: /grouping passes its own unrelated `q`. #}
           <div class="input-group input-group-sm">
             <input type="text" class="form-control" name="q" placeholder="Search" aria-label="Search"
                    id="nav-search-input" autocomplete="off"
@@ -51,18 +51,21 @@
           {% endif %}
         </div>
         {% endif %}
-        {# Click still goes to /dev; hover reveals the tools. Bootstrap's own
-           dropdown JS cannot do this -- data-bs-toggle intercepts the click,
-           which is exactly the click that must reach /dev. See style.css. #}
+        {# Only while Advanced options are on (advanced-mode-AF1.md §2.2). Click still goes to
+           /advanced; hover reveals the pages. Bootstrap's own dropdown JS cannot do this --
+           data-bs-toggle intercepts the click, which is exactly the click that must reach
+           /advanced. See style.css. #}
+        {% if advanced_on %}
         <div class="nav-dev dropdown">
-          <a href="{{ url_for('dev_index') }}" class="nav-icon {{ 'active' if active and active.startswith('dev') }}"
-             title="Dev" aria-label="Dev"><i class="bi bi-terminal"></i></a>
+          <a href="{{ url_for('advanced_index') }}" class="nav-icon {{ 'active' if active and active.startswith('advanced') }}"
+             title="Advanced" aria-label="Advanced"><i class="bi bi-terminal"></i></a>
           <ul class="dropdown-menu dropdown-menu-end">
-            {% for endpoint, name, blurb in dev_pages %}
+            {% for endpoint, name, blurb in advanced_pages %}
             <li><a class="dropdown-item {{ 'active' if active == endpoint }}" href="{{ url_for(endpoint) }}">{{ name }}</a></li>
             {% endfor %}
           </ul>
         </div>
+        {% endif %}
       </div>
     </div>
   </nav>

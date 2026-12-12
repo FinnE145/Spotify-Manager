@@ -1490,3 +1490,23 @@ td.gen-cell.filled {
   padding-left: 18px;
   list-style: disc;
 }
+
+/* A page heading with its cross-link to the Advanced counterpart (or back) at the
+   far end (advanced-mode-AF1.md §2.4). */
+.heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.advanced-link {
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+/* The Advanced layout's page sits against its sidebar rather than centred in the
+   remaining width (§2.3). */
+.advanced-main .page {
+  margin-left: 0;
+}

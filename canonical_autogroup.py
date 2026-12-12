@@ -187,7 +187,7 @@ def run(conn):
 
 
 def last_run(conn):
-    """The most recent finished run, or None -- what /dev/canonical shows instead of
+    """The most recent finished run, or None -- what /advanced/grouping shows instead of
     the old button."""
     row = conn.execute(
         "SELECT * FROM auto_group_run WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1"

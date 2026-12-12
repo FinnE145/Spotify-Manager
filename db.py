@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS track_uri_alias (
 CREATE INDEX IF NOT EXISTS idx_track_uri_alias_track ON track_uri_alias(track_id);
 
 -- Uris a round-trip run could not resolve, so a later run doesn't retry them
--- forever and stall on the same batch. Clearable from /dev/roundtrip when a
+-- forever and stall on the same batch. Clearable from /advanced/round-trip when a
 -- failure looks transient.
 -- `state` is control flow, not display copy: roundtrip.py equality-matches it
 -- to decide what a later run may re-request. Slugs with a CHECK, mirroring
@@ -408,7 +408,7 @@ CREATE TABLE IF NOT EXISTS artist_alias (
 CREATE INDEX IF NOT EXISTS idx_artist_alias_canonical ON artist_alias(canonical_artist_id);
 
 -- Mirrors reviewed_pair: records that a pair was judged, whatever the
--- verdict, so a decided pair stops resurfacing in the /dev/artists queue.
+-- verdict, so a decided pair stops resurfacing in the /grouping queue.
 CREATE TABLE IF NOT EXISTS reviewed_artist_pair (
     artist_id_a TEXT NOT NULL,
     artist_id_b TEXT NOT NULL,
@@ -418,7 +418,7 @@ CREATE TABLE IF NOT EXISTS reviewed_artist_pair (
 
 -- One row per import run of the GDPR extended-streaming-history export
 -- (see docs/specs/play-history-C.md). Kept even when the run failed, so
--- the failure stays visible on /dev/import.
+-- the failure stays visible on /advanced/import.
 CREATE TABLE IF NOT EXISTS play_import (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     kind          TEXT NOT NULL CHECK (kind IN ('upload', 'reimport')),
@@ -638,6 +638,22 @@ def set_count_others(conn, on):
     return changed
 
 
+ADVANCED_KEY = "advanced_enabled"
+
+
+def advanced_enabled(conn):
+    """Whether this account has switched Advanced options on (docs/specs/
+    advanced-mode-AF1.md §2.1). Absent or anything but '1' is off, so there is
+    no migration and a stray value can never open the Advanced pages."""
+    return get_meta(conn, ADVANCED_KEY) == "1"
+
+
+def set_advanced(conn, on):
+    """The one writer of the switch. Caller commits. Unlike count_others it is
+    not a scoring input, so nothing needs recomputing."""
+    set_meta(conn, ADVANCED_KEY, "1" if on else "0")
+
+
 # Created as TEMP views on every connection, fresh each time (so there is no
 # definition hash to keep), and over unqualified names so they follow the
 # resolution order described above -- including the filtered TEMP views
@@ -709,7 +725,7 @@ JOIN (
 -- expressions. Going through the role view instead costs a *second*,
 -- ungrouped aggregate over the whole credit table, which a WHERE track_id=?
 -- can't filter into -- that made every single-row lookup 44ms and took
--- /dev/canonical (hundreds of such lookups) past 20s to render.
+-- /grouping (hundreds of such lookups) past 20s to render.
 CREATE TEMP VIEW track_artists AS
 SELECT track_id,
        COALESCE(primary_names, '')

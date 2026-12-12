@@ -635,16 +635,16 @@ def _reimport_button_tag(response):
     return tag.group(0)
 
 
-def test_the_import_page_toggles_the_reimport_button_on_has_upload(client, conn):
+def test_the_import_page_toggles_the_reimport_button_on_has_upload(client, conn, advanced_on):
     """`has_upload` decides whether the Re-import button is disabled. Without
     a usable upload it must be disabled; with one, it must not be."""
     # source: S_sweep.md §3 -- isnot at app.py:322
-    assert "disabled" in _reimport_button_tag(client.get("/dev/import"))
+    assert "disabled" in _reimport_button_tag(client.get("/advanced/import"))
 
     upload_row(conn, files_parsed=3)
     conn.commit()
 
-    assert "disabled" not in _reimport_button_tag(client.get("/dev/import"))
+    assert "disabled" not in _reimport_button_tag(client.get("/advanced/import"))
 
 
 def _real_zip_upload():
@@ -677,8 +677,7 @@ def test_the_import_route_reports_started_once_the_job_claims_the_slot(
 
 
 def test_the_reimport_route_reports_started_once_the_job_claims_the_slot(
-    client, conn, run_jobs_inline
-):
+    client, conn, run_jobs_inline, advanced_on):
     # source: S_sweep.md §3 -- true at app.py:840
     upload_row(conn, files_parsed=3, folder=os.path.join(conftest.TMP_DIR, "reimport-src"))
     conn.commit()

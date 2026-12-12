@@ -18,6 +18,21 @@ per-account switch; **AF2** is the admin portal for catalog-wide controls, plann
   (every control is per account; the auto-group run log is shown nowhere), so AF1 needs no admin gate at all and the
   Advanced switch is open to every account.
 
+**Where the implementation departed (2026-12-12).**
+- `jobs.try_start` gained an `after=None` callback, run in the job's thread once the slot is free and only when the
+  target returned. §7's second start needs something that runs after the slot is released, and `try_start` was the
+  only place that knows when that is.
+- The navigation lists are one context processor, `inject_navigation`, giving `advanced_on`, `advanced_pages` and
+  `nav_pages` to both page shells, in place of `inject_dev_pages`.
+- `canonical_detect.stats_data` and `artists.candidate_pair_ids` were split out of `index_data` and
+  `candidate_pairs`, so `/advanced/grouping` and the artists suggestion get the counts without building listings.
+- `/advanced/grouping` also holds the button for the review with other accounts' decisions included (`?others=1`),
+  which had no other home once `/dev/canonical` was gone.
+- `roundtrip.maybe_auto_start` reads whether the scheduler is running through a lazy `autorefresh` import, since
+  `autorefresh` imports `roundtrip`. A stray stored `roundtrip_auto` value counts as off.
+- A rate-limited round-trip stores the back-off from `_run`'s `RateLimited` branch itself, so a click's run protects
+  the scheduler too, as §7 says; the write is committed by `_record_run`.
+
 **Estimate.** From the recorded times: AE2's implement took ~25m against 2h–3h estimated and its verify ~50m; the AB
 implements ran ~10m–55m each, every estimate high. AF1 is wider than AE2 but shallower: mostly templates and route
 moves, one setting with a gate over about twenty endpoints, one new small module, and one scheduler addition.
@@ -246,6 +261,11 @@ imports it but `app.py`. **The home page must stay fast:** Implement measures ea
 and writes the numbers into this spec; any kind over ~50ms is cached on the account's and catalog's `data_version`
 the way `search.py` caches its index. Later kinds (an out-of-date versioned playlist name, a catch-all playlist missing
 tracks, …) are added here by the features that bring them.
+
+**Measured (Implement, 2026-12-12, dev database, one account, 15.7k tracks, warm unless stated).** Generation ~1.4ms;
+aliases under 1ms; artists ~23ms (141ms cold); loader, which is `roundtrip.remaining_uris`, ~78ms (193ms cold). Only
+the loader work list is over the line, so only it is cached, on `scoring._versions` for the account (the same
+`data_version` pair `search.py` uses), and it is only queried at all while no round-trip playlist is set.
 
 ## 7. The automatic round-trip
 

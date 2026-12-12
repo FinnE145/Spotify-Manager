@@ -63,7 +63,7 @@
     </div>
   </div>
 
-  <div class="card mb-3">
+  <div class="card mb-3" id="round-trip">
     <div class="card-body">
       <h2 class="h5">Round-trip playlist{{ help("A private playlist named <Play History Loader> that you own. The round-trip empties and refills it, so use one made only for this. Paste its link or id; only the id is kept.", "the round-trip playlist") }}</h2>
       <form method="post" action="{{ url_for('settings_playlist') }}">
@@ -79,6 +79,15 @@
         <button type="submit" class="btn btn-outline-secondary"><i class="bi bi-plus-lg"></i> Create it for me</button>
       </form>
       {% endif %}
+      <form method="post" action="{{ url_for('settings_roundtrip_auto') }}" class="mt-4">
+        <input type="hidden" name="roundtrip_auto" value="0">
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" role="switch" id="roundtrip_auto" name="roundtrip_auto" value="1"
+                 {% if roundtrip_auto %}checked{% endif %}>
+          <label class="form-check-label" for="roundtrip_auto">Run automatically{{ help("After each library pull and each history import, played tracks Symr does not know yet are looked up on Spotify through this playlist. It needs the playlist above to be set.", "running automatically") }}</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
     </div>
   </div>
 
@@ -130,6 +139,21 @@
             <option value="{{ key }}" {% if key == refresh_interval %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
           </select>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <h2 class="h5">Advanced options</h2>
+      <form method="post" action="{{ url_for('settings_advanced') }}">
+        <input type="hidden" name="advanced" value="0">
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" role="switch" id="advanced" name="advanced" value="1"
+                 {% if advanced %}checked{% endif %}>
+          <label class="form-check-label" for="advanced">Show advanced pages</label>
         </div>
         <button type="submit" class="btn btn-primary">Save</button>
       </form>

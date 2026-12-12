@@ -410,7 +410,7 @@ def _artist_display(conn, track_id):
     track_artists is cheap to scan whole (~36ms) but not to probe one row at
     a time: SQLite won't push a track_id filter through the view's GROUP BY,
     so each single lookup rebuilds the entire credit chain. song_tree does
-    hundreds of these, which put /dev/canonical over 20s. Flask hands out a
+    hundreds of these, which put /grouping over 20s. Flask hands out a
     fresh connection per request and the pull thread has its own, so the
     cache can never outlive the data it was built from."""
     cache = getattr(conn, "_artist_display_cache", None)
@@ -467,7 +467,7 @@ def artist_credits_for_tracks(conn, track_ids):
 
 
 def song_group_rows(conn, query="", include_singletons=False):
-    """Song-tier groups for the /dev/canonical browser -- id and size only,
+    """Song-tier groups for the /grouping browser -- id and size only,
     unordered. The caller ranks by score (docs/specs/scoring-H.md §11.1) --
     that needs scoring.py, which imports this module for ensure_track_groups(),
     so the ranking can't live here without a cycle.

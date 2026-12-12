@@ -80,12 +80,12 @@
 
   <div id="review-empty" class="page" hidden>
     <p>Nothing to review.</p>
-    <p><a href="{{ url_for('dev_canonical') }}">&larr; Canonical Tracks</a></p>
+    <p><a href="{{ url_for(exit_endpoint) }}">&larr; {{ exit_label }}</a></p>
   </div>
 
   <div id="review-done" class="page" hidden>
     <p>Got through <span id="done-count"></span> item(s).</p>
-    <p><a href="{{ url_for('dev_canonical') }}">&larr; Canonical Tracks</a></p>
+    <p><a href="{{ url_for(exit_endpoint) }}">&larr; {{ exit_label }}</a></p>
   </div>
 
   <div id="review-error" class="error page" hidden></div>

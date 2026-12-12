@@ -152,7 +152,7 @@
             <th>Merged id{{ "s" if merged_ids|length != 1 }}</th>
             <td>
               {% for m in merged_ids %}<code>{{ m }}</code>{{ " " if not loop.last }}{% endfor %}
-              &middot; <a href="{{ url_for('dev_artists') }}">manage in /dev/artists <i class="bi bi-arrow-right"></i></a>
+              &middot; <a href="{{ url_for('grouping_page') }}#artists">Manage aliases <i class="bi bi-arrow-right"></i></a>
             </td>
           </tr>
           {% endif %}

@@ -807,7 +807,7 @@ def test_the_page_shows_plays_of_every_source(conn):
     assert sources == {"export", "scrobble"}
 
 
-def test_the_export_divider_is_rendered_once_between_the_two_sources(client, conn):
+def test_the_export_divider_is_rendered_once_between_the_two_sources(client, conn, advanced_on):
     # source: scrobbling-R.md §7 -- the "explicit divider at the export
     # cutover". index_data only hands the template a cutover timestamp; which
     # row the divider lands *above*, and that it lands there once rather than
@@ -822,7 +822,7 @@ def test_the_export_divider_is_rendered_once_between_the_two_sources(client, con
     builders.make_play(conn, track_id=older_still, ts="2026-06-13T00:00:00Z", source="export")
     conn.commit()
 
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert body.count('class="divider-row"') == 1
     assert body.index("Newer Scrobble") < body.index('class="divider-row"') < body.index(
@@ -833,7 +833,7 @@ def test_the_export_divider_is_rendered_once_between_the_two_sources(client, con
     assert body.count('colspan="5"') == 1
 
 
-def test_a_play_renders_its_album_cover_and_falls_back_to_the_song_glyph(client, conn):
+def test_a_play_renders_its_album_cover_and_falls_back_to_the_song_glyph(client, conn, advanced_on):
     # source: ui-framework-W.md §9.10 -- the plays table takes a cover cell.
     # Nothing else reads the album_image_url join _recent_plays does, so
     # dropping it would leave every row on the glyph and still look plausible.
@@ -850,13 +850,13 @@ def test_a_play_renders_its_album_cover_and_falls_back_to_the_song_glyph(client,
     builders.make_play(conn, track_id=without, ts="2026-06-14T00:00:00Z")
     conn.commit()
 
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert f'src="{art_url}"' in body
     assert body.count("bi-music-note") == 1
 
 
-def test_a_poll_hands_back_the_rendered_plays_rows(client, conn):
+def test_a_poll_hands_back_the_rendered_plays_rows(client, conn, advanced_on):
     # source: ui-framework-W.md §9.10 -- scrobble.js swaps the table in place
     # and opens it, so the payload has to carry real rows. An empty string
     # would satisfy the shape test beside it while blanking the table on every
@@ -1067,7 +1067,7 @@ def test_clearing_the_isrc_row_leaves_tracks_that_have_an_isrc_alone(conn):
     assert conn.execute("SELECT COUNT(*) FROM track_isrc_absent").fetchone()[0] == 0
 
 
-def test_the_clear_endpoint_settles_the_isrc_queue(client, conn):
+def test_the_clear_endpoint_settles_the_isrc_queue(client, conn, advanced_on):
     # source: scrobbling-R.md §5.3 -- the wiring from the button to the
     # settle, which only a route test can see.
     track_id = builders.make_track(conn, "t1", isrc=None)
@@ -1124,29 +1124,29 @@ def test_the_loop_records_its_own_next_wake_time(monkeypatch, conn, connected):
     assert scrobble._next_wake_at == {conftest.TEST_ACCOUNT_ID: "2026-06-15T13:40:00Z"}
 
 
-def test_the_page_names_the_deployed_server_when_nothing_is_scheduled(client, conn):
+def test_the_page_names_the_deployed_server_when_nothing_is_scheduled(client, conn, advanced_on):
     # source: scrobbling-R.md §7 -- "if the poller isn't running, it should say
     # so, not a fake estimate". Asserting index_data's None is not enough; the
     # template has three branches and only a render shows which one runs.
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert "No poller running in this process" in body
     assert "Next poll at" not in body
 
 
-def test_the_page_gives_the_exact_next_poll_time_when_one_is_scheduled(client, conn):
+def test_the_page_gives_the_exact_next_poll_time_when_one_is_scheduled(client, conn, advanced_on):
     # source: scrobbling-R.md §7 -- the exact-time branch, rendered through
     # datetime_exact_span so the browser shows a clock time rather than
     # format.js's relative phrasing.
     scrobble._next_wake_at[conftest.TEST_ACCOUNT_ID] = "2026-06-15T13:40:00Z"
 
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert 'data-datetime-exact="2026-06-15T13:40:00Z"' in body
     assert "Next poll at" in body
 
 
-def test_a_paused_poller_says_its_next_wake_up_will_skip(client, conn):
+def test_a_paused_poller_says_its_next_wake_up_will_skip(client, conn, advanced_on):
     # source: scrobbling-R.md §7/§4.4 -- a scheduled wake-up still exists
     # while paused; it just returns without polling. Showing a bare "Next poll
     # at" there would promise a poll that will not happen.
@@ -1154,13 +1154,13 @@ def test_a_paused_poller_says_its_next_wake_up_will_skip(client, conn):
     db.set_meta(conn, "scrobble_enabled", "0")
     conn.commit()
 
-    body = client.get("/dev/scrobble").get_data(as_text=True)
+    body = client.get("/advanced/import").get_data(as_text=True)
 
     assert "will skip without polling" in body
     assert "Next poll at" not in body
 
 
-def test_the_toggle_returns_the_full_status_payload(client, conn):
+def test_the_toggle_returns_the_full_status_payload(client, conn, advanced_on):
     # source: scrobbling-R.md §7 -- both controls "return JSON and update the
     # page in place". Pausing changes the next-poll line as well as the
     # buttons, so the toggle has to hand back the same shape the poll does or

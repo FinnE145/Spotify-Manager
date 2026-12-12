@@ -710,9 +710,10 @@ def artist_summaries(conn, ids):
 def playlist_summaries(conn, ids):
     """A playlist: `type`, `id`, `name`, `url`, `spotify_url` (derived from the
     id; null for Liked Songs), `owner`, `cover_url`, `live_count` (live
-    membership rows), `excluded`, `is_liked` (Liked Songs, which is pulled
-    outside the main loop and has no snapshot_id), `generation` (its ordinal, or
-    null) and `score` (null when none is materialized)."""
+    membership rows), `last_changed_at` (when its contents last changed; null
+    for a playlist that never has), `excluded`, `is_liked` (Liked Songs, which is
+    pulled outside the main loop and has no snapshot_id), `generation` (its
+    ordinal, or null) and `score` (null when none is materialized)."""
     ids = list(dict.fromkeys(ids))
     if not ids:
         return {}
@@ -720,7 +721,8 @@ def playlist_summaries(conn, ids):
     wanted = set(ids)
     rows = [
         r for r in conn.execute(
-            f"SELECT playlist_id, name, image_url, owner, excluded FROM snapshot WHERE {clause}",
+            "SELECT playlist_id, name, image_url, owner, excluded, last_changed_at "
+            f"FROM snapshot WHERE {clause}",
             params,
         ) if r["playlist_id"] in wanted
     ]
@@ -749,7 +751,7 @@ def playlist_summaries(conn, ids):
             "url": entity_url("playlist", r["playlist_id"]),
             "spotify_url": _spotify_playlist_url(r["playlist_id"]), "owner": r["owner"],
             "cover_url": r["image_url"], "live_count": live.get(r["playlist_id"], 0),
-            "excluded": bool(r["excluded"]),
+            "last_changed_at": r["last_changed_at"], "excluded": bool(r["excluded"]),
             "is_liked": r["playlist_id"] == snapshot.LIKED_PLAYLIST_ID,
             "generation": gen.get(r["playlist_id"]), "score": score[r["playlist_id"]],
         }
@@ -1252,6 +1254,7 @@ SORT_TYPES = {
     "duration": TRACKLIKE,
     "release_date": TRACKLIKE + ("album",),
     "context_plays": CONTEXTED, "last_played": CONTEXTED,
+    "last_changed": ("playlist",),
 }
 
 
@@ -1461,6 +1464,20 @@ class _SortKeys:
         by = self.metrics.context_by_entity()
         key = "window" if self.window.has_range else "total"
         return {i: by.get((self.type_, i), play_context.ZERO_STATS)[key] for i in self.ids}
+
+    def _v_last_changed(self):
+        # "" for never, so a playlist that has never changed sorts lowest
+        # (advanced-mode-AF1.md §8).
+        clause, params = _in("playlist_id", self.ids)
+        wanted = set(self.ids)
+        found = {
+            r[0]: r[1] or ""
+            for r in self.conn.execute(
+                f"SELECT playlist_id, last_changed_at FROM snapshot WHERE {clause}", params
+            )
+            if r[0] in wanted
+        }
+        return {i: found.get(i, "") for i in self.ids}
 
     def _v_last_played(self):
         # "" for never, so an entity never played from sorts lowest.

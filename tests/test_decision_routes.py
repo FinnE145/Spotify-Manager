@@ -57,7 +57,7 @@ def test_a_refused_apply_records_nothing(conn, client):
     assert conn.execute("SELECT COUNT(*) FROM grouping_decision").fetchone()[0] == 0
 
 
-def test_the_cross_apply_records_its_assignments_and_its_pairs(conn, client):
+def test_the_cross_apply_records_its_assignments_and_its_pairs(conn, client, advanced_on):
     # source: app.py's cross apply -- each assignment is an apply_partition call, and
     # the closing cross-component pairs are a decision of pairs alone
     for t, artist in (("ta", "ar-1"), ("tb", "ar-2")):
@@ -75,7 +75,7 @@ def test_the_cross_apply_records_its_assignments_and_its_pairs(conn, client):
     assert canonical.groups_for_track(conn, "ta")["song"] == canonical.groups_for_track(conn, "tb")["song"]
 
 
-def test_the_toggle_adds_what_others_decided_and_the_item_says_it_is_shared(conn, client, b):
+def test_the_toggle_adds_what_others_decided_and_the_item_says_it_is_shared(conn, client, b, advanced_on):
     # source: §9.4 -- "on, it also holds every inherited hand decision you have no own
     # decision over, shown as it currently stands in the same editor"
     pair(conn)
@@ -91,7 +91,7 @@ def test_the_toggle_adds_what_others_decided_and_the_item_says_it_is_shared(conn
     assert "account" not in str(others).lower() and "\"2\"" not in str(others)
 
 
-def test_saving_a_shared_item_unchanged_records_an_own_decision_and_clears_it(conn, client, b):
+def test_saving_a_shared_item_unchanged_records_an_own_decision_and_clears_it(conn, client, b, advanced_on):
     # source: §9.4 -- "Saving, edited or not, records an own decision"
     pair(conn)
     decisions.apply(b, labels("ta", "tb"), decisions.all_pairs(["ta", "tb"]))
@@ -146,13 +146,13 @@ def test_every_request_asks_for_a_build_while_the_account_is_stale(conn, client,
     conn.commit()
     assert decisions.is_stale(conn)
 
-    client.get("/dev/canonical")
+    client.get("/grouping")
 
     assert build_calls
 
 
 def test_the_artists_toggle_lists_what_others_merged_and_not_before(conn, client, b):
-    # source: §9.4 -- /dev/artists gets the same toggle for what others aliased by hand
+    # source: §9.4 -- /grouping gets the same toggle for what others aliased by hand
     import artists
     import builders
     for a in ("ar-1", "ar-2"):
@@ -160,11 +160,11 @@ def test_the_artists_toggle_lists_what_others_merged_and_not_before(conn, client
     artists.mark_same(b, "ar-1", "ar-2")
     decisions.build(conn)
 
-    off = client.get("/dev/artists").get_data(as_text=True)
-    on = client.get("/dev/artists?others=1").get_data(as_text=True)
+    off = client.get("/grouping").get_data(as_text=True)
+    on = client.get("/grouping?others=1").get_data(as_text=True)
 
-    assert "<h2>Shared</h2>" not in off
-    assert "<h2>Shared</h2>" in on and "Merged" in on
+    assert "<h3>Shared</h3>" not in off
+    assert "<h3>Shared</h3>" in on and "Merged" in on
     assert 'data-artist-a="ar-1"' in on
 
 
@@ -186,12 +186,12 @@ def test_not_the_same_on_a_merged_pair_separates_it_first(conn, client, b):
     assert [r[0] for r in conn.execute("SELECT kind FROM alias_decision ORDER BY id")] == ["unmerge", "not_same"]
 
 
-def test_the_canonical_page_shows_the_server_run_and_no_button(conn, client, cat_conn=None):
-    # source: §9.5 -- "/dev/canonical loses the auto-group button, preview and undo; it
+def test_the_canonical_page_shows_the_server_run_and_no_button(conn, client, advanced_on, cat_conn=None):
+    # source: §9.5 -- "the grouping page (now /advanced/grouping) loses the auto-group button, preview and undo; it
     # shows the last server run's time and count instead"
     import canonical_autogroup
     pair(conn)
-    body = client.get("/dev/canonical").get_data(as_text=True)
+    body = client.get("/advanced/grouping").get_data(as_text=True)
     assert "has not run yet" in body
 
     cat = db.connect_catalog()
@@ -199,7 +199,7 @@ def test_the_canonical_page_shows_the_server_run_and_no_button(conn, client, cat
         canonical_autogroup.run(cat)
     finally:
         cat.close()
-    body = client.get("/dev/canonical").get_data(as_text=True)
+    body = client.get("/advanced/grouping").get_data(as_text=True)
 
     assert "Server auto-group last ran" in body
     assert "autogroup-preview-btn" not in body and "autogroup-undo-btn" not in body

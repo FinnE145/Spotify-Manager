@@ -364,7 +364,7 @@
     // The redirect Finn described: the tier pass is the other half of any
     // assignment made here, and it should not have to be gone looking for.
     if (pendingCount) {
-      window.location.href = "/dev/canonical/review?queue=pending";
+      window.location.href = "/advanced/grouping/review?queue=pending";
       return;
     }
     itemSection.hidden = true;

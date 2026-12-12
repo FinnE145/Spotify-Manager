@@ -265,7 +265,7 @@ def previews_songs(conn, remaining_uris, counts=TOP_SONG_COUNTS):
 
 def previews(conn, remaining_uris, counts=(7, 2)):
     """Display shape of work_list() for the Add buttons, one row per button,
-    computed fresh on every /dev/roundtrip page load (spec M §4.6). Both
+    computed fresh on every /advanced/round-trip page load (spec M §4.6). Both
     buttons share a single _refresh() / _settled_map() /
     _unhandled_ordinals_desc() pass: they are identical for every button, so
     doing them per button was a second track-group check and a second commit

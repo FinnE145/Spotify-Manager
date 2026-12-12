@@ -22,6 +22,7 @@ Finn's, and the loader is a scratch buffer, not a library playlist."""
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 import requests
 from spotipy.exceptions import SpotifyException
@@ -199,6 +200,74 @@ def start(reconcile_only=False):
     return jobs.try_start("roundtrip", _run, reconcile_only)
 
 
+# -- Automatic starts (docs/specs/advanced-mode-AF1.md §7) ----------------------
+#
+# None of the run's safety changes: the same guard, the same replace-only write to
+# the loader playlist. What changes is who starts it. Both starts exist only in the
+# process serve.py runs, because they are made by (and gated on) autorefresh.py's
+# scheduler thread, which only serve.py starts -- a dev checkout or the suite never
+# makes a request nobody asked for.
+
+AUTO_META_KEY = "roundtrip_auto"
+
+
+def auto_enabled(conn):
+    """On when absent or '1', off when '0' (on by default, owner's call). Any other
+    stored value is off: this is the one setting that makes Symr write to Spotify
+    unasked, so a stray value must not turn it on."""
+    return db.get_meta(conn, AUTO_META_KEY) in (None, "1")
+
+
+def set_auto(conn, on):
+    """The one writer. Does not commit."""
+    db.set_meta(conn, AUTO_META_KEY, "1" if on else "0")
+
+
+def _parse_time(value):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
+def maybe_auto_start(conn, now=None, *, after_import=False):
+    """Starts a round-trip if every condition of §7 holds, and says whether it did.
+    The cheap checks come first (a tick reads only `meta` and one row until
+    something is worth the work query), and the order is what makes this at most
+    one automatic run per completed pull whatever the run's outcome: a run row
+    exists from the moment a run starts, a guard failure included.
+
+    `after_import` drops the pull-ordering condition (an import is the trigger).
+    A refused start (the slot is busy) returns False and costs nothing; every
+    condition still holds on the next tick."""
+    # Imported here: autorefresh imports this module.
+    import autorefresh
+    import spotify_client
+
+    if not autorefresh.running_here():
+        return False
+    if not auto_enabled(conn) or not db.get_meta(conn, LOADER_META_KEY):
+        return False
+    now = now or datetime.now(timezone.utc)
+    backoff = _parse_time(db.get_meta(conn, snapshot.AUTO_BACKOFF_KEY))
+    if backoff is not None and now < backoff:
+        return False
+    if not after_import:
+        pulled = autorefresh.last_pull(conn)
+        if pulled is None:
+            return False
+        started = _parse_time(
+            conn.execute("SELECT MAX(started_at) FROM roundtrip_run").fetchone()[0]
+        )
+        if started is not None and pulled <= started:
+            return False
+    if not spotify_client.app_status(conn)["connected"]:
+        return False
+    if not conn.execute("SELECT EXISTS (" + _WORK_LIST_SQL + ")").fetchone()[0]:
+        return False
+    return start()
+
+
 # -- Reads for the page -------------------------------------------------
 
 
@@ -268,6 +337,24 @@ def run_rows(conn):
         "uris_failed, requests, left_in_playlist, outcome, error "
         "FROM roundtrip_run ORDER BY id DESC"
     ).fetchall()
+
+
+def review_uris(conn):
+    """The uris waiting for a manual alias, as `manual_alias_rows` lists them but
+    without the candidate search, which is what makes that function slow. A uri
+    counts only if some play carries it, exactly as the page's own rows do."""
+    return [
+        r[0] for r in conn.execute(
+            "SELECT DISTINCT f.requested_uri FROM roundtrip_failed_uri f "
+            "JOIN play p ON p.spotify_track_uri = f.requested_uri WHERE f.state = ?",
+            (STATE_NEEDS_REVIEW,),
+        )
+    ]
+
+
+def remaining_uris(conn):
+    """Every uri the next run would send (the identities of the `loader` suggestion)."""
+    return [r[0] for r in conn.execute(_WORK_LIST_SQL)]
 
 
 def manual_alias_rows(conn):
@@ -481,7 +568,7 @@ SELECT COUNT(*) FROM (
 """
 
 # The wanted arm's own contribution, split by source (album-page vs backfill,
-# spec M §4.6) so /dev/roundtrip can show what a run is about to do and clear
+# spec M §4.6) so /advanced/round-trip can show what a run is about to do and clear
 # each queue independently.
 _WANTED_REMAINING_BY_SOURCE_SQL = """
 SELECT COUNT(*) FROM wanted_uri w
@@ -599,6 +686,10 @@ def _run(reconcile_only=False):
         scoring.recompute(conn)
     except RateLimited as e:
         conn.rollback()
+        # Persisted whoever started the run, exactly as a refresh does: neither an
+        # automatic refresh nor an automatic round-trip may spend a request into an
+        # app-quota Retry-After (advanced-mode-AF1.md §7). _record_run commits it.
+        db.set_meta(conn, snapshot.AUTO_BACKOFF_KEY, e.retry_at)
         _status.set(
             phase="error",
             current=None,

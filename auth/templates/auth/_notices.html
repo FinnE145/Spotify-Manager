@@ -6,19 +6,19 @@
 {% if scoring_failed %}
 <div class="scoring-banner" role="alert"><i class="bi bi-exclamation-triangle-fill me-1"></i>
   Background score recompute is failing: {{ scoring_error }} &middot;
-  <a href="{{ url_for('dev_scoring') }}">/dev/scoring</a>
+  {% if advanced_on %}<a href="{{ url_for('advanced_scoring') }}">Scoring</a>{% endif %}
 </div>
 {% endif %}
 {% if refresh_banner %}
 {% if refresh_banner.kind == 'failed' %}
 <div class="scoring-banner" role="alert"><i class="bi bi-exclamation-triangle-fill me-1"></i>
   Automatic refresh failed: {{ refresh_banner.reason }}{% if refresh_banner.at %}, {{ refresh_banner.at[:16].replace("T", " ") }} UTC{% endif %} &middot;
-  <a href="{{ url_for('dev_snapshot') }}">/dev/snapshot</a>
+  <a href="{{ url_for('playlists_page') }}">Playlists</a>
 </div>
 {% else %}
 <div class="standing-banner" role="status"><i class="bi bi-hourglass-split me-1"></i>
   Automatic refresh starts after your first library pull. &middot;
-  <a href="{{ url_for('dev_snapshot') }}">/dev/snapshot</a>
+  <a href="{{ url_for('playlists_page') }}">Playlists</a>
 </div>
 {% endif %}
 {% endif %}

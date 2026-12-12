@@ -1,0 +1,18 @@
+{% extends "advanced_base.html" %}
+
+{% block title %}Symr | Advanced{% endblock %}
+
+{% block advanced_content %}
+<main class="page">
+  <h1>Advanced</h1>
+
+  <div class="list-group">
+    {% for endpoint, name, blurb in advanced_pages %}
+    <a class="list-group-item list-group-item-action" href="{{ url_for(endpoint) }}">
+      <span class="item-name">{{ name }}</span>
+      <span class="meta">{{ blurb }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</main>
+{% endblock %}

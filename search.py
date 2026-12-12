@@ -120,7 +120,7 @@ def _build_index(conn):
     artist_rows = conn.execute("SELECT artist_id, name FROM artist").fetchall()
     # Unfollowed playlists are excluded outright: they are gone from Spotify,
     # and Symr knows nothing at all about the ones deleted before it existed.
-    # /dev/snapshot is the one page that still lists them.
+    # /advanced/library is the one page that still lists them.
     playlist_rows = conn.execute(
         "SELECT playlist_id, name FROM snapshot WHERE unfollowed_at IS NULL"
     ).fetchall()

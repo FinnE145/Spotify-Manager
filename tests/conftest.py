@@ -269,6 +269,7 @@ import scrobble  # noqa: E402
 import search  # noqa: E402
 import snapshot  # noqa: E402
 import spotify_client  # noqa: E402
+import suggestions  # noqa: E402
 import visibility  # noqa: E402
 from auth import accounts, flask_layer, store  # noqa: E402
 
@@ -378,6 +379,9 @@ def _reset_module_state():
     # asserting a newly-inserted name is findable would pass by accident
     # against a cache that never noticed the database moved at all.
     search.reset_state()
+    # The home suggestions' cached work list, keyed on a data_version the wiped
+    # file no longer has (advanced-mode-AF1.md §6).
+    suggestions.reset_cache()
 
     visibility.reset()
     spotify_client.reset_key()
@@ -734,7 +738,7 @@ def run_jobs_inline(monkeypatch):
     """
     started = []
 
-    def _inline_try_start(name, target, *args):
+    def _inline_try_start(name, target, *args, after=None):
         account_id = api_log.current_account()
         with jobs._lock:
             if account_id in jobs._active:
@@ -744,12 +748,24 @@ def run_jobs_inline(monkeypatch):
         started.append(name)
         token = api_log.api_context.set(name)
         try:
-            target(*args)
+            result = target(*args)
         finally:
             api_log.api_context.reset(token)
             with jobs._lock:
                 jobs._active.pop(account_id, None)
+        # After the slot is free, as the real one does (advanced-mode-AF1.md §7).
+        if after is not None:
+            after(result)
         return True
 
     monkeypatch.setattr(jobs, "try_start", _inline_try_start)
     return started
+
+
+@pytest.fixture
+def advanced_on(conn):
+    """The signed-in account with Advanced options switched on. The suite's default
+    account has them off, as every real one starts (advanced-mode-AF1.md §2.1), so a
+    test of an Advanced page asks for this."""
+    db.set_advanced(conn, True)
+    conn.commit()

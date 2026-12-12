@@ -1,6 +1,9 @@
 """Automatic library refresh (docs/specs/everyone-settings-AE2.md §3): decides
 *when* each connected account's library is refreshed and asks snapshot.py to do
-it. Not a job -- it never touches jobs.py's slot itself, it calls
+it. Since AF1 (docs/specs/advanced-mode-AF1.md §7) the same tick also offers the
+account's automatic round-trip to roundtrip.maybe_auto_start, on every tick that did
+not start a refresh; roundtrip owns every condition of it, and this thread is what
+makes it production-only. Not a job -- it never touches jobs.py's slot itself, it calls
 snapshot.start_refresh() the way the Refresh button does, and so takes the
 account's slot only for the run.
 
@@ -21,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import api_log
 import db
+import roundtrip
 import scrobble
 import snapshot
 import spotify_client
@@ -202,23 +206,33 @@ def _serve(account_id, now):
             if not spotify_client.app_status(conn)["connected"]:
                 _next.pop(account_id, None)
                 return
-            state, due = plan(conn, account_id, now)
-            if state != "at":
-                _next[account_id] = state
-                _busy.pop(account_id, None)
-                return
-            if now < due:
-                # Not due on its own account: nothing that was counting
-                # refusals is still true.
-                _busy.pop(account_id, None)
-            due = _held(account_id, due, last_pull(conn))
-            _next[account_id] = _iso(due)
-            if now >= due:
-                _attempt(account_id, conn, now)
+            started = _visit_refresh(account_id, conn, now)
+            if not started:
+                # A tick that started a refresh has no completed pull to follow yet;
+                # any other may be the first one after a pull finished (§7).
+                roundtrip.maybe_auto_start(conn, now)
         except Exception as e:
             _record_error(account_id, e)
         finally:
             conn.close()
+
+
+def _visit_refresh(account_id, conn, now):
+    """The refresh half of one visit. True only if it started a refresh."""
+    state, due = plan(conn, account_id, now)
+    if state != "at":
+        _next[account_id] = state
+        _busy.pop(account_id, None)
+        return False
+    if now < due:
+        # Not due on its own account: nothing that was counting
+        # refusals is still true.
+        _busy.pop(account_id, None)
+    due = _held(account_id, due, last_pull(conn))
+    _next[account_id] = _iso(due)
+    if now >= due:
+        return _attempt(account_id, conn, now)
+    return False
 
 
 def _attempt(account_id, conn, now):
@@ -229,7 +243,7 @@ def _attempt(account_id, conn, now):
         # leave the account due on the next tick: one try per interval.
         _set_hold(account_id, now, now + interval)
         _next[account_id] = _iso(now + interval)
-        return
+        return True
     first, refusals = _busy.get(account_id, (now, 0))
     refusals += 1
     if refusals <= len(_BUSY_RETRIES_SECONDS):
@@ -240,6 +254,7 @@ def _attempt(account_id, conn, now):
         until = first + interval
     _set_hold(account_id, first, until)
     _next[account_id] = _iso(until)
+    return False
 
 
 def _loop():
@@ -291,7 +306,7 @@ def banner(conn):
 
 
 def page_status(conn, account_id):
-    """What /dev/snapshot's status line shows (§3.3): "not_running" while this
+    """What the Playlists and Library pulls pages' status line shows (§3.3): "not_running" while this
     process has no scheduler for the account (a dev checkout), "off", "waiting"
     or "at" with the time, plus the standing failure when there is one."""
     entry = next_refresh_at(account_id)
