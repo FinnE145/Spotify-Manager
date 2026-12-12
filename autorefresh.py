@@ -305,11 +305,22 @@ def banner(conn):
     return None
 
 
-def page_status(conn, account_id):
+def page_status(conn, account_id, now=None):
     """What the Playlists and Library pulls pages' status line shows (§3.3): "not_running" while this
     process has no scheduler for the account (a dev checkout), "off", "waiting"
-    or "at" with the time, plus the standing failure when there is one."""
+    or "at" with the time, plus the standing failure when there is one.
+
+    Normally the scheduler's own answer from its last visit. Within one tick of a
+    completed pull it is worked out from the stored times instead (owner's call,
+    2026-12-11): the scheduler has not looked again yet, and the line would show the
+    time the pull just replaced. Only for that minute, so if the two ever disagreed the
+    page would be wrong for a minute at most, never for longer."""
     entry = next_refresh_at(account_id)
+    now = now or datetime.now(timezone.utc)
+    last = last_pull(conn)
+    if entry is not None and last is not None and now - last < timedelta(seconds=_TICK_SECONDS):
+        state, due = plan(conn, account_id, now)
+        entry = _iso(due) if state == "at" else state
     if entry is None:
         state, at = "not_running", None
     elif entry in (OFF, WAITING):

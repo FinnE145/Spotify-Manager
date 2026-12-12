@@ -1,0 +1,7 @@
+{#- When the next automatic refresh is, for the Playlists and Library pulls status lines.
+    Rendered on page load and again by /api/snapshot/status, which snapshot.js swaps in,
+    so a refresh that has just finished moves the line without a reload. -#}
+{% if autorefresh_status.state == 'at' %}<span data-datetime="{{ autorefresh_status.at }}">{{ autorefresh_status.at }}</span>
+{%- elif autorefresh_status.state == 'off' %}Off
+{%- elif autorefresh_status.state == 'waiting' %}Waiting for the first pull
+{%- else %}Not running here{% endif %}

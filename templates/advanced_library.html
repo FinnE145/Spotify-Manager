@@ -35,10 +35,7 @@
     </p>
     <p class="meta">
       Next automatic refresh:
-      {% if autorefresh_status.state == 'at' %}<span data-datetime="{{ autorefresh_status.at }}">{{ autorefresh_status.at }}</span>
-      {% elif autorefresh_status.state == 'off' %}Off
-      {% elif autorefresh_status.state == 'waiting' %}Waiting for the first pull
-      {% else %}Not running here{% endif %}
+      <span id="next-refresh">{% include "_next_refresh.html" %}</span>
       {% if autorefresh_status.failed_at %}
       &middot; <span class="error"><i class="bi bi-exclamation-triangle-fill"></i> Last automatic refresh failed: {{ autorefresh_status.failed_error }},
       <span data-datetime="{{ autorefresh_status.failed_at }}">{{ autorefresh_status.failed_at }}</span></span>

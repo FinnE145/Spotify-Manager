@@ -20,6 +20,13 @@ entry. It also takes **flash notices** (§4), which the owner pulled in while pl
 - **§6 step 3 keeps a decision that only says its tracks are different songs.** On the production copy step 3 as first built deleted 2,936 of 2,991 own decisions: 489 were decisions putting tracks together (the measurement's population), and about 2,460 only kept tracks apart (the old cross-group reviewed pairs), which the rules "agreed" with by saying nothing about them. Deleted, a later guess could join those tracks while the pair stayed reviewed, so the queue would never offer it.
 - **A scheduler hold ends once a pull completes after it was set.** The one-try-per-interval hold was set from the old interval and outlived a change to a shorter one (Weekly to 6 hours after a run waited a week). It stands in for a run that may never complete, so a completed one ends it and the plan counts from that pull (D8).
 
+**Changed after AF1 shipped (2026-12-11, the owner's call).**
+- **The next-refresh line counts from a pull that has just completed.** It showed the scheduler's answer from its
+  last visit, so after a click's refresh it kept the replaced time until the next tick and a reload. Within one tick
+  (60s) of the last completed pull, `autorefresh.page_status` works it out from the stored times (`plan`) instead,
+  and only then, so a disagreement between the two could show for a minute at most. `/api/snapshot/status` carries
+  the line (`_next_refresh.html`), which `snapshot.js` swaps in, so it moves the moment a refresh finishes.
+
 **Estimate.** From the recorded times: AE1's verify took ~1h55m against ~1h30m, and its implement's elapsed time
 spans a night and says little; the AB steps' implements ran ~10m–55m each against estimates that were high every
 time. AE2 touches about as much as AE1: a scheduler, a setting, the notices, a second kind of auto decision through
@@ -113,7 +120,8 @@ calls `snapshot.start_refresh()`, which takes the account's job slot like the bu
 ### 3.3 What the pages show
 
 - `/dev/snapshot`'s status line gains: next automatic refresh (a time, "Off", "Waiting for the first pull", or
-  "Not running here" when this process has no scheduler) and the last automatic failure if one stands.
+  "Not running here" when this process has no scheduler) and the last automatic failure if one stands. (Since AF1
+  the line is on Playlists and Library pulls; within a tick of a completed pull it counts from that pull, above.)
 - The two banners of §4.2.
 
 ## 4. Notices

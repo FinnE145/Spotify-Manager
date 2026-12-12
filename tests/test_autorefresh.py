@@ -1,6 +1,7 @@
 """Automatic library refresh (docs/specs/everyone-settings-AE2.md §3, §4.2, §9)."""
 
 import os
+import re
 from datetime import timedelta
 
 import pytest
@@ -486,7 +487,7 @@ def test_dev_snapshot_says_when_the_next_automatic_refresh_is(client, conn, star
         _pass()
     page = client.get("/playlists").get_data(as_text=True)
     line = page.split("Next automatic refresh:")[1].split("</p>")[0]
-    assert " ".join(line.split()).startswith(expected)
+    assert " ".join(re.sub(r"<[^>]+>", " ", line).split()).startswith(expected)
     assert "Last automatic refresh failed" not in line
 
 
@@ -520,3 +521,45 @@ def test_a_spotify_error_is_reported_by_its_status_never_its_text(conn, fake_spo
     monkeypatch.setattr(snapshot, "_sync_playlists_and_get_targets", refuse)
     snapshot._run_pull(False, True)
     assert db.get_meta(conn, snapshot.AUTO_FAILED_ERROR_KEY) == "Spotify answered 403"
+
+
+def _next_line(client):
+    page = client.get("/playlists").get_data(as_text=True)
+    return page.split("Next automatic refresh:")[1].split("</p>")[0]
+
+
+def test_within_a_tick_of_a_completed_pull_the_line_counts_from_it(client, conn, started):
+    # source: owner's call 2026-12-11 (after AF1) -- within one checking period of the last
+    # completed pull the page works out the next time from the stored times, since the
+    # scheduler has not looked again yet; the status poll carries the same line.
+    _connect(conn, last_refresh_ago=timedelta(hours=8), interval="12h")
+    _pass()
+    assert f'data-datetime="{_iso(FROZEN_NOW + timedelta(hours=4))}"' in _next_line(client)
+
+    just_now = FROZEN_NOW - timedelta(seconds=30)
+    db.set_meta(conn, "last_refresh_at", _iso(just_now))  # a click's refresh just finished
+    conn.commit()
+
+    expected = f'data-datetime="{_iso(just_now + timedelta(hours=12))}"'
+    assert expected in _next_line(client)
+    assert expected in client.get("/api/snapshot/status").get_json()["next_refresh_html"]
+
+
+def test_past_a_tick_the_line_is_the_schedulers_own_answer(client, conn, started):
+    # source: owner's call 2026-12-11 (after AF1) -- the stored times are used only within
+    # one checking period, so a disagreement between them and the scheduler shows for a
+    # minute at most; after that the page shows what the scheduler decided.
+    _connect(conn, last_refresh_ago=timedelta(hours=8), interval="12h")
+    _pass()
+    db.set_meta(conn, "last_refresh_at", _iso(FROZEN_NOW - timedelta(minutes=2)))
+    conn.commit()
+
+    assert f'data-datetime="{_iso(FROZEN_NOW + timedelta(hours=4))}"' in _next_line(client)
+
+
+def test_a_just_finished_pull_with_no_scheduler_here_still_says_not_running(client, conn):
+    # source: everyone-settings-AE2.md §3.3 -- "Not running here when this process has no
+    # scheduler"; the one-tick rule never invents a time for a process that has none.
+    _connect(conn, last_refresh_ago=timedelta(seconds=10), interval="12h")
+
+    assert " ".join(re.sub(r"<[^>]+>", " ", _next_line(client)).split()).startswith("Not running here")

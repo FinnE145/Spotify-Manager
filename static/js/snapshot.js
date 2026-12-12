@@ -273,6 +273,13 @@
       setField("requests", status.requests);
       setDateField("last_full_pull_at", status.last_full_pull_at);
       setDateField("last_refresh_at", status.last_refresh_at);
+      // The next-refresh line, server-rendered, so a refresh that has just finished
+      // moves it without a reload. Re-run the time pass over what was swapped in.
+      const nextRefresh = document.getElementById("next-refresh");
+      if (nextRefresh && status.next_refresh_html !== undefined) {
+        nextRefresh.innerHTML = status.next_refresh_html;
+        applyRelativeTimes(nextRefresh);
+      }
 
       backfillPending = status.backfill_pending > 0;
       if (status.action) lastAction = status.action;

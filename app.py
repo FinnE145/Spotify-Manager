@@ -1515,6 +1515,11 @@ def create_app():
         conn = db.get_db()
         status = snapshot.get_status()
         status.update(snapshot.summary_counts(conn))
+        # The next-refresh line, so a page watching a refresh finish shows the new time
+        # without a reload (autorefresh.page_status says when it is worked out here).
+        status["next_refresh_html"] = render_template(
+            "_next_refresh.html", autorefresh_status=autorefresh.page_status(conn, g.account_id)
+        )
         return jsonify(status)
 
     @app.route("/api/snapshot/exclude", methods=["POST"])
