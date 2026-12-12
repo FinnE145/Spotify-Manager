@@ -10,13 +10,13 @@
 
 ## Spec index
 
-What each of the 30 indexed specs in `docs/specs/` actually covers, and the code it's
+What each of the 35 indexed specs in `docs/specs/` actually covers, and the code it's
 authoritative for — built during P1 (`docs/codebase-health/P1_spec_audit.md`) after tracing a
 cross-module question (which spec introduced `jobs.py`'s single-lock design?) through four
 files before landing on the answer. This table exists so that question, and ones like it, are
 a lookup from now on rather than a re-derivation. `codebase-health-P.md` itself isn't in the
-30 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
-is why `docs/specs/` holds 31 files against 30 rows.
+35 — it's the standing approach doc for this step, not an audited spec (see its own §0), which
+is why `docs/specs/` holds 36 files against 35 rows.
 
 **Every new spec gets a row here as it is written**, with `no` in the P1 column — that step
 postdates the audit. `mutation-sweep-S.md` was missed when it landed and is added back below;
@@ -59,6 +59,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
 | `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `everyone-settings-AE2.md` | Automatic library refresh per account (Default 12h with an adaptive skip over 150 requests a day, fixed intervals, Off; production-only; retries a busy slot; waits for the first pull), flash notices in both page shells replacing `/settings`' query strings plus standing refresh banners, auto-group as certain (today's rule, 5s tolerance, case-blind ISRC) and guessed (the queue's pre-fill plus three fixes, applied by default, still in the queue, beaten by any hand decision), and `migrate_ae2`, the owner's one-time account update (which keeps every decision that only keeps tracks apart) | `autorefresh.py`, `snapshot.py`, `serve.py`, `canonical_detect.py`, `canonical_autogroup.py`, `decisions.py`, `db.py`, `migrate_ae2.py`, `app.py`, `templates/` | AE2 | no |
+| `advanced-mode-AF1.md` | Advanced options: the seven `/dev` pages split into four normal pages (Playlists, Plays, Grouping and Aliases, Data Import) and five Advanced pages in a sidebar layout behind a per-account switch that 404s them; the home page's suggestions queue with dismissals; the round-trip started automatically in production after each completed pull and after an import; v1's playlist `last_changed` sort | `app.py`, `suggestions.py`, `roundtrip.py`, `autorefresh.py`, `jobs.py`, `db.py`, `resources.py`, `api.py`, `templates/` | AF1 | no |
 | `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
 | `accounts-AB1.md` | Accounts and sign-in: flow-auth's standard code ported (owner sign-up, password + TOTP/emailed codes, passkeys, recovery codes, 40-day sign-ins, the gate over every route), the Spotify sign-in moved behind it to `/spotify/login`, the gate's origin check replacing `cross-site-writes.md`'s hook, v1 left open until AB3 | `auth/`, `app.py` (hooks, `/health`, `/spotify/login`), `config.py`, `templates/base.html` (account menu), `deploy/` | AB1 | no |
@@ -205,11 +206,13 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens) ✅
   ──► AE1 (Symr for everyone — generations as a choice, whose playlists count, scoring without tenure) ✅
   ──► AE2 (Symr for everyone — automatic library refresh, a looser auto-group) ✅
-  ──► AF (dev mode + the admin portal)
+  ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch)
+  ──► AF2 (the admin portal — catalog-wide controls)
+  ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap)
   ──► F (listening stats data — the totals, top lists and rollups G draws)
   ──► G (the visual stats pages over F's data — Wrapped-style, charts, covers — plus the site-wide UI: navbar, shell)
-  ──► G2 (UI clean-up of what isn't stats — canvas, dev pages, … — setting the tone AD's walkthrough follows)
-  ──► AD (onboarding — setup guides + a walkthrough of the site)
+  ──► G2 (UI clean-up of what isn't stats — canvas, the Advanced pages, … — setting the tone AD2's walkthrough follows)
+  ──► AD2 (onboarding — the walkthrough of the site)
   ──► AH (legal pages — privacy policy, cookies, terms; written and linked)
   ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
   ──► Y (entity browser — the browse UI over Z1's list endpoints)
@@ -321,11 +324,19 @@ will need redoing for anyway — AB1's account menu goes into today's navbar kno
 where the site's tone for AD's walkthrough is set: G2 designs with that walkthrough in mind, and AD
 still writes it. The order is AF ──► F ──► G ──► G2 ──► AD.
 
-**AH sits between AD and AB4 — Finn's call, 2026-12-08.** Nobody outside Finn signs up before
+**AH sits between AD and AB4 — Finn's call, 2026-12-08.** (Since AD's split, between AD2 and AB4.) Nobody outside Finn signs up before
 AB4, and nobody should be able to sign up without a privacy policy and terms to agree to.
 
 **AG sits after AA, some time after release — Finn's call, 2026-12-08.** Nothing about going public
 needs it; it needs AB1's email sender and F's stats to exist first.
+
+**AF and AD split, and AD1 jumps F, G and G2 — the owner's call, 2026-12-12, while planning AF1.** AF became
+AF1 (the dev pages split into real pages and an Advanced switch) and AF2 (the admin portal), in that order. AD
+became AD1 (the setup guides, the setup quiz, the first pull, the round-trip playlist button, the scrobbler choice)
+and AD2 (the walkthrough of the site). **AD1 comes straight after AF2**, ahead of F: onboarding has grown enough to
+be decided on its own, so it is built with plain Bootstrap and does not wait for G2's styling ("enough to decide with
+that flow without also deciding UI styling"). **AD2 stays after G2**, since the walkthrough documents pages F, G and
+G2 change. The order is now AF1 ──► AF2 ──► AD1 ──► F ──► G ──► G2 ──► AD2 ──► AH ──► AB4.
 
 **Labels after Z are two letters: AA, AB, …** (Finn's call, 2026-09-29, when Z ran out). They are
 labels, not an order, like every letter above: AB, authentication, sits **before** AA, the MCP
@@ -626,8 +637,9 @@ when it goes public and what it shows is decided before anyone else sees it. Spl
   brainstorm below describes, plus the site's shell around them: the navbar (AB1's account menu
   included) and the page layout most of the site will need redoing for.
 - **G2 — the UI clean-up of what isn't stats.** The canvas page, the dev pages (whatever AF leaves
-  of them) and the like, brought into G's look. **G2 sets the tone AD's walkthrough follows**:
-  designed with that walkthrough in mind; AD still writes it. (Before that it was deferred: the full inventory is carried in
+  of them, the Advanced pages since AF1) and the like, brought into G's look, plus AD1's onboarding pages, built
+  in plain Bootstrap before it. **G2 sets the tone AD2's walkthrough follows**: designed with that walkthrough in
+  mind; AD2 still writes it. (Before that it was deferred: the full inventory is carried in
 `feature_ideas.md` under *Listening analytics*, and G waited on the Power BI prototype step and the
 still-open charting-library choice — whether either gate still stands is this step's to decide.)
 
@@ -2012,7 +2024,20 @@ need no flag yet; each such feature ships behind its own setting when built (`fe
 
 ## AF — Dev mode and the admin portal
 
-**Not specced.** Own `/flow plan` session, after **AE**. Added 2026-12-08, Finn's call.
+**Split into AF1 and AF2 while planning (owner's call, 2026-12-12)**, both on `feat/dev-mode-AF`, each with its own
+spec and three phases:
+
+- **AF1 → `docs/specs/advanced-mode-AF1.md`** (specced 2026-12-12). "Dev mode" is called **Advanced options** in the
+  UI and `/advanced` in URLs. Today's seven `/dev` pages become four normal pages (Playlists, Plays, Grouping and
+  Aliases, Data Import) and five Advanced pages in a sidebar layout (Library pulls, Grouping with the review queues,
+  Data Import with the scrobbler, Round-trip, Scoring), with cross-links between each pair; a per-account switch, off
+  by default, 404s the Advanced pages and their endpoints. Also a suggestions queue on the home page, and the
+  round-trip running by itself in production after each completed pull and right after an import. Planning found
+  nothing on the dev pages acts on the whole catalog, so AF1 needs no admin gate.
+- **AF2 — the admin portal. Not specced.** Own `/flow plan` session, right after AF1. The second bullet below is
+  all of it.
+
+The original entry, added 2026-12-08, Finn's call:
 
 - **Move everyday tools out of `/dev` into the main site.** Several dev pages are things any account
   needs (pulling the library, importing history, the round-trip, the review queue, artist
@@ -2029,8 +2054,14 @@ need no flag yet; each such feature ships behind its own setting when built (`fe
 
 ## AD — Onboarding
 
-**Not specced.** Own `/flow plan` session, after **G2** and before **AB4** (moved ahead of AB4
-2026-12-08, Finn's call). Added 2026-12-08, Finn's call: the guides
+**Split into AD1 and AD2 (owner's call, 2026-12-12, while planning AF1).** Each is its own `/flow plan` session.
+- **AD1 — setup. Not specced.** Right after **AF2**, ahead of F. The setup guides, the first pull, the setup quiz, the
+  round-trip playlist's "Create it for me" button and the scrobbler choice below. **Plain Bootstrap**: it does not
+  wait for G2's styling.
+- **AD2 — the walkthrough of the site. Not specced.** After **G2**, before AH and AB4: the walkthrough bullet below,
+  since it documents the pages F, G and G2 change. AF1 renamed dev mode to **Advanced options**.
+
+The original entry (moved ahead of AB4 2026-12-08, Finn's call), added 2026-12-08, Finn's call: the guides
 that make Symr usable by someone who has never seen it.
 
 - **Setup guides:** creating a Spotify developer app (with the redirect URI to register) and entering
@@ -2061,12 +2092,12 @@ that make Symr usable by someone who has never seen it.
 - **The round-trip playlist's "Create it for me" button** (AE1, on `/settings`) moves into onboarding.
 - **Offer to turn the scrobbler off.** AB2 starts it on for every account (owner's call, 2026-12-10);
   onboarding is where a new person chooses.
-- **A walkthrough of the site:** what each page does, what to click, and in what order on day one —
-  including what dev mode (AF) shows.
+- **(AD2) A walkthrough of the site:** what each page does, what to click, and in what order on day one —
+  including what Advanced options (AF1) shows.
 - **Placed after AF, F, G and G2** because it documents the pages and settings AE, AF, F, G and G2
   settle (G2 sets the tone the walkthrough follows);
   written before them it would describe a site that is about to change. It comes before AB4 so the
-  site is documented on the day it goes public.
+  site is documented on the day it goes public. **Since the split this holds for AD2 only**; AD1 comes before F.
 
 ---
 

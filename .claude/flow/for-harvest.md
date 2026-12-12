@@ -91,3 +91,19 @@ Each note goes under a dated heading saying where it came from (the step and pha
   the page, and each page doing its own. One flash partial included by every shell (the auth layer's too, under
   its CSP) serves every page; a background job's notice needs a stored condition read by a context processor
   instead, since a flash lives in a browser's session.
+
+## 2026-12-12 — Symr, AF1 plan (the owner asked for this one)
+
+- **A session that runs all three phases still runs them as three.** A roadmap step still gets its spec, written
+  and committed at the end of Plan; then an explicit shift to Implement, then to Verify, each shift announced and
+  confirmed by the owner before it starts. Before Implement, ask the owner to switch the model to Sonnet; before
+  Verify, back to Opus. Trap: the environment block naming the model is written at session start, so after a
+  mid-session switch it is stale; the phases already say to take the owner's word then, and this is the case
+  where that rule is hit every time.
+- **A `/flow all` command**, so the owner types that instead of `/flow plan implement verify …`. It starts as
+  Plan; when Plan is done it loads `phases/implement.md` (whose model check is the reminder to switch to Sonnet),
+  and when Implement is done it loads `phases/verify.md` (whose check is the reminder to switch back to Opus).
+  The command file holds only the basics: that this is all three phases in one session, run as above; that it
+  may object up front if the step looks too large for one session; the sequential loading of each phase file;
+  and the model switches. Proposed home: `commands/all.md`, plus a row in `SKILL.md`'s route table and its
+  session-naming rule (the existing `Plan implement verify A` form).
