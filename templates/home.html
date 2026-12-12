@@ -16,7 +16,7 @@
       <li class="list-group-item d-flex align-items-center gap-2" data-suggestion="{{ s.kind }}">
         <span class="flex-grow-1">
           {% if s.kind == 'generation' %}<code>{{ s.name }}</code> looks like a new generation. Add it?
-          {% elif s.kind == 'artists' %}{{ "{:,}".format(s.count) }} duplicate artist{{ "" if s.count == 1 else "s" }} to check
+          {% elif s.kind == 'artists' %}{{ "{:,}".format(s.count) }} possible duplicate artist pair{{ "" if s.count == 1 else "s" }} to check
           {% elif s.kind == 'aliases' %}{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} need{{ "s" if s.count == 1 }} a manual alias
           {% elif s.kind == 'loader' %}{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} can't be looked up without a round-trip playlist
           {% endif %}

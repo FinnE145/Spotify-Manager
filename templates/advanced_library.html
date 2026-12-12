@@ -143,7 +143,16 @@
   <hr>
 
   <section>
-    <h2>Recent changes</h2>
+    {# Collapsed like the playlists above it (owner's call at AF1's verify): the feed is
+       for looking something up, not for reading on every visit. #}
+    <h2 class="collapse-heading">
+      <button type="button" class="btn" data-bs-toggle="collapse"
+              data-bs-target="#changes-body" aria-expanded="false"
+              aria-controls="changes-body">
+        Recent changes ({{ "{:,}".format(changes|length) }})
+      </button>
+    </h2>
+    <div class="collapse" id="changes-body">
     {% if changes %}
     <table class="table table-sm table-hover align-middle">
       <thead>
@@ -170,6 +179,7 @@
     {% else %}
     <p class="empty">No changes detected yet.</p>
     {% endif %}
+    </div>
   </section>
 </main>
 <script src="{{ url_for('static', filename='js/snapshot.js') }}"></script>

@@ -1510,3 +1510,13 @@ td.gen-cell.filled {
 .advanced-main .page {
   margin-left: 0;
 }
+
+/* The round-trip's sticky bar breaks out of its column to the viewport's edges, which
+   in the Advanced layout covers the sidebar (found at AF1's verify). Here it spans the
+   page's own column instead. */
+.advanced-main .action-bar {
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+}

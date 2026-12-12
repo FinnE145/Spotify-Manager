@@ -5,12 +5,16 @@ that want this account's attention, gathered from the pages that own them.
 was dismissed. **Dismissing hides a suggestion until something new arrives**: each
 kind has a set of identities (the candidate pairs, the uris, the playlist id), a
 dismissal stores the set as the *server* computes it at that moment -- never what the
-browser says -- and a suggestion shows only while its current set has a member the
-stored one lacks. A shrinking set therefore never brings one back, and one new
-member does.
+browser says -- and a dismissed suggestion comes back once its current set has a
+member the stored one lacks. A shrinking set therefore never brings one back, and
+one new member does, whatever the total. **Once back, it stays** until it is
+dismissed again or its set empties (owner's call at AF1's verify): coming back
+deletes the stored dismissal, or acting on the new member alone would hide it
+again while older ones are still waiting.
 
 Reads `generations`, `artists` and `roundtrip`; writes only its own `meta` keys
-(`suggestion_dismissed:<kind>`). Nothing imports it but app.py. Later kinds (an
+(`suggestion_dismissed:<kind>`), and `for_home` deletes one only when its kind
+comes back, so a home page load takes a write lock at most once per return. Nothing imports it but app.py. Later kinds (an
 out-of-date versioned playlist name, a catch-all playlist missing tracks, ...) are
 added here by the features that bring them.
 """
@@ -89,12 +93,16 @@ def _stored(conn, kind):
 
 def for_home(conn):
     """The rows to render, in KINDS order: `{"kind", "count"}`, plus `playlist_id`
-    and `name` for a generation. Absent kinds are simply not in the list."""
+    and `name` for a generation. Absent kinds are simply not in the list. Deletes the
+    dismissal of a kind that has come back; the caller commits."""
     rows = []
     for kind in KINDS:
         members = _members(conn, kind)
-        if not members - _stored(conn, kind):
+        stored = _stored(conn, kind)
+        if not members - stored:
             continue
+        if stored:
+            conn.execute("DELETE FROM meta WHERE key = ?", (KEY_PREFIX + kind,))
         row = {"kind": kind, "count": len(members)}
         if kind == "generation":
             pending = generations.pending_new_generation(conn)

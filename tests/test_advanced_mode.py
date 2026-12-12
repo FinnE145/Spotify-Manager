@@ -61,8 +61,11 @@ def test_the_normal_routes_are_never_gated_by_the_switch(client, corpus, conn, s
     cases = [c for c in routes_catalog.cases_for(conn) if c.endpoint in normal and not c.advanced]
     assert {c.endpoint for c in cases} == normal
 
-    for case in cases:
+    # Every case the catalog does not flag, not only the spec's named Normal list: a
+    # gate added to some other route would otherwise 404 in the sweep unnoticed.
+    for case in [c for c in routes_catalog.cases_for(conn) if not c.advanced]:
         assert not gated(routes_catalog.issue(client, case)), case.slug
+        assert not db.advanced_enabled(conn), case.slug  # nothing in the sweep turned it on
 
 
 def test_the_pages_render_with_the_switch_on(client, conn, advanced_on):
@@ -481,14 +484,15 @@ def test_no_suggestions_section_when_there_is_nothing(client, conn):
 
 
 def test_the_artists_suggestion_shows_with_its_count_and_link(client, conn):
-    # source: advanced-mode-AF1.md §6 -- the `artists` kind: "n duplicate artists to
-    # check", arrow to /grouping#artists.
-    _same_name_artists(conn, ["ar-1", "ar-2", "ar-3"])
+    # source: advanced-mode-AF1.md §6 -- the `artists` kind: "n possible duplicate artist
+    # pairs to check" (n counts pairs: three same-named artists are three pairs), arrow to
+    # /grouping#artists.
+    _same_name_artists(conn, ["ar-1", "ar-2", "ar-3", "ar-4"])
 
     body = client.get("/").get_data(as_text=True)
 
     assert _suggested(client) == ["artists"]
-    assert "3 duplicate artists to check" in body
+    assert "6 possible duplicate artist pairs to check" in body
     assert 'href="/grouping#artists"' in body
 
 
@@ -845,3 +849,173 @@ def test_the_scheduler_is_still_the_only_thing_that_starts_a_round_trip_unasked(
     import inspect
 
     assert "running_here()" in inspect.getsource(roundtrip.maybe_auto_start)
+
+
+# -- Added at verify, from the mutants the tests above let through -----------------
+
+
+def test_a_suggestion_back_after_a_dismissal_counts_its_whole_set(client, conn):
+    # source: advanced-mode-AF1.md §6 -- "n possible duplicate artist pairs to check": n is what is
+    # there to check now, not only what arrived since the dismissal.
+    _same_name_artists(conn, ["ar-1", "ar-2"])
+    client.post("/suggestions/dismiss", data={"kind": "artists"})
+
+    _same_name_artists(conn, ["ar-3"])  # two new pairs beside the dismissed one
+
+    assert "3 possible duplicate artist pairs to check" in client.get("/").get_data(as_text=True)
+
+
+def test_a_run_started_in_the_same_second_the_pull_completed_counts_as_after_it(conn, auto):
+    # source: advanced-mode-AF1.md §7 -- the pull must be "later than its latest
+    # round-trip run's started_at": equal is not later.
+    conn.execute("INSERT INTO roundtrip_run (started_at, outcome) VALUES (?, 'completed')",
+                 (db.get_meta(conn, "last_refresh_at"),))
+    conn.commit()
+
+    tick()
+
+    assert auto.calls == []
+
+
+def test_an_import_starts_nothing_for_an_account_with_no_spotify_connection(conn, auto):
+    # source: advanced-mode-AF1.md "Where the implementation departed" -- the tick only
+    # visits connected accounts, so the import's start checks the connection itself.
+    conn.execute("UPDATE spotify_app SET token_enc = NULL WHERE id = 1")
+    conn.commit()
+
+    history_import._after_import(True)
+
+    assert auto.calls == []
+
+
+def test_an_import_reports_whether_it_succeeded_to_its_after_hook(conn, tmp_path):
+    # source: advanced-mode-AF1.md §7, Start 2 -- "when an import job finishes
+    # successfully": _run_import's return value is what _after_import is told.
+    good = tmp_path / "good"
+    good.mkdir()
+    assert history_import._run_import("reimport", str(good), "export.zip") is True
+
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "Streaming_History_Audio_2024.json").write_text("not valid json{", encoding="utf-8")
+    assert history_import._run_import("reimport", str(bad), "export.zip") is False
+
+
+def test_a_play_from_a_context_symr_does_not_hold_links_out_to_spotify(client, conn):
+    # source: advanced-mode-AF1.md §3.7 -- Played from through `context_link`, which links
+    # into Symr only when Symr has the entity.
+    builders.make_track(conn, "pt-1", name="Linked Song")
+    builders.make_play(conn, track_id="pt-1", ts=builders.days_ago(0),
+                       context_uri="spotify:playlist:notmineatall0000000000")
+    conn.commit()
+
+    row = client.get("/plays").get_data(as_text=True).split('id="plays-table"')[1]
+
+    assert "open.spotify.com/playlist/notmineatall0000000000" in row
+    assert 'href="/playlist/notmineatall0000000000"' not in row
+
+
+def test_a_switch_value_after_the_hidden_zero_must_be_zero_or_one(client, conn, advanced_on):
+    # source: advanced-mode-AF1.md §2.1 -- "an unknown value is a 400", including the
+    # checkbox's own value behind the form's hidden "0".
+    assert client.post("/settings/advanced", data={"advanced": ["0", "maybe"]}).status_code == 400
+    assert db.advanced_enabled(conn) is True
+
+
+def test_the_run_automatically_switch_saves_both_ways(client, conn):
+    # source: advanced-mode-AF1.md §7 -- "/settings' Round-trip playlist card gains a Run
+    # automatically switch, saved by its own form post." On by default.
+    assert roundtrip.auto_enabled(conn) is True
+
+    assert client.post("/settings/roundtrip-auto", data={"roundtrip_auto": ["0"]}).status_code == 302
+    assert roundtrip.auto_enabled(conn) is False
+    assert client.post("/settings/roundtrip-auto", data={"roundtrip_auto": ["0", "1"]}).status_code == 302
+    assert roundtrip.auto_enabled(conn) is True
+    assert client.post("/settings/roundtrip-auto", data={"roundtrip_auto": "maybe"}).status_code == 400
+    assert roundtrip.auto_enabled(conn) is True
+
+
+@pytest.mark.parametrize("arg", ["0", "-3", "x"])
+def test_an_unreadable_page_number_is_page_one(client, conn, arg):
+    # source: characterization -- _page_arg's "anything unreadable or below 1 is page 1".
+    _fifty_one_plays(conn)
+
+    body = client.get(f"/plays?page={arg}").get_data(as_text=True)
+
+    assert "Page 1 of 2" in body and "Song 00" in body
+
+
+def test_every_route_returns_non_5xx_with_the_switch_on(client, corpus, conn, stub_jobs, fake_spotify, advanced_on):  # noqa: F811
+    # source: P2_tests.md §4.6 -- the permanent non-5xx sweep. test_routes' sweep runs
+    # with Advanced off (the suite's default), where every Advanced route is the gate's
+    # 404 and its body never runs; this is the same sweep past the gate. The catalog's
+    # own settings_advanced case turns the switch off, so it is put back after each.
+    for case in routes_catalog.cases_for(conn):
+        resp = routes_catalog.issue(client, case)
+        db.set_advanced(conn, True)
+        conn.commit()
+        assert resp.status_code < 500, f"{case.slug} ({case.method} {case.path}) -> {resp.status_code}"
+        if case.advanced:
+            assert not gated(resp), case.slug
+
+
+def test_the_artists_section_links_each_sample_track(client, conn):
+    # source: advanced-mode-AF1.md verify (owner's call) -- the sample tracks link like
+    # the artist names beside them.
+    builders.make_artist(conn, "ar-1", name="Twin")
+    builders.make_artist(conn, "ar-2", name="Twin")
+    builders.make_track(conn, "t-one", name="First Song", artists=["ar-1"])
+    builders.make_track(conn, "t-two", name="Second Song", artists=["ar-2"])
+    conn.commit()
+
+    body = client.get("/grouping").get_data(as_text=True).split('id="artists"')[1]
+
+    assert 'href="/track/t-one">First Song' in body and 'href="/track/t-two">Second Song' in body
+
+
+def _artists_row(client):
+    body = client.get("/").get_data(as_text=True)
+    m = re.search(r'data-suggestion="artists".*?(\d+) possible duplicate', body, re.S)
+    return int(m.group(1)) if m else None
+
+
+def test_a_suggestion_that_came_back_stays_until_dismissed_or_empty(client, conn):
+    # source: advanced-mode-AF1.md §6 (owner's call at verify) -- once back it stays
+    # until it is dismissed again or its set empties, even when only pairs from before
+    # the dismissal are left.
+    _same_name_artists(conn, ["ar-1", "ar-2"])
+    client.post("/suggestions/dismiss", data={"kind": "artists"})
+    assert _artists_row(client) is None
+
+    _same_name_artists(conn, ["ar-3"])  # two new pairs: it comes back
+    assert _artists_row(client) == 3
+
+    artists.mark_not_same(conn, "ar-1", "ar-3")
+    artists.mark_not_same(conn, "ar-2", "ar-3")  # both new pairs decided
+    conn.commit()
+    assert _artists_row(client) == 1  # the pair from before the dismissal still waits
+
+    artists.mark_not_same(conn, "ar-1", "ar-2")
+    conn.commit()
+    assert _artists_row(client) is None  # empty
+
+    _same_name_artists(conn, ["ar-x", "ar-y"], name="Other")
+    assert _artists_row(client) == 1  # nothing dismissed any more: shown at once
+
+    client.post("/suggestions/dismiss", data={"kind": "artists"})
+    assert _artists_row(client) is None  # a fresh dismissal hides it again
+
+
+def test_a_dismissed_suggestion_comes_back_below_the_count_it_was_dismissed_at(client, conn):
+    # source: advanced-mode-AF1.md §6 (owner's call at verify) -- dismissed at 3, down to
+    # 1, then one new pair: back at 2, not held until the total passes 3 again.
+    _same_name_artists(conn, ["ar-1", "ar-2", "ar-3"])
+    client.post("/suggestions/dismiss", data={"kind": "artists"})
+    artists.mark_not_same(conn, "ar-1", "ar-2")
+    artists.mark_not_same(conn, "ar-1", "ar-3")
+    conn.commit()
+    assert _artists_row(client) is None
+
+    _same_name_artists(conn, ["ar-x", "ar-y"], name="Other")
+
+    assert _artists_row(client) == 2

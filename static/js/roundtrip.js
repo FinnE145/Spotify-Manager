@@ -264,6 +264,14 @@
     });
   }
 
+  function runPct(status) {
+    return `${status.batch_total ? Math.round((status.batch_done / status.batch_total) * 100) : 0}%`;
+  }
+
+  function backfillPct(status) {
+    return `${status.albums_total ? Math.round((status.albums_done / status.albums_total) * 100) : 0}%`;
+  }
+
   function poll() {
     // One loop drives both the round-trip's own status and the backfill
     // job's -- a second independent setTimeout chain would be two things to
@@ -286,19 +294,18 @@
           liveLine.textContent = status.running
             ? phaseLabel(status)
             : backfillPhaseLabel(backfillStatus);
-          const pct = status.running
-            ? (status.batch_total ? Math.round((status.batch_done / status.batch_total) * 100) : 0)
-            : (backfillStatus.albums_total
-                ? Math.round((backfillStatus.albums_done / backfillStatus.albums_total) * 100)
-                : 0);
-          progressFill.style.width = `${pct}%`;
+          progressFill.style.width = status.running ? runPct(status) : backfillPct(backfillStatus);
           stopBtn.disabled = live.stopping;
           stopBtn.textContent = live.stopping ? "Stopping…" : "Stop";
         } else if (sawRunning && status.finished_at) {
+          // From the final counts, not the last live frame: a run that finished between
+          // two polls otherwise stays drawn one batch (or album) short (AF1's verify).
+          progressFill.style.width = runPct(status);
           showDone(status);
           setBarState("done");
           sawRunning = false;
         } else if (sawBackfillRunning && backfillStatus.finished_at) {
+          progressFill.style.width = backfillPct(backfillStatus);
           showBackfillDone(backfillStatus);
           setBarState("done");
           sawBackfillRunning = false;

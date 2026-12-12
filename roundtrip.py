@@ -281,10 +281,14 @@ def requests_estimate(n_uris):
     return 2 * batches + 3
 
 
+def remaining_count(conn):
+    """How many uris the next run would send: `counts()`'s `remaining_uris` on its own,
+    for Data Import's one line, which has no use for the rest of `counts()`."""
+    return conn.execute("SELECT COUNT(*) FROM (" + _WORK_LIST_SQL + ")").fetchone()[0]
+
+
 def counts(conn):
-    remaining = conn.execute(
-        "SELECT COUNT(*) FROM (" + _WORK_LIST_SQL + ")"
-    ).fetchone()[0]
+    remaining = remaining_count(conn)
     batches = -(-remaining // BATCH_SIZE)  # ceil
     return {
         "remaining_uris": remaining,

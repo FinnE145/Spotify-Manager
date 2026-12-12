@@ -310,7 +310,7 @@ def test_reimport_never_tries_to_extract_a_zip(conn, folder):
 
 def test_a_failed_import_still_records_its_error_on_the_play_import_row(conn, folder):
     """`_finish` is what writes the error onto the play_import row that
-    `/dev/import` reads back -- it has to run even when the parse itself
+    `/advanced/import` reads back -- it has to run even when the parse itself
     blew up partway through, or a failed import would leave its row looking
     exactly like one still in progress."""
     # source: S_sweep.md §3 -- isnot at history_import.py:161
@@ -618,7 +618,7 @@ def test_tracks_never_played_only_counts_a_tracks_own_absence_of_plays(conn):
     assert counts["tracks_never_played"] == 1
 
 
-# -- app.py: /dev/import and its two POST routes -----------------------------
+# -- app.py: /import, /advanced/import and their POST routes -----------------------------
 
 
 def _reimport_button_tag(response):

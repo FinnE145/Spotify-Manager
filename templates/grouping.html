@@ -18,7 +18,7 @@
             <td>{{ entity_link('artist', side.artist_id, side.name) }}</td>
             <td>{{ side.track_count }}</td>
             <td>{{ side.album_count }}</td>
-            <td>{{ side.sample_tracks|join(" · ") }}</td>
+            <td>{% for t in side.sample_tracks %}{{ entity_link('track', t.track_id, t.name) }}{{ " · " if not loop.last }}{% endfor %}</td>
           </tr>
           {% endfor %}
         </tbody>

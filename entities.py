@@ -502,7 +502,7 @@ def playlist_detail(conn, playlist_id):
     # All 15 columns, named rather than `SELECT *` (P3_refactor.md §4.5) --
     # the template reads this row by name and wants most of it, so the list
     # is the whole table rather than a subset. Kept separate from
-    # snapshot.py's identical list on /dev/snapshot: a shared constant
+    # snapshot.py's identical list on /advanced/library: a shared constant
     # between the two modules would just become a cross-module import.
     playlist = conn.execute(
         "SELECT playlist_id, name, image_url, owner, track_count, pulled_at, "

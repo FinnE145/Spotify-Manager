@@ -371,9 +371,10 @@ def create_app():
 
     @app.route("/")
     def index():
-        return render_template(
-            "home.html", active="home", suggestions=suggestions.for_home(db.get_db())
-        )
+        conn = db.get_db()
+        rows = suggestions.for_home(conn)
+        conn.commit()  # a suggestion that came back drops its dismissal (§6)
+        return render_template("home.html", active="home", suggestions=rows)
 
     @app.route("/suggestions/dismiss", methods=["POST"], endpoint="suggestions_dismiss")
     def suggestions_dismiss():
@@ -577,7 +578,7 @@ def create_app():
             active="import_page",
             coverage=history_import.coverage_counts(conn),
             has_upload=history_import.latest_upload(conn) is not None,
-            remaining_uris=roundtrip.counts(conn)["remaining_uris"],
+            remaining_uris=roundtrip.remaining_count(conn),
             loader_set=bool(db.get_meta(conn, roundtrip.LOADER_META_KEY)),
         )
 

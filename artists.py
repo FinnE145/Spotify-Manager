@@ -298,7 +298,7 @@ def are_merged(conn, artist_id_a, artist_id_b):
 
 
 def shared_pair_rows(conn):
-    """For /grouping' "Show others' decisions": the alias decisions other accounts
+    """For /grouping's "Show others' decisions": the alias decisions other accounts
     made by hand over artists this account can see and has no decision over, each
     with both artists and whether they are merged here now."""
     from decisions import inherited_alias_pairs  # decisions imports this module
@@ -344,11 +344,13 @@ def _artist_rows(conn):
 
 
 def _sample_tracks(conn, artist_id, limit=4):
+    """A few of the artist's tracks, `{"track_id", "name"}`, so the page can link each
+    one the way it links the artist (owner's call at AF1's verify)."""
     return [
-        r["name"]
+        {"track_id": r["track_id"], "name": r["name"]}
         for r in conn.execute(
-            "SELECT t.name FROM track_artist ta JOIN track t ON t.track_id = ta.track_id "
-            "WHERE ta.artist_id = ? ORDER BY t.name LIMIT ?",
+            "SELECT t.track_id, t.name FROM track_artist ta JOIN track t ON t.track_id = ta.track_id "
+            "WHERE ta.artist_id = ? ORDER BY t.name, t.track_id LIMIT ?",
             (artist_id, limit),
         )
     ]

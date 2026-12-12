@@ -345,14 +345,16 @@ def test_candidate_pairs_carry_sample_tracks_for_the_page(conn):
 
     pair = artists.candidate_pairs(conn)[0]
 
-    assert pair["a"]["sample_tracks"] == ["Track t1"]
+    # source: advanced-mode-AF1.md verify (owner's call) -- each sample carries its id,
+    # so the page links it as it links the artist.
+    assert pair["a"]["sample_tracks"] == [{"track_id": "t1", "name": "Track t1"}]
     assert pair["a"]["track_count"] == 1
 
 
 def test_the_candidate_queue_samples_at_most_four_track_names_a_side(conn):
     """The sample is capped, and the cap is 4.
 
-    `artists.html` joins the whole list into one table cell, so the bound is
+    `grouping.html` puts the whole list into one table cell, so the bound is
     the only thing standing between a 300-track artist and 300 names in a
     row of the queue. The five names are inserted out of alphabetical order,
     so which four come back also pins the `ORDER BY t.name` rather than
@@ -372,9 +374,9 @@ def test_the_candidate_queue_samples_at_most_four_track_names_a_side(conn):
     pair = artists.candidate_pairs(conn)[0]
 
     assert (pair["a"]["artist_id"], pair["b"]["artist_id"]) == ("ar-many", "ar-one")
-    assert pair["a"]["sample_tracks"] == ["Alpha", "Bravo", "Charlie", "Delta"]
+    assert [t["name"] for t in pair["a"]["sample_tracks"]] == ["Alpha", "Bravo", "Charlie", "Delta"]
     # The cap is a cap, not a fixed width: a one-track artist samples one.
-    assert pair["b"]["sample_tracks"] == ["Solo"]
+    assert [t["name"] for t in pair["b"]["sample_tracks"]] == ["Solo"]
 
 
 def test_an_artist_with_no_credits_of_one_kind_counts_zero_not_one(conn):
