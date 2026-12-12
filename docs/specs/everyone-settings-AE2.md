@@ -10,11 +10,15 @@ entry. It also takes **flash notices** (§4), which the owner pulled in while pl
 - **Back-off.** A run that ends `RateLimited` stores `autorefresh_backoff_until` whoever started it, a click included, since nothing may spend a request into it. The "fall back to one interval" is dropped: `jobs.call` always has a `Retry-After` (1 second when the header is missing), so the stored time is always the run's own.
 - **Failure and back-off keys** are named and written in `snapshot.py` (`AUTO_FAILED_AT_KEY`, `AUTO_FAILED_ERROR_KEY`, `AUTO_BACKOFF_KEY`, `record_auto_failure`), not `autorefresh.py`: the run knows the outcome and `autorefresh` imports `snapshot`. The reason is built from the exception's kind (`Spotify answered 403`, `unexpected error (KeyError)`), never its text. A scheduler error outside a run (a locked database) is recorded the same way as `scheduler error (<class>)`.
 - **Default's skip** has no separate "and `last` is under 24h ago" test: once `last` is that old, `last + 24h` is already past, so the plain "held to `last + 24h`" is the same rule (a mutation of the clause survived, which is how this was found).
-- **Run state** is two in-process holds: the busy-slot retries of D5 and one interval after any started run, so a run that never completes is tried once per interval and not every minute.
+- **Run state** is two in-process holds: the busy-slot retries of D5 and one interval after any started run, so a run that never completes is tried once per interval and not every minute. A pull completing after a hold was set ends it (Verify, below).
 - **The partial** is `auth/templates/auth/_notices.html`, not `templates/`: the auth layer's own tests render its shell with no app templates folder. It also carries the scoring-failure banner, which now shows on the account pages too, and the auth shell loads the Bootstrap bundle for every page so an alert dismisses.
 - **"Finished" auto-group** (§6) is checked by the catalog's stored auto decisions equalling what `canonical_autogroup.compute` returns now, which is stronger than looking for a finished log row.
 - **§6 step 1** writes one own decision per set of tracks linked by joining pairs, not one per pair, and marks the joined pairs reviewed. **Step 3** keeps an agreeing decision that overrides an older kept one, because deleting it would give the older decision the last word again (the owner's own splits of same-ISRC pairs are the case); the rebuild check would otherwise refuse the whole run. It also withdraws each deleted decision's copy in the shared list, since a contribution without its author's decision is orphaned. The confirmation keeps the deleted decision's own `decided_at`.
 - **`decisions.rebuild(conn)`** is `build` without its commit, which the command needs to check a rebuild before keeping it.
+
+**Changed at Verify (2026-12-12), the owner's calls.**
+- **§6 step 3 keeps a decision that only says its tracks are different songs.** On the production copy step 3 as first built deleted 2,936 of 2,991 own decisions: 489 were decisions putting tracks together (the measurement's population), and about 2,460 only kept tracks apart (the old cross-group reviewed pairs), which the rules "agreed" with by saying nothing about them. Deleted, a later guess could join those tracks while the pair stayed reviewed, so the queue would never offer it.
+- **A scheduler hold ends once a pull completes after it was set.** The one-try-per-interval hold was set from the old interval and outlived a change to a shorter one (Weekly to 6 hours after a run waited a week). It stands in for a run that may never complete, so a completed one ends it and the plan counts from that pull (D8).
 
 **Estimate.** From the recorded times: AE1's verify took ~1h55m against ~1h30m, and its implement's elapsed time
 spans a night and says little; the AB steps' implements ran ~10m–55m each against estimates that were high every
@@ -211,8 +215,8 @@ has finished, and refuses otherwise.
    shares a song group with another track becomes its own song (a new own decision labelling it apart from the rest
    of that group, every pair reviewed).
 3. **Own decisions the rules fully agree with are deleted, their groups kept reviewed.** After 1 and 2, each own
-   grouping decision whose every pair, at every tier, the certain and guessed decisions already relate exactly as it
-   does is deleted, and its pairs are recorded as reviewed by a new **confirmation** own decision: pairs and no
+   grouping decision that puts at least two tracks in one song and whose every pair, at every tier, the certain and
+   guessed decisions already relate exactly as it does is deleted (a decision that only keeps tracks apart stays), and its pairs are recorded as reviewed by a new **confirmation** own decision: pairs and no
    labels, which the build marks reviewed and otherwise ignores, never contributed to the shared list. So the queue
    does not offer those groups again, and the account inherits whatever the rules say about them from now on.
 4. **Checks before the commit:** the account rebuilt from its decisions equals its state before the command plus
