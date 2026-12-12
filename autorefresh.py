@@ -64,7 +64,7 @@ _TICK_SECONDS = 60
 # In-process, keyed by account id; every one is lost on restart, deliberately.
 _running = False
 _next = {}   # what the last visit decided: an ISO time, OFF or "waiting"
-_hold = {}   # no attempt before this moment (datetime)
+_hold = {}   # (set at, no attempt before): both datetimes
 _busy = {}   # (first attempt, refusals so far) while the slot is busy
 
 WAITING = "waiting"
@@ -157,9 +157,25 @@ def plan(conn, account_id, now):
     return "at", due
 
 
-def _held(account_id, due):
-    hold = _hold.get(account_id)
-    return max(due, hold) if hold is not None else due
+def _held(account_id, due, last):
+    """`due` pushed out by the account's hold, unless a pull has completed since the
+    hold was set: a hold stands in for a run that may never complete, and once one
+    has, the plan already counts from it. Without that, a hold set under a longer
+    interval outlived a change to a shorter one (found at Verify, 2026-12-12)."""
+    entry = _hold.get(account_id)
+    if entry is None:
+        return due
+    since, until = entry
+    if last is not None and last >= since:
+        del _hold[account_id]
+        return due
+    return max(due, until)
+
+
+def _set_hold(account_id, now, until):
+    # Whole seconds, like the completion stamps it is compared with: a run that
+    # completes within the second it started must still end the hold.
+    _hold[account_id] = (now.replace(microsecond=0), until)
 
 
 def account_ids():
@@ -195,7 +211,7 @@ def _serve(account_id, now):
                 # Not due on its own account: nothing that was counting
                 # refusals is still true.
                 _busy.pop(account_id, None)
-            due = _held(account_id, due)
+            due = _held(account_id, due, last_pull(conn))
             _next[account_id] = _iso(due)
             if now >= due:
                 _attempt(account_id, conn, now)
@@ -211,18 +227,19 @@ def _attempt(account_id, conn, now):
         _busy.pop(account_id, None)
         # A run that does not complete leaves `last` where it was, which would
         # leave the account due on the next tick: one try per interval.
-        _hold[account_id] = now + interval
+        _set_hold(account_id, now, now + interval)
         _next[account_id] = _iso(now + interval)
         return
     first, refusals = _busy.get(account_id, (now, 0))
     refusals += 1
     if refusals <= len(_BUSY_RETRIES_SECONDS):
         _busy[account_id] = (first, refusals)
-        _hold[account_id] = first + timedelta(seconds=_BUSY_RETRIES_SECONDS[refusals - 1])
+        until = first + timedelta(seconds=_BUSY_RETRIES_SECONDS[refusals - 1])
     else:
         _busy.pop(account_id, None)
-        _hold[account_id] = first + interval
-    _next[account_id] = _iso(_hold[account_id])
+        until = first + interval
+    _set_hold(account_id, first, until)
+    _next[account_id] = _iso(until)
 
 
 def _loop():

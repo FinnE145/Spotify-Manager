@@ -299,3 +299,126 @@ def test_the_app_never_imports_the_command():
                 if "import migrate_ae2" in text or "from migrate_ae2" in text:
                     offenders.append(name)
     assert offenders == []
+
+
+# -- Verify's additions (2026-12-12) -----------------------------------------------------
+
+
+def test_a_decision_that_only_says_its_tracks_are_different_songs_is_kept(world):
+    # source: Verify 2026-12-12 (owner's call) -- the rules "agree" with a split only by saying nothing
+    # about its tracks; deleted, a later guess could join them with the pair still reviewed
+    decide(world, apart("u1", "q1"))
+
+    run(apply=True)
+    world.rollback()
+
+    kept = world.execute(
+        "SELECT decision_id FROM grouping_decision_track WHERE track_id = 'u1'"
+    ).fetchall()
+    assert len(kept) == 1
+    assert reviewed(world, "u1", "q1")
+
+
+def test_a_confirmation_keeps_the_time_the_deleted_decision_was_made(world):
+    # source: everyone-settings-AE2.md "Where the implementation departed" -- "The confirmation keeps
+    # the deleted decision's own decided_at"
+    world.execute("UPDATE grouping_decision SET decided_at = '2026-01-02T03:04:05Z' WHERE id IN "
+                  "(SELECT decision_id FROM grouping_decision_track WHERE track_id = 'q1')")
+    world.commit()
+
+    run(apply=True)
+    world.rollback()
+
+    assert [r[0] for r in world.execute(
+        "SELECT d.decided_at FROM grouping_decision d JOIN grouping_decision_pair p ON p.decision_id = d.id "
+        "WHERE p.track_id_a = 'q1' AND p.track_id_b = 'q2'"
+    ).fetchall()] == ["2026-01-02T03:04:05Z"]
+
+
+def test_withdrawing_a_shared_copy_makes_every_other_account_rebuild(world):
+    # source: everyone-settings-AE2.md "Where the implementation departed" -- step 3 "withdraws each
+    # deleted decision's copy in the shared list"; another account holds it until it rebuilds, which
+    # only a moved shared version tells it to (accounts-AB2.md §9)
+    db.begin_write(world)
+    version = db.shared_version(world)
+    deleted, _ = migrate_ae2._step_confirm(world, lambda line: None)
+    assert deleted >= 1
+    assert db.shared_version(world) > version
+    world.rollback()
+
+
+def test_a_voice_memo_split_leaves_the_rest_of_its_song_in_its_own_versions(world):
+    # source: everyone-settings-AE2.md §6 step 2 -- "labelling it apart from the rest of that group",
+    # which stays as it was
+    make(world, "m3", "Exile - Live", isrc="ISRC-E3", duration_ms=300_000, album="Album Three")
+    world.commit()
+    cat = db.connect_catalog()
+    autogroup.run(cat)
+    cat.close()
+    decisions.build(world)
+    assert groups(world, "m1")["song"] == groups(world, "m3")["song"]
+    assert groups(world, "m1")["version"] != groups(world, "m3")["version"]
+
+    run(apply=True)
+    world.rollback()
+
+    assert groups(world, "m1")["song"] == groups(world, "m3")["song"]
+    assert groups(world, "m1")["version"] != groups(world, "m3")["version"]
+    assert groups(world, "m2")["song"] != groups(world, "m1")["song"]
+
+
+def _state(groups, pairs=(), aliases="aliases", pins=frozenset()):
+    return {"groups": groups, "pairs": {p: "t" for p in pairs}, "aliases": aliases, "pins": set(pins)}
+
+
+BEFORE = _state({"a": (1, 1, 1, 1), "b": (2, 2, 2, 2), "c": (3, 3, 3, 3)}, pairs=[("a", "b")], pins={"a"})
+
+
+def test_the_rebuild_check_passes_an_identical_rebuild():
+    # source: everyone-settings-AE2.md §6 step 4 -- the baseline for the four refusals below
+    assert migrate_ae2._check_rebuild(BEFORE, BEFORE, BEFORE) == []
+
+
+@pytest.mark.parametrize(
+    "rebuilt, problem",
+    [
+        (_state(BEFORE["groups"], pins={"a"}), "reviewed pair(s) were lost"),
+        (_state(BEFORE["groups"], pairs=[("a", "b")], aliases="other", pins={"a"}), "aliases"),
+        (_state(BEFORE["groups"], pairs=[("a", "b")]), "pins differ"),
+        (_state({"a": (1, 1, 1, 1), "b": (1, 2, 2, 2), "c": (3, 3, 3, 3)}, pairs=[("a", "b")], pins={"a"}),
+         "rebuilt song groups"),
+    ],
+)
+def test_the_rebuild_check_refuses_each_kind_of_difference(rebuilt, problem):
+    # source: everyone-settings-AE2.md §6 step 4 -- "every pair reviewed before is reviewed after;
+    # aliases and pins unchanged"
+    assert any(problem in p for p in migrate_ae2._check_rebuild(BEFORE, BEFORE, rebuilt))
+
+
+def test_the_rebuild_check_refuses_losing_a_pair_this_run_reviewed():
+    # source: everyone-settings-AE2.md §6 step 3 -- a confirmation keeps the deleted decision's pairs reviewed
+    expected = _state(BEFORE["groups"], pairs=[("a", "b"), ("b", "c")], pins={"a"})
+    assert any("reviewed by this run" in p for p in migrate_ae2._check_rebuild(BEFORE, expected, BEFORE))
+
+
+def test_the_change_check_refuses_a_join_that_is_not_one_recording():
+    # source: everyone-settings-AE2.md §6 step 1 -- each join is one song, version and recording
+    expected = _state({"a": (1, 1, 1, 1), "b": (1, 1, 2, 2), "c": (3, 3, 3, 3)})
+    assert any("not one recording" in p for p in migrate_ae2._check_changes(BEFORE, expected, [["a", "b"]], []))
+
+
+def test_the_change_check_refuses_a_voice_memo_still_sharing_its_song():
+    # source: everyone-settings-AE2.md §6 step 2 -- "becomes its own song"
+    before = _state({"m": (1, 1, 1, 1), "x": (1, 2, 2, 2)})
+    assert any("voice memo" in p for p in migrate_ae2._check_changes(before, before, [], ["m"]))
+    split = _state({"m": (5, 5, 5, 5), "x": (1, 2, 2, 2)})
+    assert migrate_ae2._check_changes(before, split, [], ["m"]) == []
+
+
+def test_the_change_check_refuses_a_group_that_moved_with_no_join_or_split_in_it():
+    # source: everyone-settings-AE2.md §6 step 4 -- the live state differs from the old "by exactly
+    # the joins of step 1 and the splits of step 2"
+    moved = _state({"a": (1, 1, 1, 1), "b": (1, 1, 1, 1), "c": (3, 3, 3, 3)})
+    assert any("for no reason" in p for p in migrate_ae2._check_changes(BEFORE, moved, [], []))
+    # The same move is allowed when a join named those tracks.
+    assert migrate_ae2._check_changes(BEFORE, moved, [["a", "b"]], []) == []

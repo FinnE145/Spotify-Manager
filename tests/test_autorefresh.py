@@ -141,6 +141,10 @@ def test_an_unconnected_account_is_skipped_and_has_no_banner(conn, started):
     conn.commit()
     _pass()
     assert started.calls == [] and autorefresh.banner(conn) is None
+    # And with no pull ever completed, which is when a connected account would wait.
+    conn.execute("DELETE FROM meta WHERE key = 'last_refresh_at'")
+    assert autorefresh.last_pull(conn) is None
+    assert autorefresh.banner(conn) is None
 
 
 def test_the_setting_defaults_and_refuses_unknown_values(conn):
@@ -407,3 +411,112 @@ def test_one_accounts_error_never_stops_the_pass(conn, monkeypatch):
     finally:
         other.close()
     assert calls == [B]
+
+
+def test_an_error_inside_one_accounts_visit_is_recorded_for_it_and_never_stops_the_pass(conn, monkeypatch):
+    # source: everyone-settings-AE2.md §3.2 -- "catches around the whole visit: one account's failure
+    # is recorded for that account and never stops the others"; the reason names the class only
+    calls = []
+    real_plan = autorefresh.plan
+
+    def plan(c, account_id, now):
+        if account_id == A:
+            raise RuntimeError("secret detail that must not be shown")
+        return real_plan(c, account_id, now)
+
+    monkeypatch.setattr(autorefresh, "plan", plan)
+    monkeypatch.setattr(snapshot, "start_refresh", lambda auto=False: calls.append(api_log.current_account()) or True)
+    monkeypatch.setattr(autorefresh, "account_ids", lambda: [A, B])
+    _connect(conn, last_refresh_ago=timedelta(hours=13))
+    other = db.connect(B)
+    try:
+        _connect(other, last_refresh_ago=timedelta(hours=13))
+        _pass()
+    finally:
+        other.close()
+    assert calls == [B]
+    conn.rollback()
+    assert db.get_meta(conn, snapshot.AUTO_FAILED_ERROR_KEY) == "scheduler error (RuntimeError)"
+    assert autorefresh.banner(conn)["reason"] == "scheduler error (RuntimeError)"
+
+
+def test_a_shorter_interval_counts_from_the_last_completed_pull_not_the_old_hold(conn, started):
+    # source: Verify 2026-12-12 (owner's call) -- a completed pull ends the one-try-per-interval hold,
+    # so a changed interval applies from that pull (D8), not one old interval after the run started
+    _connect(conn, last_refresh_ago=timedelta(days=8), interval="7d")
+    _pass()
+    assert started.calls == [(A, True)]
+    finished = FROZEN_NOW + timedelta(minutes=2)
+    db.set_meta(conn, "last_refresh_at", _iso(finished))
+    autorefresh.set_interval(conn, "6h")
+    conn.commit()
+    _pass(finished + timedelta(hours=5, minutes=59))
+    assert len(started.calls) == 1
+    _pass(finished + timedelta(hours=6))
+    assert len(started.calls) == 2
+
+
+def test_a_run_completing_within_the_second_it_started_still_ends_the_hold(conn, started):
+    # source: Verify 2026-12-12 -- the completion stamp has whole seconds, the scheduler's clock does not
+    _connect(conn, last_refresh_ago=timedelta(days=8), interval="7d")
+    _pass(FROZEN_NOW + timedelta(microseconds=600_000))
+    db.set_meta(conn, "last_refresh_at", _iso(FROZEN_NOW))
+    autorefresh.set_interval(conn, "6h")
+    conn.commit()
+    _pass(FROZEN_NOW + timedelta(hours=6))
+    assert len(started.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "setup, expected",
+    [
+        (None, "Not running here"),
+        ("waiting", "Waiting for the first pull"),
+        ("off", "Off"),
+    ],
+)
+def test_dev_snapshot_says_when_the_next_automatic_refresh_is(client, conn, started, setup, expected):
+    # source: everyone-settings-AE2.md §3.3 -- "a time, Off, Waiting for the first pull, or Not
+    # running here when this process has no scheduler"
+    if setup == "waiting":
+        _connect(conn)
+        _pass()
+    elif setup == "off":
+        _connect(conn, last_refresh_ago=timedelta(hours=1), interval="off")
+        _pass()
+    page = client.get("/dev/snapshot").get_data(as_text=True)
+    line = page.split("Next automatic refresh:")[1].split("</p>")[0]
+    assert " ".join(line.split()).startswith(expected)
+    assert "Last automatic refresh failed" not in line
+
+
+def test_dev_snapshot_shows_the_next_time_and_a_standing_failure(client, conn, started):
+    # source: everyone-settings-AE2.md §3.3 -- the time, "and the last automatic failure if one stands"
+    _connect(conn, last_refresh_ago=timedelta(hours=1), interval="12h")
+    snapshot.record_auto_failure(conn, "Spotify answered 403")
+    conn.commit()
+    _pass()
+    page = client.get("/dev/snapshot").get_data(as_text=True)
+    line = page.split("Next automatic refresh:")[1].split("</p>")[0]
+    assert f'data-datetime="{_iso(FROZEN_NOW + timedelta(hours=11))}"' in line
+    assert "Last automatic refresh failed: Spotify answered 403" in line
+
+
+def test_an_unconnected_automatic_run_says_so(conn):
+    # source: everyone-settings-AE2.md §3.2 -- "A run that aborts (not connected, ...)" leaves a short
+    # reason; with no client the run cannot start
+    snapshot._run_pull(False, True)
+    assert db.get_meta(conn, snapshot.AUTO_FAILED_ERROR_KEY) == "not connected to Spotify"
+
+
+def test_a_spotify_error_is_reported_by_its_status_never_its_text(conn, fake_spotify, monkeypatch):
+    # source: everyone-settings-AE2.md §3.2 -- "a short reason, never a token or a response body"
+    class Refused(Exception):
+        http_status = 403
+
+    def refuse(*a, **k):
+        raise Refused("response body with secrets")
+
+    monkeypatch.setattr(snapshot, "_sync_playlists_and_get_targets", refuse)
+    snapshot._run_pull(False, True)
+    assert db.get_meta(conn, snapshot.AUTO_FAILED_ERROR_KEY) == "Spotify answered 403"

@@ -16,8 +16,9 @@ lives in the catalog, is written through the same connection and rolls back with
    within 5s that the account's groups put in different recordings is joined at song,
    version and recording (one new own decision per set of tracks linked that way).
 2. Every voice memo that shares a song group with another track becomes its own song.
-3. Own decisions the auto-group's certain and guessed decisions already agree with, at
-   every tier for every pair, are deleted, and their reviewed pairs are recorded by a
+3. Own decisions that put tracks in one song and that the auto-group's certain and
+   guessed decisions already agree with, at every tier for every pair, are deleted (one
+   that only says its tracks are different songs is kept), and their reviewed pairs are recorded by a
    confirmation decision (pairs and no labels: the build marks them reviewed and
    otherwise ignores them, and it is never contributed to the shared list).
 4. Before the commit: the account's groups rebuilt from its decisions equal the live
@@ -252,8 +253,18 @@ def _step_confirm(conn, out):
         labels = {t: l for t, l in d["labels"].items() if t in visible}
         older = {id(e): e for t in labels for e in kept_by_track[t]}.values()
         # Fewer than two labelled tracks relates nothing: it is already a bare
-        # confirmation, or too small to compare, and stays as it is.
-        if len(labels) < 2 or not _agrees(labels, held) or any(_contradicts(e, labels) for e in older):
+        # confirmation, or too small to compare, and stays as it is. A decision that
+        # only says its tracks are different songs stays too (the owner's call at
+        # Verify, 2026-12-12): the rules "agree" with it only by saying nothing about
+        # those tracks, and once deleted, a later guess could join them with the pair
+        # still reviewed, so the queue would never offer it again.
+        only_apart = len({l["song"] for l in labels.values()}) == len(labels)
+        if (
+            len(labels) < 2
+            or only_apart
+            or not _agrees(labels, held)
+            or any(_contradicts(e, labels) for e in older)
+        ):
             for t in labels:
                 kept_by_track[t].append(labels)
             continue

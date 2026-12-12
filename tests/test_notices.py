@@ -116,3 +116,34 @@ def test_an_unknown_refresh_interval_is_refused_and_changes_nothing(client, conn
     conn.rollback()
     assert resp.status_code == 400
     assert autorefresh.get_interval(conn) == "6h"
+
+
+def test_a_security_email_that_did_not_go_is_said_beside_the_saved_message(client, monkeypatch):
+    # source: everyone-settings-AE2.md §4.1 -- `?mail=` moves to a flash; CLAUDE.md Auth -- "No refusal
+    # or failure is silent: a failed send is shown on the page"
+    import app as app_module
+
+    def no_mail(*a, **k):
+        raise RuntimeError("mail down")
+
+    monkeypatch.setattr(app_module.auth_accounts, "notify", no_mail)
+    page = _follow(client, client.post("/settings/spotify-app/remove"))
+    assert "Spotify app removed." in page
+    assert re.search(r'role="alert">\s*<i class="bi bi-exclamation-triangle-fill[^>]*></i>Couldn&#39;t send the security email.', page)
+
+
+def test_a_sent_security_email_says_nothing_about_mail(client):
+    # source: everyone-settings-AE2.md §4.1 -- the mail problem only when the send failed
+    page = _follow(client, client.post("/settings/spotify-app/remove"))
+    assert "security email" not in page
+
+
+@pytest.mark.parametrize("path", ["/spotify/login", "/dev/snapshot"])
+def test_a_page_needing_an_app_sends_you_to_settings_saying_why(client, monkeypatch, path):
+    # source: everyone-settings-AE2.md §4.1 -- "including the two problem="no_app" redirects
+    # (require_spotify and /spotify/login)"
+    import app as app_module
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
+    resp = client.get(path)
+    page = _follow(client, resp)
+    assert page.count("Add a Spotify app here first.") == 1

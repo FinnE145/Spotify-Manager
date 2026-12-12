@@ -194,3 +194,27 @@ def test_no_account_can_run_or_undo_it_from_the_module():
     # source: §9.5 -- "no button, no undo route remains"
     assert not hasattr(autogroup, "undo")
     assert not hasattr(autogroup, "preview")
+
+
+def test_a_catalog_from_before_ae2_gains_the_certain_column_with_every_auto_row_certain(conn):
+    # source: everyone-settings-AE2.md §5.2 -- "certain INTEGER NOT NULL DEFAULT 1 (added by the
+    # catalog's migration, ALTER TABLE ... ADD COLUMN, so existing rows stay certain)"; production's
+    # catalog is at version 2 when the new code first starts
+    import sqlite3
+
+    import config
+    conn.close()
+    raw = sqlite3.connect(config.CATALOG_DB)
+    raw.execute("INSERT INTO shared_group_decision (source) VALUES ('auto')")
+    raw.execute("ALTER TABLE shared_group_decision DROP COLUMN certain")
+    raw.execute("PRAGMA user_version = 2")
+    raw.commit()
+    raw.close()
+
+    cat = db.connect_catalog()
+    try:
+        assert cat.execute("PRAGMA user_version").fetchone()[0] == db.CATALOG_SCHEMA_VERSION
+        assert [r[0] for r in cat.execute("SELECT certain FROM shared_group_decision")] == [1]
+        cat.execute("INSERT INTO shared_group_decision (source, certain) VALUES ('auto', 0)")
+    finally:
+        cat.close()
