@@ -81,7 +81,7 @@ Lives under the **Audit** page (`/audit`, whose stub was removed in AE1 until it
 - **Dashboards** — Finn experiments in Power BI on Windows first (raw data export), then reproduce the views he likes natively in JS. No Power BI built into Symr.
 
 ## Small loose ends
-- **`/dev/snapshot`'s counts include deleted playlists** — `Playlists (154)` and `146 / 154 pulled` still count a playlist that has been unfollowed/deleted (`snapshot.unfollowed_at` set), which can never be captured again. Left open at step W (ui-framework-W.md §9c, "leave for now"); the page is the one place that deliberately still lists them, so the fix is a decision about what the headline numbers mean, not a query change.
+- **`/advanced/library`'s (was `/dev/snapshot`) counts include deleted playlists** — `Playlists (154)` and `146 / 154 pulled` still count a playlist that has been unfollowed/deleted (`snapshot.unfollowed_at` set), which can never be captured again. Left open at step W (ui-framework-W.md §9c, "leave for now"); the page is the one place that deliberately still lists them, so the fix is a decision about what the headline numbers mean, not a query change.
 
 - **An automatic album backfill**, alongside AE2's automatic refresh (owner, 2026-12-11, planning AE2): AE2
   chains nothing onto a scheduled refresh, but the backfill may want to run on its own schedule too, with the same

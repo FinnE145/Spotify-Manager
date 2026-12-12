@@ -71,11 +71,11 @@ From the roadmap's AD entry and `CLAUDE.md`:
 | 10 | Scrobbler | `meta.scrobble_enabled`, absent means on; `scrobble.set_enabled`. One loop serves every account that has a token (`scrobble.serve_due`); about 100 minutes between polls, 14.4 requests a day (`roadmap.md` §R; `scrobbling-R.md` §4.2) | on (AB2, owner's call 2026-12-10) | Ask, **before Connect** | Off loses plays Spotify only serves for the last 50 (`docs/spotify_constraints.md`: "a missed window is unrecoverable"); on spends about 15 requests a day of the user's own quota |
 | 11 | Inherit other accounts' hand grouping decisions | `meta.inherit_shared`, `decisions.set_inherit`; absent means on (AB2b D18) | on | Default | Others' hand decisions apply to the user's groups; the user's own always win. Jargon-heavy, so not a quiz question |
 | 12 | Contributing own grouping decisions to the shared list | no switch (AB2b D17: "contributing is always on", the switch is AF's) | always on | Show | A privacy fact to disclose, not a choice (section 11, item 14) |
-| 13 | History export upload | `/dev/import`, `POST /api/history/import`; zip up to 150 MB (`config.MAX_CONTENT_LENGTH`; the owner's was about 66 MB) | none | Ask (do you have it, or need to request it) | Without it, scores rest on memberships and the scrobbler's recent plays only |
-| 14 | Round-trip run | `/dev/roundtrip`; cost `2 * ceil(n / 100) + 3` requests (`roundtrip.requests_estimate`); the owner's real runs were 125 requests for 6,085 uris and 33 for 1,465 (`roadmap.md` §D, §M) | not started | Offer after import, show the estimate | Spends quota; never writes anything but the loader playlist |
-| 15 | First pull | `/dev/snapshot` Full pull / Refresh; the owner's cost 232 requests for 143 pullable playlists (`roadmap.md`, "A full snapshot pull cost 232 requests") | not started | Must | Dev-mode quota exhaustion gives a lockout of about 24 hours (`docs/spotify_constraints.md`, "Rate limits") |
+| 13 | History export upload | `/import` (Data Import), `POST /api/history/import`; zip up to 150 MB (`config.MAX_CONTENT_LENGTH`; the owner's was about 66 MB) | none | Ask (do you have it, or need to request it) | Without it, scores rest on memberships and the scrobbler's recent plays only |
+| 14 | Round-trip run | automatic since AF1 (after each pull and each import; manual on `/advanced/round-trip`); cost `2 * ceil(n / 100) + 3` requests (`roundtrip.requests_estimate`); the owner's real runs were 125 requests for 6,085 uris and 33 for 1,465 (`roadmap.md` §D, §M) | not started | Offer after import, show the estimate | Spends quota; never writes anything but the loader playlist |
+| 15 | First pull | Refresh on `/playlists`, Full pull on `/advanced/library`; the owner's cost 232 requests for 143 pullable playlists (`roadmap.md`, "A full snapshot pull cost 232 requests") | not started | Must | Dev-mode quota exhaustion gives a lockout of about 24 hours (`docs/spotify_constraints.md`, "Rate limits") |
 | 16 | Per-playlist exclude | `snapshot.excluded`; a toggle on `/playlist/<id>` | none excluded | Ask once, as "skip playlists I follow but didn't make" (idea, section 11 item 8) | Excluded playlists are not read, so their tracks never enter the library |
-| 17 | Album backfill | `/dev/roundtrip`, generation buttons (7 or 2 generations) or, with generations off, top 50 / top 200 songs (AE1 §6) | none | Default (tour only) | Spends requests; every button shows its estimate first |
+| 17 | Album backfill | `/advanced/round-trip`, generation buttons (7 or 2 generations) or, with generations off, top 50 / top 200 songs (AE1 §6) | none | Default (tour only) | Spends requests; every button shows its estimate first |
 | 18 | API keys | `/account/keys`, behind a fresh second factor (AB3) | none | Default (tour only) | None; only for the owner's other tools |
 | 19 | Sign-in security | `/account`: password, authenticator, passkeys, recovery codes (AB1) | made at sign-up | Check, do not duplicate | See section 3.1 |
 | 20 | Theme | `localStorage.symr_theme`, follows the system if absent (`CLAUDE.md`, templates) | system | Default | None |
@@ -213,7 +213,7 @@ AFTER THE PULL  [B]
 [B3] (future) songs-to-listen-to playlist? pick one or "None"
 [B4] Loader playlist (only on the history path):
        Create it for me  | I already have one (paste link)         => meta.roundtrip_playlist_id
-[B5] History: if "have it": upload now. If "waiting": nothing to do. => /dev/import
+[B5] History: if "have it": upload now. If "waiting": nothing to do. => /import
 [B6] After an import: Resolve unknown tracks (round-trip) with its request estimate shown.
 
 DONE  -> summary of every setting with a Change link to /settings; tour offer.
@@ -481,30 +481,31 @@ popover body.
 |---|---|---|---|---|
 | 1 | Home `/` (today only a Canvas link and Generations) | **Start here. The checklist shows what is left.** | none | **G** redoes the shell and Home; **F/G** put the stats up front; the checklist goes in whatever G2 leaves as Home |
 | 2 | Settings `/settings` | **Every choice from setup lives here.** | none | AE1's cards; AE2 adds the refresh card; AF adds the dev-mode switch |
-| 3 | Library pull (`/dev/snapshot`, endpoint `dev_snapshot`) | **Refresh reads only playlists that changed. Full pull reads all. Stop saves what it has.** | a connection | **AF** moves it into the main site |
+| 3 | Library pull (Playlists `/playlists`, endpoint `playlists_page`; Full pull, Backfill and Stop on `/advanced/library`) | **Refresh reads only playlists that changed. Full pull reads all. Stop saves what it has.** | a connection | **AF** moves it into the main site |
 | 4 | Search (navbar) | **One box finds songs, albums, artists and playlists.** | a pull | G redoes the navbar |
 | 5 | A playlist page `/playlist/<id>` | **Exclude from pulls skips a playlist. With generations on, the generation view shows what carried over.** | a pull | Y (entity browser) and X (tables) restyle lists |
 | 6 | A song page `/song/<id>` | **A song groups its versions, recordings and releases. The score is for the version.** `[info: Spotify gives one song many ids. Symr groups them in four levels: song, version, recording, release.]` | a pull | Y |
 | 7 | A track page `/track/<id>` | **The breadcrumb moves up and down the four levels.** | a pull | |
 | 8 | Album and artist pages | **An album's score counts its unplayed tracks. An artist's counts their best tracks.** (`scoring.py` map entry: albums padded with untouched tracks, artists cut to the best K) | a pull | G adds stats |
 | 9 | Generations `/generations` (only if on) | **Your playlists in order. Add, reorder or remove them. Tenure shows how long songs survive.** | a pull and generations on | **G** says "generation info made more accessible and prettier" (AE1 §3.5) |
-| 10 | Scores (`/dev/scoring`) | **Scores rank everything on one scale, using plays, how many playlists hold a song, and how long it has stayed.** `[info: Plays count only in proportion to how much of the track you heard.]` (scoring-H, `_PLAY_WEIGHT_SQL`) | a pull; plays for the best result | AE1 changes the third input when generations are off |
-| 11 | Grouping review (`/dev/canonical`, endpoint `dev_canonical`) and artist merge (`dev_artists`) | **Review groups here. Your decisions always win in your library.** Show the inherit toggle (AB2b D20). | a pull | **AF** moves it |
-| 12 | Play history (`dev_import`) | **Upload the Spotify zip as it is. Importing again is safe.** | a history file | AF |
-| 13 | Round-trip (`dev_roundtrip`) | **Adds tracks your history mentions. Each button shows its request cost first.** The backfill box: **Adds albums you only partly own.** | an import and a loader playlist | AF |
-| 14 | Scrobbler (`dev_scrobble`) | **Shows the last 50 plays and when the next check is.** | scrobbler on | AF |
+| 10 | Scores (`/advanced/scoring`, Advanced only) | **Scores rank everything on one scale, using plays, how many playlists hold a song, and how long it has stayed.** `[info: Plays count only in proportion to how much of the track you heard.]` (scoring-H, `_PLAY_WEIGHT_SQL`) | a pull; plays for the best result | AE1 changes the third input when generations are off |
+| 11 | Grouping and artist merge (Grouping and Aliases `/grouping`, endpoint `grouping_page`; the review queues on `/advanced/grouping`, Advanced only) | **Review groups here. Your decisions always win in your library.** Show the inherit toggle (AB2b D20). | a pull | **AF** moves it |
+| 12 | Play history (Data Import `/import`, endpoint `import_page`) | **Upload the Spotify zip as it is. Importing again is safe.** | a history file | AF |
+| 13 | Round-trip (`advanced_roundtrip`, Advanced only; runs by itself since AF1) | **Adds tracks your history mentions. Each button shows its request cost first.** The backfill box: **Adds albums you only partly own.** | an import and a loader playlist | AF |
+| 14 | Scrobbler (on `/advanced/import`, endpoint `advanced_import`, Advanced only) | **Shows the last 50 plays and when the next check is.** | scrobbler on | AF |
 | 15 | Canvas `/canvas` | **Arrange cards and labels to plan how to organize playlists.** (org-canvas; I only know it from the map, check its spec before writing the line) | a pull | G2 cleans it up; the tone for the whole tour is set here |
 | 16 | **Stats pages (F, G), not built** | placeholder, one stop per page | plays | **F then G** |
 | 17 | Account `/account` and Keys `/account/keys` | **Password, authenticator, passkeys, recovery codes. Keys let other tools read your library.** | none | AB3's page; AF/G navbar |
-| 18 | Dev gear | **Developer tools. They stay here unless dev mode is on.** | none | **AF**: the stop's text depends entirely on what AF leaves in `/dev` |
+| 18 | Advanced icon (navbar, only while Advanced options are on) | **Developer tools. They stay here unless dev mode is on.** | Advanced options on | AF1 left the review queues, library pulls, round-trip controls, scrobbler and scoring behind it; rewrite the text for that |
 
 **Recommend** a tour of at most 8 stops by default (1, 2, 4, 6, 9 if on, 11, 13 if relevant, 17) and the rest reachable
 as "More". A long tour is the thing people skip. Keep the exact stop list OPEN until G2 lands.
 
 ### 8.3 Dependencies on the steps that change the pages
 
-- **AF (dev mode and admin portal):** moves pull, import, round-trip, review queue and artist curation out of `/dev`
-  (`roadmap.md` §AF). Stops 3, 11-14, 18 change address and gain a dev-mode condition. The tour's mechanism must not store paths.
+- **AF (dev mode and admin portal):** AF1 landed 2026-12-12 (`docs/specs/advanced-mode-AF1.md`): `/dev` is gone,
+  the everyday tools are normal pages and the rest is behind the per-account Advanced options switch. Stops 3 and 11-14
+  above carry the new addresses; 10, 13 (manual), 14 and 18 exist only while Advanced is on. The tour's mechanism must not store paths.
 - **F and G:** new pages and a new shell; stop 1 and a new set of stats stops. The checklist's host moves with Home.
 - **G2:** designs "with that walkthrough in mind". Plan it so the tour's anchors (a stable `data-tour` attribute per
   stop) are part of G2's page contract, and tell G2 so.

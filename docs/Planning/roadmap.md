@@ -206,7 +206,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AB3 (per-account v1 API keys — Switchyard's machine tokens) ✅
   ──► AE1 (Symr for everyone — generations as a choice, whose playlists count, scoring without tenure) ✅
   ──► AE2 (Symr for everyone — automatic library refresh, a looser auto-group) ✅
-  ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch)
+  ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch) ✅
   ──► AF2 (the admin portal — catalog-wide controls)
   ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap)
   ──► F (listening stats data — the totals, top lists and rollups G draws)
@@ -228,14 +228,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1 and AE2 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2 and AF1 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
 (with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10; AE1 verified and merged
-2026-12-11; AE2 verified and merged 2026-12-11 (local). Their
+2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local). Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -2027,7 +2027,17 @@ need no flag yet; each such feature ships behind its own setting when built (`fe
 **Split into AF1 and AF2 while planning (owner's call, 2026-12-12)**, both on `feat/dev-mode-AF`, each with its own
 spec and three phases:
 
-- **AF1 → `docs/specs/advanced-mode-AF1.md`** (specced 2026-12-12). "Dev mode" is called **Advanced options** in the
+- **AF1 ✅ DONE → `docs/specs/advanced-mode-AF1.md`**, authoritative for what shipped (its "Where the implementation
+  departed" list carries Verify's changes: the suggestion counting pairs, a returned suggestion staying until dismissed
+  or empty, Recent changes collapsed, linked sample tracks). Verified and merged 2026-12-11 (local); `feat/dev-mode-AF`
+  stays open for AF2. **Took**, from commit times (UTC, 12-12): plan from AE2's merge (00:31) to the spec at 01:43,
+  ~1h10m; implement 01:43 to 03:47, ~2h05m against ~1h–2h estimated (the first implement since AB to run over, it
+  being the widest diff yet: 77 files); verify 03:48 to the merge at about 04:45, ~1h against ~1h30m–2h. The owner's
+  hands-on was about 35m: two browser rounds and the answers between. Still to come: the owner's `deploy.sh`, ~5m;
+  no migration. **Verify's measurements:** mutation killed 46 of 54 targeted mutants, then all 57 with the added
+  tests; the survivors were untested paths and no code bug. The one real gap was the permanent non-5xx route sweep
+  running with Advanced off, where every Advanced endpoint was only the gate's 404; it now also runs with the switch
+  on. Specced 2026-12-12: "Dev mode" is called **Advanced options** in the
   UI and `/advanced` in URLs. Today's seven `/dev` pages become four normal pages (Playlists, Plays, Grouping and
   Aliases, Data Import) and five Advanced pages in a sidebar layout (Library pulls, Grouping with the review queues,
   Data Import with the scrobbler, Round-trip, Scoring), with cross-links between each pair; a per-account switch, off

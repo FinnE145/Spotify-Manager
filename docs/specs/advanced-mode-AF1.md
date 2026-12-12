@@ -32,6 +32,14 @@ per-account switch; **AF2** is the admin portal for catalog-wide controls, plann
   `autorefresh` imports `roundtrip`. A stray stored `roundtrip_auto` value counts as off.
 - A rate-limited round-trip stores the back-off from `_run`'s `RateLimited` branch itself, so a click's run protects
   the scheduler too, as §7 says; the write is committed by `_record_run`.
+- Verify (2026-12-12, owner's call): the `artists` suggestion reads "n possible duplicate artist pairs to check",
+  since n counts candidate pairs (four same-named artists are six pairs), not artists.
+- Verify (owner's calls): Library pulls' **Recent changes** is a collapse, closed by default, like the playlist table
+  above it; Grouping and Aliases' Duplicate candidates link each **sample track** to its page, as they link the
+  artist; Data Import's round-trip line reads `roundtrip.remaining_count`, the one query of `counts()` it shows.
+- Verify (owner's call): a suggestion that has come back after a dismissal stays until dismissed again or empty.
+  Before, acting on only the new members hid it again while members from before the dismissal still waited. The home
+  page deletes that kind's stored set when it comes back, which is its only write.
 
 **Estimate.** From the recorded times: AE2's implement took ~25m against 2h–3h estimated and its verify ~50m; the AB
 implements ran ~10m–55m each, every estimate high. AF1 is wider than AE2 but shallower: mostly templates and route
@@ -241,7 +249,7 @@ The four kinds, each computed from data the account already has, in this order:
 | kind | shown when | text | buttons |
 |---|---|---|---|
 | `generation` | `generations.pending_new_generation(conn)` returns a playlist (it is already `None` while generations or suggestions are off) | the playlist's name, asking whether it is a new generation | **Yes** / **No**: the existing `/generations/confirm` form, returning to `/` |
-| `artists` | there are duplicate-artist candidates not yet decided, as `/grouping`'s Duplicate candidates section lists them | n duplicate artists to check | arrow to `/grouping#artists` |
+| `artists` | there are duplicate-artist candidates not yet decided, as `/grouping`'s Duplicate candidates section lists them | n possible duplicate artist pairs to check (n counts pairs) | arrow to `/grouping#artists` |
 | `aliases` | the round-trip has uris waiting for a manual alias (`roundtrip.manual_alias_rows`) | n tracks need a manual alias | arrow to `/grouping#aliases` |
 | `loader` | no round-trip playlist is set and `remaining_uris` is above zero | n tracks can't be looked up without a round-trip playlist | arrow to `/settings`' round-trip card |
 
@@ -249,8 +257,9 @@ The four kinds, each computed from data the account already has, in this order:
 set of identities: the candidate pairs for `artists`, the uris for `aliases` and `loader`, the playlist id for
 `generation`. `POST /suggestions/dismiss` with the kind (a closed set; anything else is a 400) recomputes that set on
 the server, never trusting the browser, stores it in `meta` as `suggestion_dismissed:<kind>` (JSON), and redirects to
-`/`. A suggestion shows only when its current set has a member the stored set lacks. A shrinking set therefore never
-brings one back, and one new member does. The generation suggestion's No is not its dismiss: No declines the playlist
+`/`. A dismissed suggestion comes back when its current set has a member the stored set lacks. A shrinking set
+therefore never brings one back, and one new member does, whatever the total. **Once back, it stays** until it is
+dismissed again or its set empties: coming back deletes the stored set (owner's call at verify). The generation suggestion's No is not its dismiss: No declines the playlist
 (as on `/generations`), while the X hides the suggestion and leaves the playlist pending on `/generations`.
 
 `/generations/confirm`'s closed `return_to` set becomes `{index, generations_page}` (`dev_snapshot` is gone).
