@@ -23,6 +23,17 @@ Advanced switch; **AF2** is this spec, the home for what acts on every account. 
   admins. It keeps acting as the lowest-id admin (`store.admin_account_id`, unchanged), which is already
   deterministic and needs nothing new.
 
+**Where the implementation departed (2026-12-13).**
+- **An action that changes nothing is not an action** (§8): switching contributing to the state it is already in, or
+  suspending a suspended account, writes no log row, bumps no version and asks for no run; the page flashes
+  `Nothing changed.`
+- **The log row is written after the action succeeded**, in `auth.db`, while the action itself is in the catalog or the
+  auth tables: there is no transaction across them. A refused or failed action therefore leaves no row, and a failed log
+  write answers 500 with the action already done (never swallowed, as §8 requires, but not rolled back either).
+- **Redirects** (a confirm, a finished action) are Flask's 302, as `/settings`' are, not the auth layer's 303.
+- `store.revoke_invite` lost its `made_by` argument (an admin revokes anyone's, §5.3) and `accounts.make_invite` returns
+  `(code, id)`, since the log holds the id.
+
 **Estimate.** Recorded: AF1's implement took ~2h05m for 77 files against ~1h–2h estimated, its verify ~1h; AE2's
 implement ~25m. AF2 is narrower than AF1 (one new page set, one new module, one Advanced page) but reaches into the
 sign-in flows (suspension), the shared-decision readers (the contribute switch) and two auth-side tables.

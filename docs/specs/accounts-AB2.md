@@ -192,7 +192,8 @@ The owner's calls, from the plan session (2026-12-10):
   auto-group,** so nobody ever inherits someone else's correction of auto-group, by construction. A
   later auto-group run that conflicts with a shared hand decision takes that decision out of the
   shared list (it stays its author's own).
-- **D17 (AB2b) — contributing is always on.** Turning it off per account is the admin portal's (AF);
+- **D17 (AB2b) — contributing is always on.** *Replaced by AF2 (`docs/specs/admin-portal-AF2.md` §7): an
+  admin sets a per-account contribute switch, on by default.* Turning it off per account is the admin portal's (AF);
   until then there is no switch at all.
 - **D18 (AB2b) — one inherit switch** for grouping and aliases together, on by default. It governs
   only other accounts' hand decisions: auto-group is nobody's opinion and applies to every account.
