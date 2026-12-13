@@ -107,3 +107,15 @@ Each note goes under a dated heading saying where it came from (the step and pha
   may object up front if the step looks too large for one session; the sequential loading of each phase file;
   and the model switches. Proposed home: `commands/all.md`, plus a row in `SKILL.md`'s route table and its
   session-naming rule (the existing `Plan implement verify A` form).
+
+## 2026-12-13 — Symr, AF2 plan
+
+- **Suspending an account**, as a flow-auth candidate: `auth_accounts.suspended_at`; suspending ends every
+  sign-in, the gate treats a suspended account's sign-in as none, its machine tokens resolve to nothing, and the
+  sign-in flows check it **only after every factor has passed**, answering a generic "Failed to sign in", so the
+  answer reaches only someone who could have signed in and a wrong password still gets the usual message.
+- **An admin log** (`auth_admin_log`: when, who, whether the dev sign-in, an action slug, a target account, a
+  detail that never holds a secret), kept forever, written in the same request as the action and never swallowed.
+- **The admin flag example from AB2 changes shape:** invites move to an admin portal (`/admin/invites`), any admin
+  may revoke any admin's invite, and `flows.can_invite` is gone. If the AB2 note above is harvested, harvest it in
+  this shape.

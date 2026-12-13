@@ -10,7 +10,7 @@
 
 ## Spec index
 
-What each of the 35 indexed specs in `docs/specs/` actually covers, and the code it's
+What each of the 36 indexed specs in `docs/specs/` actually covers, and the code it's
 authoritative for — built during P1 (`docs/codebase-health/P1_spec_audit.md`) after tracing a
 cross-module question (which spec introduced `jobs.py`'s single-lock design?) through four
 files before landing on the answer. This table exists so that question, and ones like it, are
@@ -59,6 +59,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
 | `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `everyone-settings-AE2.md` | Automatic library refresh per account (Default 12h with an adaptive skip over 150 requests a day, fixed intervals, Off; production-only; retries a busy slot; waits for the first pull), flash notices in both page shells replacing `/settings`' query strings plus standing refresh banners, auto-group as certain (today's rule, 5s tolerance, case-blind ISRC) and guessed (the queue's pre-fill plus three fixes, applied by default, still in the queue, beaten by any hand decision), and `migrate_ae2`, the owner's one-time account update (which keeps every decision that only keeps tracks apart) | `autorefresh.py`, `snapshot.py`, `serve.py`, `canonical_detect.py`, `canonical_autogroup.py`, `decisions.py`, `db.py`, `migrate_ae2.py`, `app.py`, `templates/` | AE2 | no |
+| `admin-portal-AF2.md` | The admin portal at `/admin` for accounts with the admin flag, every page behind the fresh second factor: the accounts list and a page per account with Suspend and the contribute switch (off hides its shared decisions, on brings all back), invites moved off `/account`, auto-group's Run now and run log, the catalog exception lists moved off Round-trip, the admin log; the Advanced Symr Stats page | `admin.py`, `app.py`, `auth/` (`store.py`, `gate.py`, `flows.py`, `api_keys.py`), `db.py`, `decisions.py`, `artists.py`, `canonical_autogroup.py`, `scrobble.py`, `roundtrip.py`, `templates/` | AF2 | no |
 | `advanced-mode-AF1.md` | Advanced options: the seven `/dev` pages split into four normal pages (Playlists, Plays, Grouping and Aliases, Data Import) and five Advanced pages in a sidebar layout behind a per-account switch that 404s them; the home page's suggestions queue with dismissals; the round-trip started automatically in production after each completed pull and after an import; v1's playlist `last_changed` sort | `app.py`, `suggestions.py`, `roundtrip.py`, `autorefresh.py`, `jobs.py`, `db.py`, `resources.py`, `api.py`, `templates/` | AF1 | no |
 | `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
@@ -1925,11 +1926,13 @@ What becomes reachable from outside the tailnet, and how — read against Q §3.
 - **Passkeys are bound to their domain.** Any added on `symr.fmje.dev` (from AB1 on) stop working
   after the move to `symr.ca` and are added again; password plus a code keeps working through it.
 - **Invite codes replace AB2's invite links.** AB2 switched on flow-auth's invite mode (a link, made by the
-  admin from `/account`, accounts for testing only); this step reshapes it into the typed code above.
+  admin, accounts for testing only); this step reshapes it into the typed code above. Since AF2 the links are made
+  on the admin portal's Invites page (`/admin/invites`), not `/account`, so the codes land there.
 - **Account deletion** (moved here by AB2's plan, owner's call 2026-12-10): the first data that isn't the
   owner's exists from this step on. AB2 keeps it possible: an account's data is one file
   (`accounts/<id>.db`) and its shared grouping/alias decisions carry its id, so deleting means removing the
-  file and withdrawing those. The sign-in half (security email, fresh second factor) goes back to flow-auth
+  file and withdrawing those. AF2's admin portal gives an admin's side of it a candidate home, beside Suspend
+  on an account's page; decided here. The sign-in half (security email, fresh second factor) goes back to flow-auth
   through `.claude/flow/for-harvest.md`. AH's privacy policy promises it.
 - **Hardening that only matters once it's public:** limiting repeated login and 2FA attempts, and
   whatever else Switchyard does at its edge.
@@ -2044,8 +2047,14 @@ spec and three phases:
   by default, 404s the Advanced pages and their endpoints. Also a suggestions queue on the home page, and the
   round-trip running by itself in production after each completed pull and right after an import. Planning found
   nothing on the dev pages acts on the whole catalog, so AF1 needs no admin gate.
-- **AF2 — the admin portal. Not specced.** Own `/flow plan` session, right after AF1. The second bullet below is
-  all of it.
+- **AF2 — the admin portal. Specced 2026-12-13 → `docs/specs/admin-portal-AF2.md`.** A portal at `/admin` (not a
+  separate admin account) for any account with the admin flag, today the owner's only; the flag is still granted
+  only by a command on the box. Every page and action behind the fresh second factor. Five pages: Accounts (a page
+  per account with **Suspend** and the **contribute switch**, which replaces AB2's D17 "contributing is always on"),
+  Invites (moved off `/account`), Auto-group (Run now, the run log), Catalog exceptions (the failed-uri and no-ISRC
+  lists, whose two clears leave the Advanced Round-trip page), and the admin Log. Also a sixth Advanced page, **Symr
+  Stats**, which takes the requests line from the Advanced sidebar. Estimate: implement ~1h15m–2h, verify
+  ~1h–1h30m, the owner's ~35m (a production round with an invited test account at a second email address).
 
 The original entry, added 2026-12-08, Finn's call:
 
@@ -2158,6 +2167,10 @@ Finn's call: weekly or monthly listening reports emailed to each person who opts
 
 **Not specced.** Own `/flow plan` session, after **AD** and before **AB4**. Added 2026-12-08, Finn's
 call: the legal documents a public Symr needs, linked where they have to be seen.
+
+- **The admin portal (AF2) is something the privacy policy must cover:** an admin sees every account's email
+  address, sign-in and pull times, scrobbler and refresh errors and request counts, can suspend an account and turn
+  its contributing off, and every admin action is logged with its target, kept forever.
 
 - **Start from satura's documents, don't write new ones.** Finn already has a privacy policy, a
   cookie policy and terms of use made through a policy-generator site for satura
