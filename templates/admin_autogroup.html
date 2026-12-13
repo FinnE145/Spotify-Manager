@@ -1,0 +1,42 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+{% from "_admin_macros.html" import pager, count %}
+
+{% block title %}Symr | Admin | Auto-group{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Auto-group</h1>
+  <div class="d-flex align-items-center gap-3 mb-3">
+    <form method="post" action="{{ url_for('admin_autogroup_run') }}">
+      <button type="submit" class="btn btn-primary"><i class="bi bi-play-fill" aria-hidden="true"></i> Run now</button>
+    </form>
+    <span>{% if running %}<i class="bi bi-hourglass-split" aria-hidden="true"></i> A run is in progress.{% else %}<i class="bi bi-check2" aria-hidden="true"></i> No run in progress.{% endif %}</span>
+  </div>
+  <p>Shared auto decisions: {{ count(certain) }} certain, {{ count(guessed) }} guessed.</p>
+
+  <h2 class="h5">Runs</h2>
+  {% if runs %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Started</th><th>Finished</th><th class="text-end">Groups</th><th class="text-end">Tracks</th><th>Changed</th><th>Error</th></tr></thead>
+      <tbody>
+        {% for r in runs %}
+        <tr>
+          <td>{{ datetime_span(r.started_at) }}</td>
+          <td>{% if r.finished_at %}{{ datetime_span(r.finished_at) }}{% else %}—{% endif %}</td>
+          <td class="text-end">{% if r.groups is not none %}{{ count(r.groups) }}{% else %}—{% endif %}</td>
+          <td class="text-end">{% if r.tracks is not none %}{{ count(r.tracks) }}{% else %}—{% endif %}</td>
+          <td>{% if r.changed is none %}—{% elif r.changed %}<i class="bi bi-check2" aria-hidden="true"></i> yes{% else %}no{% endif %}</td>
+          <td>{{ r.error or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager('admin_autogroup', 'page', page, last) }}
+  {% else %}
+  <p class="empty">No run yet.</p>
+  {% endif %}
+</main>
+{% endblock %}

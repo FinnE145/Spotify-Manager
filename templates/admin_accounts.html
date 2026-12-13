@@ -1,0 +1,43 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+{% from "_admin_macros.html" import status_badges, count %}
+
+{% block title %}Symr | Admin | Accounts{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Accounts</h1>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th>Email</th><th>Created</th><th>Last sign-in</th><th>Status</th>
+          <th>Spotify</th><th class="text-end">Tracks</th><th>Last pull</th>
+          <th>Scrobbler</th><th>Auto refresh</th><th class="text-end">Requests 24h &middot; 7d</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in accounts %}
+        {% set f = a.figures %}
+        <tr>
+          <td><a href="{{ url_for('admin_account', account_id=a.id) }}">{{ a.email }}</a></td>
+          <td>{{ datetime_span(a.created_at) }}</td>
+          <td>{% if a.last_sign_in %}{{ datetime_span(a.last_sign_in) }}{% else %}—{% endif %}</td>
+          <td>{{ status_badges(a) }}</td>
+          {% if f %}
+          <td>{% if f.spotify_connected %}<i class="bi bi-check2" aria-hidden="true"></i> connected{% else %}<i class="bi bi-x" aria-hidden="true"></i> not connected{% endif %}</td>
+          <td class="text-end">{{ count(f.tracks) }}</td>
+          <td>{% if f.last_pull %}{{ datetime_span(f.last_pull) }}{% else %}—{% endif %}</td>
+          <td>{% if f.scrobbler %}{{ datetime_span(f.scrobbler.started_at) }}{% if f.scrobbler.error %}<br><span class="meta">{{ f.scrobbler.error }}</span>{% endif %}{% else %}—{% endif %}</td>
+          <td>{% if f.refresh_failure %}{{ datetime_span(f.refresh_failure.at) }}<br><span class="meta">{{ f.refresh_failure.error }}</span>{% endif %}</td>
+          <td class="text-end">{{ count(f.requests.last_24h) }} &middot; {{ count(f.requests.last_7d) }}</td>
+          {% else %}
+          <td>—</td><td class="text-end">—</td><td>—</td><td>—</td><td></td><td class="text-end">—</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</main>
+{% endblock %}

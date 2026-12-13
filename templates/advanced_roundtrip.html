@@ -92,14 +92,10 @@
             <span data-field="incomplete_isrc_uris">{{ "{:,}".format(counts.incomplete_isrc_uris) }}</span>
             resolved track<span data-plural-for="incomplete_isrc_uris">{{ "" if counts.incomplete_isrc_uris == 1 else "s" }}</span> missing an ISRC
           </td>
-          <td><button id="incomplete-isrc-clear-btn" type="button" class="btn btn-sm btn-outline-secondary" {{ 'disabled' if not counts.incomplete_isrc_uris }}>Clear</button></td>
+          <td></td>
         </tr>
       </tbody>
     </table>
-    <p class="meta">
-      Clearing the ISRC row records those tracks as having no ISRC. Unlike the rows above it,
-      that cannot be reversed.
-    </p>
   </section>
 
   <hr>
@@ -211,11 +207,6 @@
     {% else %}
     <p class="empty">No run has failed to resolve a URI.</p>
     {% endif %}
-    <div class="button-row">
-      <button id="roundtrip-clear-failures-btn" type="button" class="btn btn-sm btn-outline-secondary" {{ 'disabled' if not failures }}>
-        Clear failures (retry them next run)
-      </button>
-    </div>
   </section>
 
   <hr>

@@ -1511,6 +1511,11 @@ td.gen-cell.filled {
   margin-left: 0;
 }
 
+/* The admin portal's tables are wider than a page's 900px. */
+.advanced-main .page.admin-wide {
+  max-width: none;
+}
+
 /* The round-trip's sticky bar breaks out of its column to the viewport's edges, which
    in the Advanced layout covers the sidebar (found at AF1's verify). Here it spans the
    page's own column instead. */

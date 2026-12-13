@@ -1,7 +1,6 @@
 {#- The Advanced pages' frame (docs/specs/advanced-mode-AF1.md §2.3): a left sidebar and the
-    page beside it, stacking on a narrow screen. The sidebar holds the requests line (moved
-    from the old /dev landing page) and the five pages from app.py's _ADVANCED_PAGES, the
-    same list the navbar's hover menu renders. A page puts its content in `advanced_content`
+    page beside it, stacking on a narrow screen. The sidebar holds the pages from app.py's _ADVANCED_PAGES, the
+    same list the navbar's hover menu renders (the requests line moved to Symr Stats, AF2 §9). A page puts its content in `advanced_content`
     and says `active` as its endpoint. -#}
 {% extends "base.html" %}
 
@@ -9,7 +8,6 @@
 <div class="container-fluid">
   <div class="row">
     <nav class="col-md-3 col-lg-2 advanced-sidebar py-3" aria-label="Advanced">
-      <p class="meta mb-3">Requests: {{ "{:,}".format(request_counts.last_24h) }} in 24h &middot; {{ "{:,}".format(request_counts.last_7d) }} in 7d</p>
       <ul class="nav nav-pills flex-column">
         {% for endpoint, name, blurb in advanced_pages %}
         <li class="nav-item">

@@ -1,7 +1,0 @@
-{% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
-{% block title %}Invite{% endblock %}
-{% block content %}
-{{ p.note("It works once, for " ~ days ~ " days. It is not shown again.") }}
-<p class="text-break"><code>{{ link }}</code></p>
-<a class="btn btn-primary" href="/account">Done</a>
-{% endblock %}

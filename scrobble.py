@@ -76,8 +76,12 @@ def start():
 
 
 def account_ids():
+    """The accounts the background work visits: every one that is not suspended
+    (admin-portal-AF2.md §6). The automatic refresh and, through it, the automatic
+    round-trip reuse this list. A job already running when an account is suspended
+    is left to finish."""
     with closing(store.connect(config.AUTH_DB)) as auth_conn:
-        return [row["id"] for row in auth_conn.execute("SELECT id FROM auth_accounts ORDER BY id")]
+        return store.account_ids(auth_conn, active_only=True)
 
 
 def _due(account_id, now_iso):

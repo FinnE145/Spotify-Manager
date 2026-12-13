@@ -1,0 +1,29 @@
+{# Shared by the admin pages. #}
+
+{# Previous/next over a paged list. `param` is the query argument that carries the page;
+   `keep` is a mapping of the other arguments to carry along (the exceptions page has two
+   lists with a page each). #}
+{% macro pager(endpoint, param, page, last, keep={}) -%}
+{%- if last > 1 %}
+<nav class="d-flex align-items-center gap-3 my-2" aria-label="Pages">
+  {% if page > 1 %}<a href="{{ url_for(endpoint, **dict(keep, **{param: page - 1})) }}">Newer</a>{% endif %}
+  <span class="meta">Page {{ "{:,}".format(page) }} of {{ "{:,}".format(last) }}</span>
+  {% if page < last %}<a href="{{ url_for(endpoint, **dict(keep, **{param: page + 1})) }}">Older</a>{% endif %}
+</nav>
+{% endif -%}
+{%- endmacro %}
+
+{# A status badge: always a word and an icon, never colour alone. #}
+{% macro badge(icon, word) -%}
+<span class="badge text-bg-secondary"><i class="bi {{ icon }}" aria-hidden="true"></i> {{ word }}</span>
+{%- endmacro %}
+
+{% macro status_badges(account) -%}
+{%- if account.is_admin %}{{ badge('bi-shield-check', 'admin') }} {% endif -%}
+{%- if account.suspended_at %}{{ badge('bi-pause-circle', 'suspended') }} {% endif -%}
+{%- if not account.contributing %}{{ badge('bi-slash-circle', 'contributing off') }}{% endif -%}
+{%- endmacro %}
+
+{# One account's library figures as table cells' text; `figures` is None for an account
+   with no file yet. #}
+{% macro count(n) -%}{{ "{:,}".format(n) }}{%- endmacro %}

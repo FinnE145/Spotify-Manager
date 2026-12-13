@@ -455,29 +455,6 @@ def set_manual_aliases(conn, pairs):
     return len(pairs)
 
 
-def clear_failures(conn):
-    """Empties roundtrip_failed_uri so a later run retries those uris. Only
-    ever re-opens work, so it needs no confirmation."""
-    conn.execute("DELETE FROM roundtrip_failed_uri")
-    conn.commit()
-
-
-def settle_incomplete_isrc(conn):
-    """[Clear] on the fourth queue row (scrobbling-R.md §5.3): stop asking
-    about every currently-matching track. Unlike the album rows this is not a
-    free undo -- there is nothing to re-add -- so it reads as a settle, not a
-    delete."""
-    conn.execute(
-        "INSERT OR IGNORE INTO track_isrc_absent (track_id) "
-        "SELECT DISTINCT t.track_id FROM track t "
-        "JOIN played_uri_track x ON x.track_id = t.track_id "
-        "JOIN play p             ON p.spotify_track_uri = x.uri "
-        "WHERE t.isrc IS NULL AND t.uri IS NOT NULL "
-        "AND t.track_id NOT IN (SELECT track_id FROM track_isrc_absent)"
-    )
-    conn.commit()
-
-
 # -- The work list -------------------------------------------------
 
 # Ordered by play count descending, so a run that dies at 30% has done the

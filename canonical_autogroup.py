@@ -253,6 +253,13 @@ def _worker():
                 _alive = False
 
 
+def running():
+    """True while the worker is alive: a run is going or asked for (the portal's
+    Auto-group page says so)."""
+    with _lock:
+        return _alive
+
+
 def reset_state():
     global _pending, _alive
     with _lock:

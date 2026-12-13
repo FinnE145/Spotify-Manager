@@ -27,7 +27,6 @@ MESSAGES = {
     "emailed_off": "Emailed codes are off.",
     "passkey": "Passkey added.",
     "passkey_removed": "Passkey removed.",
-    "invite_revoked": "Invite revoked.",
     "signed_out": "Signed out.",
     "reset": "Password set. Sign in.",
 }
@@ -39,12 +38,6 @@ NOTICES = {
 MAIL_FAILED = "Couldn't send the security email."
 #: Extra links on the account page, as (label, path); an extension adds its own.
 ACCOUNT_LINKS = []
-
-
-def can_invite(principal):
-    """Who may make invites in invite mode. This repo's rule (accounts-AB2.md D11):
-    the admin account only."""
-    return principal is not None and principal.kind == "user" and principal.is_admin
 
 
 @dataclass
@@ -137,6 +130,13 @@ def _signup_link(a):
     """Whether the sign-in page offers sign-up (never in invite mode: an invite is a link)."""
     return a.settings.signup_mode == "open" or (
         a.settings.signup_mode == "owner" and gate.signup_open(a))
+
+
+#: What a suspended account's sign-in gets once every factor has passed
+#: (admin-portal-AF2.md §6). The same words as any other refused sign-in so it says
+#: nothing a wrong password would not; checked only after the factors so the answer
+#: reaches nobody who could not have signed in.
+SUSPENDED = "Failed to sign in."
 
 
 def start_session(a, conn, req, out, account_id):
@@ -240,6 +240,10 @@ def second(a, req):
         accounts.succeeded(conn, throttle)
         if not store.consume_pending_login(conn, keys.digest(req.cookies.get(a.pending_cookie, ""))):
             return go("/login")
+        if store.account_suspended(conn, account_id):
+            refused = _login(a, 403, next_, problem=SUSPENDED)
+            refused.cookies.append((a.pending_cookie, "", 0))
+            return refused
         sent = True
         if kind == "recovery":
             sent = accounts.notify(conn, a.mailer, account_id, "A recovery code was used to sign in")
@@ -273,6 +277,8 @@ def login_passkey_verify(a, req):
         account_id = accounts.verify_assertion(conn, a.rp_id, a.origin, data["credential"], "login")
         if account_id is None:
             return js({"error": "passkey refused"}, 401)
+        if store.account_suspended(conn, account_id):
+            return js({"error": SUSPENDED}, 403)
         out = js({"next": gate.safe_next(data.get("next"))})
         start_session(a, conn, req, out, account_id)
     return out
@@ -449,13 +455,11 @@ def account_home(a, req):
         sign_ins = [dict(s, label=accounts.device_label(s["user_agent"]),
                          this=s["id"] == principal.sign_in_id)
                     for s in store.list_sign_ins(conn, principal.account_id, settings.SIGN_IN_LIFETIME)]
-        invites = ([dict(i) for i in store.list_invites(conn, principal.account_id)]
-                   if a.settings.signup_mode == "invite" and can_invite(principal) else None)
         return page(
             "auth/account.html", email=row["email"], totp=row["totp_secret_enc"] is not None,
             emailed=bool(row["emailed_codes"]), passkeys=passkeys, passkey_enabled=a.secure,
             recovery_left=store.count_recovery_codes(conn, principal.account_id),
-            sign_ins=sign_ins, invites=invites, links=list(ACCOUNT_LINKS),
+            sign_ins=sign_ins, links=list(ACCOUNT_LINKS),
             message=MESSAGES.get(req.query.get("msg", ""), ""),
             problem=MAIL_FAILED if req.query.get("mail") == "0" else "")
 
@@ -622,32 +626,6 @@ def sign_out_one(a, req, sign_in_id):
     return _signed_out(a)
 
 
-# -- invites (invite mode) -------------------------------------------------------------------
-
-def _invites_allowed(a, req):
-    return a.settings.signup_mode == "invite" and can_invite(req.principal)
-
-
-def make_invite(a, req):
-    if not _invites_allowed(a, req):
-        return not_found()
-    if (refused := need_fresh(req, gate.ACCOUNT_PATH)):
-        return refused
-    with a.conn() as conn:
-        raw = accounts.make_invite(conn, req.principal.account_id)
-    return page("auth/invite.html", link=f"{a.origin}/signup?invite={raw}",
-                days=accounts.INVITE_SECONDS // 86400)
-
-
-def revoke_invite(a, req, invite_id):
-    if not _invites_allowed(a, req):
-        return not_found()
-    with a.conn() as conn:
-        if not store.revoke_invite(conn, req.principal.account_id, invite_id):
-            return not_found()
-    return go(f"{gate.ACCOUNT_PATH}?msg=invite_revoked")
-
-
 # -- the routes ----------------------------------------------------------------------------------
 # (methods, rule, flow). Rules use Flask's converter syntax; another layer
 # translates `<int:x>` to its own. Sign-up's are in signup.py; an extension
@@ -686,6 +664,4 @@ ROUTES = [
     (("POST",), "/account/fresh/email", fresh_email),
     (("POST",), "/account/fresh/passkey/options", fresh_passkey_options),
     (("POST",), "/account/fresh/passkey/verify", fresh_passkey_verify),
-    (("POST",), "/account/invites", make_invite),
-    (("POST",), "/account/invites/<int:invite_id>/revoke", revoke_invite),
 ]

@@ -1,0 +1,32 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+{% from "_admin_macros.html" import pager, count %}
+
+{% block title %}Symr | Admin | Log{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Log</h1>
+  {% if rows %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>When</th><th>By</th><th>Action</th><th>Account</th><th>Detail</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ datetime_span(r.at) }}</td>
+          <td>{{ r.actor_email or ("account " ~ r.actor_id if r.actor_id else "—") }}{% if r.dev %} <span class="badge text-bg-secondary">dev</span>{% endif %}</td>
+          <td>{{ r.words }}</td>
+          <td>{% if r.target_id %}{{ r.target_email or ("account " ~ r.target_id) }}{% else %}—{% endif %}</td>
+          <td class="text-break">{{ r.detail or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager('admin_log', 'page', page, last) }}
+  {% else %}
+  <p class="empty">Nothing logged yet.</p>
+  {% endif %}
+</main>
+{% endblock %}

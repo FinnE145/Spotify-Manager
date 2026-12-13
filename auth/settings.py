@@ -57,7 +57,7 @@ TOTP_AAD = b"auth-totp"
 #: "open": anyone can sign up.
 SIGNUP_MODES = ("owner", "invite", "open")
 #: The modes `check()` accepts. AB2 splits the data per account and switches
-#: invites on, made by the admin only (flows.can_invite); "open" waits for AB4.
+#: invites on, made by an admin on the portal (docs/specs/admin-portal-AF2.md §5.3); "open" waits for AB4.
 ALLOWED_SIGNUP_MODES = ("owner", "invite")
 
 # -- configuration from the environment ---------------------------------------

@@ -103,12 +103,22 @@ def own_decisions(conn):
     return _load(conn, "grouping_decision", "grouping_decision_track", "grouping_decision_pair")
 
 
-def shared_hand_decisions(conn, exclude_account=None):
-    """Other accounts' contributed decisions, newest first."""
+#: The hidden-row rule (admin-portal-AF2.md §7): a hand decision of an account whose
+#: contributing an admin turned off is in the table and counts nowhere, until it is
+#: turned back on. Every reader of shared hand decisions says this, and the pruner
+#: alone does not.
+NOT_HIDDEN = "account_id NOT IN (SELECT account_id FROM contribution_off)"
+
+
+def shared_hand_decisions(conn, exclude_account=None, include_hidden=False):
+    """Other accounts' contributed decisions, newest first. Those of an account with
+    contributing off are left out unless `include_hidden` (only the pruner asks)."""
+    where = "WHERE source = 'hand' AND (? IS NULL OR account_id != ?)"
+    if not include_hidden:
+        where += f" AND {NOT_HIDDEN}"
     return _load(
         conn, "shared_group_decision", "shared_group_decision_track", "shared_group_decision_pair",
-        where="WHERE source = 'hand' AND (? IS NULL OR account_id != ?)",
-        params=(exclude_account, exclude_account), order="DESC",
+        where=where, params=(exclude_account, exclude_account), order="DESC",
     )
 
 
@@ -190,10 +200,12 @@ def _insert_shared(conn, account_id, own_id, decided_at, labels, pairs):
 
 def prune_shared_conflicts(conn):
     """After an auto-group run: takes out of the shared list every hand decision that
-    now conflicts with it. The decision stays its author's own. Returns how many."""
+    now conflicts with it. The decision stays its author's own. Returns how many.
+    Hidden decisions are pruned too (AF2 §7): turning contributing back on must not
+    revive a decision auto-group has since overruled."""
     index = auto_index(conn)
     removed = 0
-    for d in shared_hand_decisions(conn):
+    for d in shared_hand_decisions(conn, include_hidden=True):
         if conflicts_with_auto(d["labels"], index):
             conn.execute("DELETE FROM shared_group_decision WHERE id = ?", (d["id"],))
             removed += 1

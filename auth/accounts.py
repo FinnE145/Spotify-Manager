@@ -324,10 +324,11 @@ def device_label(user_agent):
 # -- invites --------------------------------------------------------------------------------
 
 def make_invite(conn, account_id):
-    """A new invite; returns the raw code, shown once (as a link) and kept nowhere."""
+    """A new invite; returns (the raw code, the invite's id). The code is shown once
+    (as a link) and kept nowhere; the id is what the admin log may hold."""
     raw = keys.new_token()
-    store.insert_invite(conn, account_id, keys.digest(raw), INVITE_SECONDS)
-    return raw
+    invite_id = store.insert_invite(conn, account_id, keys.digest(raw), INVITE_SECONDS)
+    return raw, invite_id
 
 
 # -- security email ---------------------------------------------------------------------------

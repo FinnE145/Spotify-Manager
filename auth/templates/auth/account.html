@@ -44,19 +44,6 @@
 </div>
 </div></section>
 
-{% if invites is not none %}
-<section class="card mb-3"><div class="card-body"><h2 class="h5 card-title">Invites</h2>
-{% if invites %}
-<div class="table-responsive"><table class="table table-sm align-middle">
-<thead><tr><th>Made</th><th>Expires</th><th></th></tr></thead><tbody>
-{% for i in invites %}<tr><td>{{ p.when(i.created_at) }}</td><td>{{ p.when(i.expires_at) }}</td>
-<td class="text-end"><form method="post" action="/account/invites/{{ i.id }}/revoke"><button class="btn btn-sm btn-outline-secondary">Revoke</button></form></td></tr>{% endfor %}
-</tbody></table></div>
-{% endif %}
-<form method="post" action="/account/invites"><button class="btn btn-outline-secondary">Make an invite</button></form>
-</div></section>
-{% endif %}
-
 <section class="card mb-3"><div class="card-body"><h2 class="h5 card-title">Sign-ins</h2>
 <div class="table-responsive"><table class="table table-sm align-middle">
 <thead><tr><th>Device</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>

@@ -108,7 +108,8 @@ def resolve(auth, conn, raw):
     """The gate's resolver for `KEY_PREFIX` keys. A revoked, expired or unknown
     key is the same None, with the same work done."""
     row = get_live_key(conn, keys.digest(raw))
-    if row is None:
+    # A suspended account's keys are the same 401 as an unknown one (admin-portal-AF2.md §6).
+    if row is None or store.account_suspended(conn, row["account_id"]):
         return None
     touch_key(conn, row["id"])
     return gate.Principal("key", account_id=row["account_id"], extra=Key(

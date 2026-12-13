@@ -1,0 +1,80 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+{% from "_admin_macros.html" import pager, count %}
+
+{% block title %}Symr | Admin | Catalog exceptions{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Catalog exceptions</h1>
+
+  <h2 class="h5">Failed URIs ({{ count(failed_total) }})</h2>
+  {% if failed %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>URI</th><th>State</th><th>Detail</th><th>Failed</th><th></th></tr></thead>
+      <tbody>
+        {% for f in failed %}
+        <tr>
+          <td class="text-break"><code>{{ f.requested_uri }}</code></td>
+          <td>{{ f.state }}</td>
+          <td>{{ f.detail or "" }}</td>
+          <td>{{ datetime_span(f.failed_at) }}</td>
+          <td class="text-end">
+            <form method="post" action="{{ url_for('admin_failed_clear') }}">
+              <input type="hidden" name="uri" value="{{ f.requested_uri }}">
+              <button type="submit" class="btn btn-sm btn-outline-secondary">Clear</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager('admin_exceptions', 'failed_page', failed_page, failed_last, {'isrc_page': absent_page}) }}
+  <form method="post" action="{{ url_for('admin_failed_clear') }}" data-two-step class="mb-4">
+    <input type="hidden" name="all" value="1">
+    <button type="submit" class="btn btn-sm btn-outline-danger">Clear all</button>
+  </form>
+  {% else %}
+  <p class="empty">None.</p>
+  {% endif %}
+
+  <h2 class="h5">No ISRC ({{ count(absent_total) }})</h2>
+  {% if absent %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Track</th><th>ID</th><th>Confirmed</th><th></th></tr></thead>
+      <tbody>
+        {% for t in absent %}
+        <tr>
+          <td>{{ t.name or "—" }}{% if t.artists %}<br><span class="meta">{{ t.artists }}</span>{% endif %}</td>
+          <td><code>{{ t.track_id }}</code></td>
+          <td>{{ datetime_span(t.confirmed_at) }}</td>
+          <td class="text-end">
+            <form method="post" action="{{ url_for('admin_isrc_clear') }}">
+              <input type="hidden" name="track" value="{{ t.track_id }}">
+              <button type="submit" class="btn btn-sm btn-outline-secondary">Clear</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager('admin_exceptions', 'isrc_page', absent_page, absent_last, {'failed_page': failed_page}) }}
+  <form method="post" action="{{ url_for('admin_isrc_clear') }}" data-two-step class="mb-4">
+    <input type="hidden" name="all" value="1">
+    <button type="submit" class="btn btn-sm btn-outline-danger">Clear all</button>
+  </form>
+  {% else %}
+  <p class="empty">None.</p>
+  {% endif %}
+
+  <h2 class="h5">Settle incomplete ISRCs</h2>
+  <p>{{ count(incomplete) }} catalog track{{ "" if incomplete == 1 else "s" }} with a uri and no ISRC.</p>
+  <form method="post" action="{{ url_for('admin_isrc_settle') }}" data-two-step>
+    <button type="submit" class="btn btn-outline-danger" {{ 'disabled' if not incomplete }}>Settle</button>
+  </form>
+</main>
+{% endblock %}

@@ -1,11 +1,14 @@
+import functools
 import json
 import secrets
-from urllib.parse import urlencode
+from contextlib import closing, contextmanager
+from urllib.parse import quote, urlencode
 
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 import api
+import admin
 import api_log
 import autorefresh
 import config
@@ -101,6 +104,7 @@ def create_app():
             request.endpoint is None
             or request.endpoint in _NO_SPOTIFY_NEEDED
             or request.endpoint.startswith("settings")
+            or request.endpoint.startswith("admin_")
             or request.blueprint == "auth"
         )
 
@@ -251,6 +255,17 @@ def create_app():
         ("advanced_roundtrip", "Round-trip",
          "Resolve played-but-unknown URIs. Writes to Spotify."),
         ("advanced_scoring", "Scoring", "Inspect materialized scores and recompute them."),
+        ("advanced_stats", "Symr Stats", "Catalog totals and this account's figures."),
+    ]
+
+    # The admin portal's pages (admin-portal-AF2.md §4): one list, rendered by the
+    # sidebar of admin_base.html.
+    _ADMIN_PAGES = [
+        ("admin_accounts", "Accounts"),
+        ("admin_invites", "Invites"),
+        ("admin_autogroup", "Auto-group"),
+        ("admin_exceptions", "Catalog exceptions"),
+        ("admin_log", "Log"),
     ]
 
     # The pages in the navbar, and the cards on the home page, from this one
@@ -271,13 +286,14 @@ def create_app():
         generations_on pattern), the Advanced pages, and the shared nav list. A
         page with no account has neither the switch nor Generations."""
         if g.get("account_id") is None:
-            return {"advanced_on": False, "advanced_pages": _ADVANCED_PAGES,
+            return {"advanced_on": False, "advanced_pages": _ADVANCED_PAGES, "admin_pages": _ADMIN_PAGES,
                     "nav_pages": [p for p in _NAV_PAGES if p[0] != "generations_page"]}
         conn = db.get_db()
         gens = generations.enabled(conn)
         return {
             "advanced_on": db.advanced_enabled(conn),
             "advanced_pages": _ADVANCED_PAGES,
+            "admin_pages": _ADMIN_PAGES,
             "nav_pages": [p for p in _NAV_PAGES if p[0] != "generations_page" or gens],
         }
 
@@ -287,13 +303,6 @@ def create_app():
         switch is the account's, so off means the page does not exist."""
         if not db.advanced_enabled(conn):
             abort(404, description="Advanced options are off.")
-
-    def _render_advanced(template, conn, **context):
-        """An Advanced page: its template plus the request counts the sidebar
-        shows (moved from the old /dev landing page)."""
-        return render_template(
-            template, request_counts=api_log.request_counts(conn), **context
-        )
 
     # The standing banners of AE2 §4.2 (a failed automatic refresh, or one waiting
     # on a first pull). Read on every page rather than flashed: a background run has
@@ -538,16 +547,13 @@ def create_app():
     def advanced_index():
         conn = db.get_db()
         _advanced_or_404(conn)
-        return _render_advanced("advanced.html", conn, active="advanced_index")
+        return render_template("advanced.html", active="advanced_index")
 
     @app.route("/advanced/scoring", endpoint="advanced_scoring")
     def advanced_scoring_page():
         conn = db.get_db()
         _advanced_or_404(conn)
-        return _render_advanced(
-            "advanced_scoring.html",
-            conn,
-            active="advanced_scoring",
+        return render_template("advanced_scoring.html", active="advanced_scoring",
             tier_counts=scoring.tier_counts(conn),
             recompute_status=scoring.recompute_status(),
         )
@@ -586,10 +592,7 @@ def create_app():
     def advanced_import_index():
         conn = db.get_db()
         _advanced_or_404(conn)
-        return _render_advanced(
-            "advanced_import.html",
-            conn,
-            active="advanced_import",
+        return render_template("advanced_import.html", active="advanced_import",
             coverage=history_import.coverage_counts(conn),
             imports=history_import.import_rows(conn),
             has_upload=history_import.latest_upload(conn) is not None,
@@ -601,10 +604,7 @@ def create_app():
         conn = db.get_db()
         _advanced_or_404(conn)
         rt_counts = roundtrip.counts(conn)
-        return _render_advanced(
-            "advanced_roundtrip.html",
-            conn,
-            active="advanced_roundtrip",
+        return render_template("advanced_roundtrip.html", active="advanced_roundtrip",
             counts=rt_counts,
             runs=roundtrip.run_rows(conn),
             failures=roundtrip.failed_uri_rows(conn),
@@ -700,10 +700,7 @@ def create_app():
         _advanced_or_404(conn)
         canonical.ensure_track_groups(conn)
         conn.commit()
-        return _render_advanced(
-            "advanced_grouping.html",
-            conn,
-            active="advanced_grouping",
+        return render_template("advanced_grouping.html", active="advanced_grouping",
             cross_q=request.args.get("cross", "").strip(),
             last_auto_run=canonical_autogroup.last_run(conn),
             **canonical_detect.stats_data(conn),
@@ -987,9 +984,9 @@ def create_app():
     _PLAYLISTS_PER_PAGE = 100
     _PLAYS_PER_PAGE = 50
 
-    def _page_arg():
-        """?page=, one-based; anything unreadable or below 1 is page 1."""
-        return max(request.args.get("page", 1, type=int) or 1, 1)
+    def _page_arg(name="page"):
+        """?page= (or another argument), one-based; anything unreadable or below 1 is page 1."""
+        return max(request.args.get(name, 1, type=int) or 1, 1)
 
     @app.route("/playlists", endpoint="playlists_page")
     def playlists_index():
@@ -1048,10 +1045,7 @@ def create_app():
         data = snapshot.index_data(conn)
         # Followed, not excluded: what the Add control offers (§3.2).
         addable = [p for p in data["playlists"] if not p["unfollowed_at"] and not p["excluded"]]
-        return _render_advanced(
-            "advanced_library.html",
-            conn,
-            active="advanced_library",
+        return render_template("advanced_library.html", active="advanced_library",
             autorefresh_status=autorefresh.page_status(conn, g.account_id),
             excluded_playlists=[p for p in data["playlists"] if p["excluded"]],
             addable_playlists=addable,
@@ -1288,6 +1282,7 @@ def create_app():
             playlist_id=db.get_meta(conn, roundtrip.LOADER_META_KEY),
             scrobble_enabled=db.get_meta(conn, "scrobble_enabled") != "0",
             inherit_shared=decisions.inherits(conn),
+            contributing=db.contributing(conn, g.account_id),
             generation_suggest=generations.suggesting(conn),
             generation_pattern=generations.current_pattern(conn),
             count_others=db.count_others(conn),
@@ -1449,6 +1444,231 @@ def create_app():
         decisions.set_inherit(conn, request.form.get("inherit") == "1")
         conn.commit()
         return _settings_redirect("shared_saved")
+
+    # -- Symr Stats (admin-portal-AF2.md §9) -------------------------------
+
+    @app.route("/advanced/stats", endpoint="advanced_stats")
+    def advanced_stats_page():
+        conn = db.get_db()
+        _advanced_or_404(conn)
+        return render_template("advanced_stats.html", active="advanced_stats", **admin.stats(conn))
+
+    # -- The admin portal (admin-portal-AF2.md) ----------------------------
+    #
+    # Every view is wrapped by `_admin_only`, which runs first (§3). Its order is
+    # the spec's: a user who is not an admin gets the 404 an unknown page gets, so
+    # the portal's existence is not advertised; an admin whose sign-in is not
+    # fresh is sent to confirm, and a form post is never replayed after it; the
+    # dev sign-in (a dev checkout only) is an admin and always fresh. Anonymous
+    # requests and keys never get this far: the auth gate answers them first.
+
+    def _admin_only(view):
+        @functools.wraps(view)
+        def wrapped(*args, **kwargs):
+            who = flask_layer.principal()
+            if who is None or who.kind not in ("user", "dev") or (who.kind == "user" and not who.is_admin):
+                abort(404)
+            if who.kind == "user" and not who.fresh:
+                # A GET comes back to where it was; a form post is not replayed after
+                # the code (a secret-free form, but the action must not happen unseen),
+                # so it lands on the portal's front page with nothing done.
+                back = request.full_path.rstrip("?") if request.method == "GET" else "/admin"
+                return redirect(f"{gate.ACCOUNT_PATH}/fresh?next={quote(back, safe='')}")
+            return view(*args, **kwargs)
+        return wrapped
+
+    def _actor():
+        who = flask_layer.principal()
+        # The dev sign-in has no account of its own: it acts as the lowest-id admin
+        # (g.account_id, set by set_api_context), and the log says it was dev.
+        return admin.Actor(g.account_id if who.kind == "dev" else who.account_id, who.kind == "dev")
+
+    @contextmanager
+    def _admin_conns():
+        with flask_layer.auth().conn() as auth_conn, closing(db.connect_catalog()) as cat_conn:
+            yield auth_conn, cat_conn
+
+    _ADMIN_MESSAGES = {
+        "contribute_on": "Contributing is on.",
+        "contribute_off": "Contributing is off.",
+        "suspended": "Account suspended.",
+        "unsuspended": "Account unsuspended.",
+        "invite_revoked": "Invite revoked.",
+        "autogroup_requested": "Auto-group run requested.",
+        "failed_cleared": "Failed URI cleared.",
+        "failed_cleared_all": "All failed URIs cleared.",
+        "isrc_cleared": "Track cleared.",
+        "isrc_cleared_all": "All no-ISRC tracks cleared.",
+        "isrc_settled": "Incomplete ISRCs settled.",
+        "unchanged": "Nothing changed.",
+    }
+
+    def _admin_flash(msg):
+        flash(_ADMIN_MESSAGES[msg], "info")
+
+    @app.route("/admin", endpoint="admin_index")
+    @_admin_only
+    def admin_index():
+        return redirect(url_for("admin_accounts"))
+
+    @app.route("/admin/accounts", endpoint="admin_accounts")
+    @_admin_only
+    def admin_accounts_page():
+        with _admin_conns() as (auth_conn, cat_conn):
+            rows = admin.accounts_overview(auth_conn, cat_conn)
+        return render_template("admin_accounts.html", active="admin_accounts", accounts=rows)
+
+    @app.route("/admin/accounts/<int:account_id>", endpoint="admin_account")
+    @_admin_only
+    def admin_account_page(account_id):
+        with _admin_conns() as (auth_conn, cat_conn):
+            row = admin.account_detail(auth_conn, cat_conn, account_id)
+        if row is None:
+            abort(404)
+        return render_template("admin_account.html", active="admin_accounts", account=row)
+
+    @app.route("/admin/accounts/<int:account_id>/contribute", methods=["POST"], endpoint="admin_account_contribute")
+    @_admin_only
+    def admin_account_contribute(account_id):
+        state = request.form.get("state")
+        if state not in ("on", "off"):
+            abort(400, description="state must be on or off.")
+        with _admin_conns() as (auth_conn, cat_conn):
+            result = admin.set_contributing(auth_conn, cat_conn, _actor(), account_id, state == "on")
+        if result == "unknown":
+            abort(404)
+        _admin_flash("unchanged" if result == "unchanged" else f"contribute_{state}")
+        return redirect(url_for("admin_account", account_id=account_id))
+
+    def _suspend(account_id, on):
+        with _admin_conns() as (auth_conn, _cat):
+            result = admin.suspend(auth_conn, _actor(), account_id, on)
+        if result == "unknown":
+            abort(404)
+        if result == "admin":
+            abort(400, description="An admin account cannot be suspended.")
+        _admin_flash("unchanged" if result == "unchanged" else ("suspended" if on else "unsuspended"))
+        return redirect(url_for("admin_account", account_id=account_id))
+
+    @app.route("/admin/accounts/<int:account_id>/suspend", methods=["POST"], endpoint="admin_account_suspend")
+    @_admin_only
+    def admin_account_suspend(account_id):
+        return _suspend(account_id, True)
+
+    @app.route("/admin/accounts/<int:account_id>/unsuspend", methods=["POST"], endpoint="admin_account_unsuspend")
+    @_admin_only
+    def admin_account_unsuspend(account_id):
+        return _suspend(account_id, False)
+
+    def _invite_mode():
+        return flask_layer.auth().settings.signup_mode == "invite"
+
+    @app.route("/admin/invites", endpoint="admin_invites")
+    @_admin_only
+    def admin_invites_page():
+        invites = []
+        if _invite_mode():
+            with _admin_conns() as (auth_conn, _cat):
+                invites = admin.open_invites(auth_conn)
+        return render_template("admin_invites.html", active="admin_invites",
+                               invite_mode=_invite_mode(), invites=invites, link=None)
+
+    @app.route("/admin/invites", methods=["POST"], endpoint="admin_invite_make")
+    @_admin_only
+    def admin_invite_make():
+        if not _invite_mode():
+            abort(404)
+        with _admin_conns() as (auth_conn, _cat):
+            raw = admin.make_invite(auth_conn, _actor())
+            invites = admin.open_invites(auth_conn)
+        # Shown here once and kept nowhere, as /account did. Never a redirect: the
+        # code must not ride in a URL or a flash.
+        link = f"{flask_layer.auth().origin}/signup?invite={raw}"
+        return render_template("admin_invites.html", active="admin_invites", invite_mode=True,
+                               invites=invites, link=link)
+
+    @app.route("/admin/invites/<int:invite_id>/revoke", methods=["POST"], endpoint="admin_invite_revoke")
+    @_admin_only
+    def admin_invite_revoke(invite_id):
+        if not _invite_mode():
+            abort(404)
+        with _admin_conns() as (auth_conn, _cat):
+            if not admin.revoke_invite(auth_conn, _actor(), invite_id):
+                abort(404)
+        _admin_flash("invite_revoked")
+        return redirect(url_for("admin_invites"))
+
+    @app.route("/admin/auto-group", endpoint="admin_autogroup")
+    @_admin_only
+    def admin_autogroup_page():
+        with _admin_conns() as (_auth, cat_conn):
+            data = admin.autogroup_page(cat_conn, _page_arg())
+        return render_template("admin_autogroup.html", active="admin_autogroup", **data)
+
+    @app.route("/admin/auto-group/run", methods=["POST"], endpoint="admin_autogroup_run")
+    @_admin_only
+    def admin_autogroup_run():
+        with _admin_conns() as (auth_conn, _cat):
+            admin.request_autogroup_run(auth_conn, _actor())
+        _admin_flash("autogroup_requested")
+        return redirect(url_for("admin_autogroup"))
+
+    @app.route("/admin/exceptions", endpoint="admin_exceptions")
+    @_admin_only
+    def admin_exceptions_page():
+        with _admin_conns() as (_auth, cat_conn):
+            data = admin.exceptions_page(cat_conn, _page_arg("failed_page"), _page_arg("isrc_page"))
+        return render_template("admin_exceptions.html", active="admin_exceptions", **data)
+
+    def _one_or_all(field):
+        """The value of `field`, or None for `all=1`; 400 unless exactly one of the two."""
+        value, every = request.form.get(field), request.form.get("all") == "1"
+        if (value is not None) == every:
+            abort(400, description=f"Give {field} or all=1, not both and not neither.")
+        return value
+
+    @app.route("/admin/exceptions/failed/clear", methods=["POST"], endpoint="admin_failed_clear")
+    @_admin_only
+    def admin_failed_clear():
+        uri = _one_or_all("uri")
+        with _admin_conns() as (auth_conn, cat_conn):
+            if uri is None:
+                admin.clear_all_failed_uris(auth_conn, cat_conn, _actor())
+                _admin_flash("failed_cleared_all")
+            elif admin.clear_failed_uri(auth_conn, cat_conn, _actor(), uri):
+                _admin_flash("failed_cleared")
+            else:
+                abort(404)
+        return redirect(url_for("admin_exceptions"))
+
+    @app.route("/admin/exceptions/isrc/clear", methods=["POST"], endpoint="admin_isrc_clear")
+    @_admin_only
+    def admin_isrc_clear():
+        track_id = _one_or_all("track")
+        with _admin_conns() as (auth_conn, cat_conn):
+            if track_id is None:
+                admin.clear_all_isrc_absent(auth_conn, cat_conn, _actor())
+                _admin_flash("isrc_cleared_all")
+            elif admin.clear_isrc_absent(auth_conn, cat_conn, _actor(), track_id):
+                _admin_flash("isrc_cleared")
+            else:
+                abort(404)
+        return redirect(url_for("admin_exceptions"))
+
+    @app.route("/admin/exceptions/isrc/settle", methods=["POST"], endpoint="admin_isrc_settle")
+    @_admin_only
+    def admin_isrc_settle():
+        with _admin_conns() as (auth_conn, cat_conn):
+            admin.settle_incomplete_isrc(auth_conn, cat_conn, _actor())
+        _admin_flash("isrc_settled")
+        return redirect(url_for("admin_exceptions"))
+
+    @app.route("/admin/log", endpoint="admin_log")
+    @_admin_only
+    def admin_log_page():
+        with _admin_conns() as (auth_conn, _cat):
+            data = admin.log_page(auth_conn, _page_arg())
+        return render_template("admin_log.html", active="admin_log", **data)
 
     # -- Stable links to a group (accounts-AB2.md §8.1, D22) --------------
 
@@ -1619,13 +1839,6 @@ def create_app():
             abort(400, description=str(e))
         return jsonify({"ok": True, "saved": saved})
 
-    @app.route("/api/roundtrip/clear-failures", methods=["POST"])
-    def clear_roundtrip_failures():
-        conn = db.get_db()
-        _advanced_or_404(conn)
-        roundtrip.clear_failures(conn)
-        return jsonify({"ok": True})
-
     # -- Round-trip queue (spec M §4.6) --------------------------------
 
     _WANTED_SOURCES = ("album", "backfill")
@@ -1656,16 +1869,6 @@ def create_app():
         _advanced_or_404(conn)
         db.set_meta(conn, "roundtrip_listening_muted", "1" if body.get("muted") else "0")
         conn.commit()
-        return jsonify({"ok": True})
-
-    @app.route("/api/roundtrip/incomplete-isrc/clear", methods=["POST"])
-    def clear_incomplete_isrc():
-        # Not a free undo like the album rows above -- there's nothing to
-        # re-add, so this settles the current set into track_isrc_absent
-        # rather than deleting anything (scrobbling-R.md §5.3).
-        conn = db.get_db()
-        _advanced_or_404(conn)
-        roundtrip.settle_incomplete_isrc(conn)
         return jsonify({"ok": True})
 
     # -- Album backfill (spec M §4.5) ----------------------------------

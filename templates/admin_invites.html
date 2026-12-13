@@ -1,0 +1,48 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+
+{% block title %}Symr | Admin | Invites{% endblock %}
+
+{% block admin_content %}
+<main class="page">
+  <h1>Invites</h1>
+  {% if not invite_mode %}
+  <p>Sign-up mode is not invite.</p>
+  {% else %}
+  {% if link %}
+  <div class="card mb-3">
+    <div class="card-body">
+      <p class="mb-2">The link works once and is not shown again.</p>
+      <p class="text-break mb-0"><code>{{ link }}</code></p>
+    </div>
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('admin_invite_make') }}" class="mb-3">
+    <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Make an invite</button>
+  </form>
+  {% if invites %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Made by</th><th>Made</th><th>Expires</th><th></th></tr></thead>
+      <tbody>
+        {% for i in invites %}
+        <tr>
+          <td>{{ i.made_by_email or "—" }}</td>
+          <td>{{ datetime_span(i.created_at) }}</td>
+          <td>{{ datetime_span(i.expires_at) }}</td>
+          <td class="text-end">
+            <form method="post" action="{{ url_for('admin_invite_revoke', invite_id=i.id) }}">
+              <button type="submit" class="btn btn-sm btn-outline-secondary">Revoke</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No open invites.</p>
+  {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

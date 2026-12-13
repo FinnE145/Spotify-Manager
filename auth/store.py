@@ -149,6 +149,22 @@ MIGRATIONS = [
     ALTER TABLE auth_accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0
         CHECK (is_admin IN (0, 1));
     """,
+    # 3 (Symr, AF2): suspending an account, and the admin portal's log. The log has
+    # no foreign keys on purpose: it is kept forever and must outlive an account's
+    # deletion (AB4). It never holds a secret: an invite's row carries the invite's id.
+    """
+    ALTER TABLE auth_accounts ADD COLUMN suspended_at TEXT;
+    CREATE TABLE auth_admin_log (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor_id INTEGER,
+        -- The dev sign-in acted (as the lowest-id admin account).
+        dev INTEGER NOT NULL DEFAULT 0 CHECK (dev IN (0, 1)),
+        action TEXT NOT NULL,
+        target_id INTEGER,
+        detail TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 
@@ -275,6 +291,50 @@ def set_admin(conn, account_id):
     """Marks an account admin. Reachable from nothing in the web UI: only
     migrate_accounts.py (and a test) calls it."""
     conn.execute("UPDATE auth_accounts SET is_admin = 1 WHERE id = ?", (account_id,))
+
+
+def account_suspended(conn, account_id):
+    """True while the account is suspended (admin-portal-AF2.md §6). An unknown id is not."""
+    row = conn.execute("SELECT suspended_at FROM auth_accounts WHERE id = ?",
+                       (account_id,)).fetchone()
+    return row is not None and row["suspended_at"] is not None
+
+
+def set_suspended(conn, account_id, suspended):
+    """Suspends or unsuspends; True if the state changed. Suspending also ends every
+    sign-in and half-way sign-in of the account in the same transaction, so nothing
+    it held before keeps working. Never touches an admin: that guard is the caller's
+    (`admin.py`), which also tells the owner why."""
+    def work(conn):
+        if suspended:
+            changed = _claimed(conn.execute(
+                "UPDATE auth_accounts SET suspended_at = ? WHERE id = ? AND suspended_at IS NULL",
+                (now(), account_id)))
+            if changed:
+                conn.execute("UPDATE auth_sign_ins SET revoked_at = ? WHERE account_id = ? "
+                             "AND revoked_at IS NULL", (now(), account_id))
+                conn.execute("DELETE FROM auth_pending_logins WHERE account_id = ?", (account_id,))
+            return changed
+        return _claimed(conn.execute(
+            "UPDATE auth_accounts SET suspended_at = NULL WHERE id = ? AND suspended_at IS NOT NULL",
+            (account_id,)))
+    return _transaction(conn, work)
+
+
+def account_ids(conn, active_only=False):
+    """Every account id, oldest first; without the suspended ones if `active_only`
+    (what the background work visits)."""
+    where = " WHERE suspended_at IS NULL" if active_only else ""
+    return [row["id"] for row in conn.execute(f"SELECT id FROM auth_accounts{where} ORDER BY id")]
+
+
+def list_accounts(conn):
+    """The portal's Accounts table: every account, oldest first, with the time of its
+    latest sign-in use (NULL for none). No credential column is selected."""
+    return conn.execute(
+        "SELECT a.id, a.email, a.is_admin, a.suspended_at, a.created_at, "
+        "(SELECT MAX(last_used_at) FROM auth_sign_ins s WHERE s.account_id = a.id) AS last_sign_in "
+        "FROM auth_accounts a ORDER BY a.id").fetchall()
 
 
 def account_exists(conn):
@@ -614,17 +674,47 @@ def invite_valid(conn, code_hash):
         (code_hash, now())).fetchone() is not None
 
 
-def list_invites(conn, made_by):
-    """The account's invites that are still open."""
+def list_open_invites(conn):
+    """Every invite still open, whoever made it, newest first, with the maker's address."""
     return conn.execute(
-        "SELECT * FROM auth_invites WHERE made_by = ? AND used_at IS NULL AND expires_at > ? "
-        "ORDER BY created_at DESC, id DESC", (made_by, now())).fetchall()
+        "SELECT i.id, i.created_at, i.expires_at, i.made_by, a.email AS made_by_email "
+        "FROM auth_invites i LEFT JOIN auth_accounts a ON a.id = i.made_by "
+        "WHERE i.used_at IS NULL AND i.expires_at > ? ORDER BY i.created_at DESC, i.id DESC",
+        (now(),)).fetchall()
 
 
-def revoke_invite(conn, made_by, invite_id):
+def revoke_invite(conn, invite_id):
+    """Voids an open invite, whoever made it (admin-portal-AF2.md §5.3); True if it was open."""
     return _claimed(conn.execute(
-        "UPDATE auth_invites SET used_at = ? WHERE id = ? AND made_by = ? AND used_at IS NULL",
-        (now(), invite_id, made_by)))
+        "UPDATE auth_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?",
+        (now(), invite_id, now())))
+
+
+# -- the admin log ------------------------------------------------------------------------
+
+def log_admin(conn, actor_id, dev, action, target_id=None, detail=""):
+    """One row for one portal action (admin-portal-AF2.md §8). Never takes a secret:
+    callers pass ids, counts and uris."""
+    return conn.execute(
+        "INSERT INTO auth_admin_log (at, actor_id, dev, action, target_id, detail) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (now(), actor_id, int(bool(dev)), action, target_id, str(detail))).lastrowid
+
+
+def count_admin_log(conn):
+    return conn.execute("SELECT COUNT(*) FROM auth_admin_log").fetchone()[0]
+
+
+def list_admin_log(conn, limit, offset=0):
+    """Newest first, with the acting and target accounts' addresses (NULL once an
+    account is gone)."""
+    return conn.execute(
+        "SELECT l.id, l.at, l.actor_id, l.dev, l.action, l.target_id, l.detail, "
+        "actor.email AS actor_email, target.email AS target_email "
+        "FROM auth_admin_log l "
+        "LEFT JOIN auth_accounts actor ON actor.id = l.actor_id "
+        "LEFT JOIN auth_accounts target ON target.id = l.target_id "
+        "ORDER BY l.id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
 
 
 # -- the reset command --------------------------------------------------------------

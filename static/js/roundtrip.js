@@ -4,7 +4,6 @@
 
   const stopBtn = document.getElementById("roundtrip-stop-btn");
   const reconcileBtn = document.getElementById("roundtrip-reconcile-btn");
-  const clearBtn = document.getElementById("roundtrip-clear-failures-btn");
   const busyNote = document.getElementById("roundtrip-busy-note");
   const errorEl = document.getElementById("roundtrip-error");
   const progressFill = document.getElementById("roundtrip-progress-fill");
@@ -27,7 +26,6 @@
   const listeningExcludedNote = document.getElementById("listening-excluded-note");
   const listeningClearBtn = document.getElementById("listening-clear-btn");
   const listeningReaddBtn = document.getElementById("listening-readd-btn");
-  const incompleteIsrcClearBtn = document.getElementById("incomplete-isrc-clear-btn");
 
   // The backfill has no controls of its own beyond its Add buttons: its
   // progress, its feed, its Stop and its errors are all the shared ones above.
@@ -106,7 +104,6 @@
       const field = btn.dataset.wantedClear === "album" ? "album_page_uris" : "album_backfill_uris";
       btn.disabled = !status[field];
     });
-    incompleteIsrcClearBtn.disabled = !status.incomplete_isrc_uris;
   }
 
   function phaseLabel(status) {
@@ -389,15 +386,6 @@
   listeningClearBtn.addEventListener("click", () => setListeningMuted(true, listeningClearBtn));
   listeningReaddBtn.addEventListener("click", () => setListeningMuted(false, listeningReaddBtn));
 
-  incompleteIsrcClearBtn.addEventListener("click", () => {
-    incompleteIsrcClearBtn.disabled = true;
-    api("/api/roundtrip/incomplete-isrc/clear", { method: "POST" })
-      .then(() => poll())
-      .catch(() => {
-        incompleteIsrcClearBtn.disabled = false;
-      });
-  });
-
   // ---------- album backfill ----------
 
   document.querySelectorAll("[data-backfill-add]").forEach((btn) => {
@@ -438,15 +426,6 @@
   });
 
   reloadBtn.addEventListener("click", () => window.location.reload());
-
-  clearBtn.addEventListener("click", () => {
-    clearBtn.disabled = true;
-    api("/api/roundtrip/clear-failures", { method: "POST" })
-      .then(() => window.location.reload())
-      .catch(() => {
-        clearBtn.disabled = false;
-      });
-  });
 
   // Pick up a run already going (a page reload mid-run, round-trip or
   // backfill), and learn on load whether another job is currently blocking

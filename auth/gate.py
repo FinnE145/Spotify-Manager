@@ -237,13 +237,18 @@ def _user(auth, raw):
         row = store.get_sign_in(conn, keys.digest(raw), settings.SIGN_IN_LIFETIME)
         if row is None:
             return None
-        touched = store.touch_sign_in(conn, row["id"], TOUCH_GAP)
         account = store.get_account(conn, row["account_id"])
+        # A suspended account's sign-in is no principal at all (admin-portal-AF2.md
+        # §6): suspending revokes them, and this keeps one that slipped through, on
+        # an old cookie, reading as signed out.
+        if account is None or account["suspended_at"] is not None:
+            return None
+        touched = store.touch_sign_in(conn, row["id"], TOUCH_GAP)
     fresh = (row["last_fresh_at"] is not None
              and row["last_fresh_at"] > store.later(-FRESH_SECONDS))
     return Principal("user", account_id=row["account_id"], sign_in_id=row["id"], fresh=fresh,
                      renew=raw if touched else None,
-                     is_admin=bool(account and account["is_admin"]))
+                     is_admin=bool(account["is_admin"]))
 
 
 def decide(auth, method, path, headers, cookies):

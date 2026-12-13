@@ -1,0 +1,26 @@
+{#- The admin portal's frame (docs/specs/admin-portal-AF2.md §4): a left sidebar of the
+    pages in app.py's _ADMIN_PAGES, as advanced_base.html does for Advanced, and the page
+    beside it. A page puts its content in `admin_content` and says `active` as its
+    endpoint. The two-step confirms are the site's own (generations.js). -#}
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container-fluid">
+  <div class="row">
+    <nav class="col-md-3 col-lg-2 advanced-sidebar py-3" aria-label="Admin">
+      <ul class="nav nav-pills flex-column">
+        {% for endpoint, name in admin_pages %}
+        <li class="nav-item">
+          <a class="nav-link {{ 'active' if active == endpoint or (endpoint == 'admin_accounts' and active == 'admin_account') }}"
+             href="{{ url_for(endpoint) }}">{{ name }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+    <div class="col-md-9 col-lg-10 advanced-main">
+      {% block admin_content %}{% endblock %}
+    </div>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='js/generations.js') }}"></script>
+{% endblock %}

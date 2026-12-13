@@ -208,6 +208,15 @@ CREATE TABLE IF NOT EXISTS shared_alias_decision (
     decided_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
+-- Accounts whose admin switched contributing off (admin-portal-AF2.md §7). Absent = on.
+-- Kept in the catalog because every account's build reads it and the account files
+-- cannot be read by each other. It hides an account's `hand` shared decisions at read
+-- time and deletes nothing, so switching back on is a complete undo.
+CREATE TABLE IF NOT EXISTS contribution_off (
+    account_id INTEGER PRIMARY KEY,
+    since      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
 -- One row per server auto-group run (§9.5).
 CREATE TABLE IF NOT EXISTS auto_group_run (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -813,7 +822,7 @@ ENFORCE_VISIBILITY = True
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
 ACCOUNT_SCHEMA_VERSION = 3
-CATALOG_SCHEMA_VERSION = 3
+CATALOG_SCHEMA_VERSION = 4
 
 
 class _Visible:
@@ -1018,7 +1027,8 @@ def _migrate_catalog(conn):
     symr.db, which only migrate_accounts.py reads now. Version 3 (AE2 §5.2) adds
     `shared_group_decision.certain`: CREATE IF NOT EXISTS leaves an older table as
     it was, so it is added here, and only when missing, with every existing row
-    certain."""
+    certain. Version 4 (AF2 §7) adds `contribution_off`, a new table, which the
+    schema script above has already created."""
     have = {row[1] for row in conn.execute("PRAGMA table_info(shared_group_decision)")}
     if "certain" not in have:
         conn.execute("ALTER TABLE shared_group_decision ADD COLUMN certain INTEGER NOT NULL DEFAULT 1")
@@ -1092,6 +1102,27 @@ def shared_version(conn):
     """How many times the shared grouping/alias lists have changed. An account whose
     built state is at another number rebuilds (decisions.py)."""
     return int(get_catalog_meta(conn, "shared_version") or 0)
+
+
+def contributing(conn, account_id):
+    """False while an admin has contributing off for the account (AF2 §7)."""
+    return conn.execute(
+        "SELECT 1 FROM contribution_off WHERE account_id = ?", (account_id,)
+    ).fetchone() is None
+
+
+def set_contributing(conn, account_id, on):
+    """The one writer of `contribution_off`. Returns whether anything changed, so a
+    repeated click bumps nothing. The caller commits, and bumps the shared version
+    and asks for the auto-group run (`admin.set_contributing` does both): the shared
+    lists every account builds from just changed."""
+    if on:
+        return conn.execute(
+            "DELETE FROM contribution_off WHERE account_id = ?", (account_id,)
+        ).rowcount == 1
+    return conn.execute(
+        "INSERT OR IGNORE INTO contribution_off (account_id) VALUES (?)", (account_id,)
+    ).rowcount == 1
 
 
 def bump_shared_version(conn):

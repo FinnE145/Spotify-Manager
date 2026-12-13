@@ -149,12 +149,14 @@ def own_decisions(conn):
 
 
 def shared_decisions(conn, exclude_account=None, newest_first=True):
-    """The shared hand alias decisions, optionally without one account's own."""
+    """The shared hand alias decisions, optionally without one account's own. Those
+    of an account with contributing off are hidden (admin-portal-AF2.md §7)."""
     order = "DESC" if newest_first else "ASC"
     return [
         dict(r)
         for r in conn.execute(
             "SELECT * FROM catalog.shared_alias_decision WHERE (? IS NULL OR account_id != ?) "
+            "AND account_id NOT IN (SELECT account_id FROM catalog.contribution_off) "
             f"ORDER BY decided_at {order}, id {order}",
             (exclude_account, exclude_account),
         )
@@ -279,11 +281,13 @@ def _request_auto_group():
 def shared_alias_state(conn):
     """The alias state the server's auto-group reads: every account's hand
     decisions and nothing else, never any account's own state (§9.5) -- so its
-    result is the same whoever's ingest triggered it."""
+    result is the same whoever's ingest triggered it. Hidden ones (contributing off,
+    admin-portal-AF2.md §7) are not read."""
     return replay(
         dict(r)
         for r in conn.execute(
-            "SELECT * FROM shared_alias_decision ORDER BY decided_at DESC, id DESC"
+            "SELECT * FROM shared_alias_decision WHERE account_id NOT IN "
+            "(SELECT account_id FROM contribution_off) ORDER BY decided_at DESC, id DESC"
         )
     )
 

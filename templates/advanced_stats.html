@@ -1,0 +1,46 @@
+{% extends "advanced_base.html" %}
+{% from "_admin_macros.html" import count %}
+
+{% block title %}Symr | Symr Stats{% endblock %}
+
+{% block advanced_content %}
+<main class="page">
+  <h1>Symr Stats</h1>
+
+  <h2 class="h5">Catalog</h2>
+  <div class="card mb-3">
+    <div class="card-body">
+      <table class="table table-sm align-middle mb-0">
+        <tbody>
+          <tr><th>Tracks</th><td>{{ count(catalog.tracks) }}</td></tr>
+          <tr><th>Albums</th><td>{{ count(catalog.albums) }}</td></tr>
+          <tr><th>Artists</th><td>{{ count(catalog.artists) }}</td></tr>
+          <tr><th>Certain auto decisions</th><td>{{ count(catalog.auto_certain) }}</td></tr>
+          <tr><th>Guessed auto decisions</th><td>{{ count(catalog.auto_guessed) }}</td></tr>
+          <tr><th>Hand grouping decisions</th><td>{{ count(catalog.hand_groupings) }}</td></tr>
+          <tr><th>Hand alias decisions</th><td>{{ count(catalog.hand_aliases) }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="h5">This account</h2>
+  <div class="card">
+    <div class="card-body">
+      <table class="table table-sm align-middle mb-0">
+        <tbody>
+          <tr><th>Playlists</th><td>{{ count(account.playlists) }}</td></tr>
+          <tr><th>Tracks in library</th><td>{{ count(account.tracks) }}</td></tr>
+          <tr><th>Plays</th><td>{{ count(account.plays) }}</td></tr>
+          <tr><th>Song groups</th><td>{{ count(account.song_groups) }}</td></tr>
+          <tr><th>Requests</th><td>{{ count(account.requests.last_24h) }} in 24h &middot; {{ count(account.requests.last_7d) }} in 7d</td></tr>
+          <tr><th>Own grouping decisions</th><td>{{ count(account.own_groupings) }}</td></tr>
+          <tr><th>Own alias decisions</th><td>{{ count(account.own_aliases) }}</td></tr>
+          <tr><th>Contributed</th><td>{% if account.contributed is none %}off{% else %}{{ count(account.contributed) }}{% endif %}</td></tr>
+          <tr><th>Inherited</th><td>{% if account.inherited is none %}off{% else %}{{ count(account.inherited) }}{% endif %}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+{% endblock %}
