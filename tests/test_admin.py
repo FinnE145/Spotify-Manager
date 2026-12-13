@@ -10,6 +10,7 @@ import os
 import re
 from contextlib import closing
 
+import admin
 import autorefresh
 import builders
 import canonical_autogroup
@@ -19,6 +20,7 @@ import decisions
 import roundtrip
 import routes_catalog
 import scrobble
+import snapshot
 from auth import accounts as auth_accounts
 from auth import keys, store
 from conftest import bearer, make_api_key
@@ -149,7 +151,11 @@ def test_a_fresh_admin_and_the_dev_sign_in_get_every_page(app, client, corpus, c
 
     for who in (client, dev):
         for case in pages:
-            assert routes_catalog.issue(who, case).status_code == 200, case.slug
+            resp = routes_catalog.issue(who, case)
+            assert resp.status_code == 200, case.slug
+            # source: CLAUDE.md Auth -- security done fully; the portal holds every account's
+            # address, so no page of it is stored (verify finding, 2026-12-12)
+            assert resp.headers.get("Cache-Control") == "no-store", case.slug
         front = routes_catalog.issue(who, next(c for c in admin_cases(conn) if c.endpoint == "admin_index"))
         assert front.status_code == 302 and front.headers["location"] == "/admin/accounts"
 
@@ -222,7 +228,29 @@ def test_the_accounts_page_says_what_each_account_is(app, client, conn, cat):
     assert badge(suspended, "suspended") and not badge(suspended, "admin")
     assert badge(quiet, "contributing off") and not badge(quiet, "suspended")
     assert "—" in quiet and "not connected" not in quiet
+    # Every library figure is the dash (Spotify, tracks, last pull, scrobbler, requests),
+    # plus the last sign-in's: six, so a single dash elsewhere cannot pass for them.
+    assert quiet.count(">—</td>") == 6
     assert not os.path.exists(db.account_path(3))  # looking at it made no file
+
+
+def test_the_accounts_page_counts_tracks_with_separators_and_shows_the_latest_sign_in(app, client, monkeypatch):
+    # source: admin-portal-AF2.md §5 -- "Every count renders with thousands separators"; §5.1
+    # "last sign-in (the latest last_used_at of its sign-ins)"
+    monkeypatch.setattr(admin, "library_track_count", lambda conn: 12345)
+    quiet = make_account(app, "c@example.test")
+    with _auth(app) as c:
+        for when in ("2026-04-01T00:00:00Z", "2026-05-01T00:00:00Z", "2026-03-01T00:00:00Z"):
+            c.execute(
+                "INSERT INTO auth_sign_ins (account_id, token_hash, created_at, last_used_at) VALUES (?, ?, ?, ?)",
+                (quiet, keys.digest(when), when, when))
+
+    body = client.get("/admin/accounts").get_data(as_text=True)
+
+    assert "12,345" in _row(body, "owner@example.test")
+    row = _row(body, "c@example.test")
+    assert "2026-05-01T00:00:00Z" in row
+    assert "2026-04-01T00:00:00Z" not in row and "2026-03-01T00:00:00Z" not in row
 
 
 def test_the_accounts_page_reads_each_accounts_own_figures(app, client, conn):
@@ -370,6 +398,8 @@ def test_making_an_invite_shows_the_link_once_and_logs_only_its_id(app, client):
     body = made.get_data(as_text=True)
     raw = re.search(r"/signup\?invite=([\w-]+)", body).group(1)
     assert made.status_code == 200
+    # source: the auth layer sent no-store on this link when /account showed it (PAGE_HEADERS)
+    assert made.headers.get("Cache-Control") == "no-store"
     with _auth(app) as c:
         invite_id = c.execute("SELECT id FROM auth_invites").fetchone()[0]
     assert log_rows(app) == [("invite_made", 1, 0, None, str(invite_id))]
@@ -403,6 +433,8 @@ def test_the_page_lists_every_makers_open_invites_and_revokes_anothers(app, clie
         assert store.invite_valid(c, keys.digest("mine")) is True
     assert log_rows(app) == [("invite_revoked", 1, 0, None, str(theirs))]
     assert client.post(f"/admin/invites/{theirs}/revoke").status_code == 404
+    # An expired invite is not open either: nothing to revoke, nothing logged.
+    assert client.post(f"/admin/invites/{expired}/revoke").status_code == 404
     assert len(log_rows(app)) == 1
 
 
@@ -542,6 +574,22 @@ def test_the_exceptions_page_names_a_no_isrc_track_no_account_can_see(app, clien
     assert "Unseen Song" in body and "t-unseen" in body
 
 
+def test_both_exception_lists_are_newest_first(client, conn):
+    # source: admin-portal-AF2.md §5.5 -- "The two catalog-wide lists ... newest first"
+    for name, when in (("u-old", "2026-01-01T00:00:00Z"), ("u-new", "2026-02-01T00:00:00Z")):
+        conn.execute("INSERT INTO catalog.roundtrip_failed_uri (requested_uri, state, failed_at) "
+                     "VALUES (?, 'dead', ?)", (uri(name), when))
+    for track_id, when in (("t-old", "2026-01-01T00:00:00Z"), ("t-new", "2026-02-01T00:00:00Z")):
+        builders.make_track(conn, track_id)
+        conn.execute("INSERT INTO track_isrc_absent (track_id, confirmed_at) VALUES (?, ?)", (track_id, when))
+    conn.commit()
+
+    body = client.get("/admin/exceptions").get_data(as_text=True)
+
+    assert body.index(uri("u-new")) < body.index(uri("u-old"))
+    assert body.index("<code>t-new</code>") < body.index("<code>t-old</code>")
+
+
 def test_the_round_trip_page_has_no_clear_controls_and_the_routes_are_gone(client, conn, advanced_on):
     # source: admin-portal-AF2.md §10.2 -- both catalog-wide controls move to the portal
     body = client.get("/advanced/round-trip").get_data(as_text=True)
@@ -581,6 +629,15 @@ def test_the_page_shows_the_decisions_in_effect_and_the_run_log(app, client, cat
     assert "A run is in progress." in body
     assert "1,500" in body and "boom" in body
     assert body.index("2026-01-02T00:00:00Z") < body.index("2026-01-01T00:00:00Z")
+
+
+def test_the_page_says_a_run_is_in_progress_while_the_worker_is_alive(client, monkeypatch):
+    # source: admin-portal-AF2.md §5.4 -- "Whether a run is in progress"; read off the
+    # worker itself (canonical_autogroup.running), not patched over as above
+    monkeypatch.setattr(canonical_autogroup, "_alive", True)
+    assert "A run is in progress." in client.get("/admin/auto-group").get_data(as_text=True)
+    monkeypatch.setattr(canonical_autogroup, "_alive", False)
+    assert "No run in progress." in client.get("/admin/auto-group").get_data(as_text=True)
 
 
 def test_the_run_log_pages_fifty_at_a_time(client, cat):
@@ -653,6 +710,8 @@ def test_catalog_totals_count_what_the_account_cannot_see(app, client, conn, b, 
     # source: admin-portal-AF2.md §9 -- "Catalog: tracks, albums and artists in the whole
     # catalog (past the visibility views) ... This account: ... tracks in library"; §14
     builders.make_membership(conn, playlist_id="p1", track_id="t-mine")
+    # Liked Songs is not a playlist here: "playlists (followed)", §9.
+    builders.make_playlist(conn, snapshot.LIKED_PLAYLIST_ID)
     builders.make_track(b, "t-unseen-1")
     builders.make_track(b, "t-unseen-2")
     conn.commit()

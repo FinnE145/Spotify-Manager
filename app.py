@@ -4,7 +4,7 @@ import secrets
 from contextlib import closing, contextmanager
 from urllib.parse import quote, urlencode
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, make_response, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 import api
@@ -1474,7 +1474,12 @@ def create_app():
                 # so it lands on the portal's front page with nothing done.
                 back = request.full_path.rstrip("?") if request.method == "GET" else "/admin"
                 return redirect(f"{gate.ACCOUNT_PATH}/fresh?next={quote(back, safe='')}")
-            return view(*args, **kwargs)
+            # Never stored by the browser or anything between: the portal shows every
+            # account's address and a new invite's one-time link, which /account sent
+            # no-store when it showed that link (the auth layer's PAGE_HEADERS).
+            response = make_response(view(*args, **kwargs))
+            response.headers["Cache-Control"] = "no-store"
+            return response
         return wrapped
 
     def _actor():

@@ -38,11 +38,15 @@ def test_suspending_ends_every_sign_in_of_the_account_and_no_other(prod_app, mem
     sign_in(member, mailbox)
     sign_in(second, mailbox)
     assert member.get("/account").status_code == 200 and second.get("/account").status_code == 200
+    with conn(prod_app) as c:  # a sign-in half-way through, password done, code not yet
+        store.insert_pending_login(c, account_id(prod_app, EMAIL), "0" * 64, 600)
     _suspend(prod_app)
     assert member.get("/account").status_code == 401
     assert second.get("/account").status_code == 401
     with conn(prod_app) as c:
         assert c.execute("SELECT COUNT(*) FROM auth_sign_ins WHERE revoked_at IS NULL").fetchone()[0] == 0
+        # source: store.set_suspended's docstring -- "also ends every ... half-way sign-in"
+        assert c.execute("SELECT COUNT(*) FROM auth_pending_logins").fetchone()[0] == 0
 
 
 def test_a_sign_in_that_slipped_through_is_no_principal(prod_app, member):

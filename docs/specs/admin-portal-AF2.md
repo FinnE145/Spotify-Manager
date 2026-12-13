@@ -2,7 +2,7 @@
 
 Step AF2 of `docs/Planning/roadmap.md` (§ *AF — Dev mode and the admin portal*). AF was split while planning AF1
 (owner's call, 2026-12-12): AF1 (`docs/specs/advanced-mode-AF1.md`) took the dev pages apart into real pages and an
-Advanced switch; **AF2** is this spec, the home for what acts on every account. Planned 2026-12-13 on
+Advanced switch; **AF2** is this spec, the home for what acts on every account. Planned 2026-12-12 on
 `feat/dev-mode-AF`, which both halves share.
 
 **Where planning departed from the roadmap entry.**
@@ -23,7 +23,7 @@ Advanced switch; **AF2** is this spec, the home for what acts on every account. 
   admins. It keeps acting as the lowest-id admin (`store.admin_account_id`, unchanged), which is already
   deterministic and needs nothing new.
 
-**Where the implementation departed (2026-12-13).**
+**Where the implementation departed (2026-12-12).**
 - **An action that changes nothing is not an action** (§8): switching contributing to the state it is already in, or
   suspending a suspended account, writes no log row, bumps no version and asks for no run; the page flashes
   `Nothing changed.`
@@ -33,6 +33,9 @@ Advanced switch; **AF2** is this spec, the home for what acts on every account. 
 - **Redirects** (a confirm, a finished action) are Flask's 302, as `/settings`' are, not the auth layer's 303.
 - `store.revoke_invite` lost its `made_by` argument (an admin revokes anyone's, §5.3) and `accounts.make_invite` returns
   `(code, id)`, since the log holds the id.
+- **Every portal response is `Cache-Control: no-store`** (§3, added at verify on the owner's go-ahead): the portal
+  shows every account's address and a new invite's one-time link, and `/account` sent that link no-store through
+  the auth layer's page headers. Set in `_admin_only`, so a new portal route gets it too.
 
 **Estimate.** Recorded: AF1's implement took ~2h05m for 77 files against ~1h–2h estimated, its verify ~1h; AE2's
 implement ~25m. AF2 is narrower than AF1 (one new page set, one new module, one Advanced page) but reaches into the
@@ -78,7 +81,7 @@ One check, called first in every `/admin` view (the `_advanced_or_404` pattern),
 2. **An admin whose sign-in isn't fresh** (no second factor in the last `gate.FRESH_SECONDS`, 600): a GET redirects
    to `/account/fresh?next=<the path with its query>`; any other method redirects to `/account/fresh?next=/admin`
    **without doing anything**, since the form post is not replayed after the code.
-3. Otherwise the view runs.
+3. Otherwise the view runs, and its response carries `Cache-Control: no-store`.
 
 - `/admin` routes are plain `@app.route`s in `app.py` (no blueprint, as everywhere but v1).
 - **`require_spotify` skips `/admin`**, as it skips `/settings`: nothing in the portal needs Symr's Spotify connection

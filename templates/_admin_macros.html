@@ -24,6 +24,5 @@
 {%- if not account.contributing %}{{ badge('bi-slash-circle', 'contributing off') }}{% endif -%}
 {%- endmacro %}
 
-{# One account's library figures as table cells' text; `figures` is None for an account
-   with no file yet. #}
+{# A count with thousands separators (CLAUDE.md: any count that can exceed 999). #}
 {% macro count(n) -%}{{ "{:,}".format(n) }}{%- endmacro %}

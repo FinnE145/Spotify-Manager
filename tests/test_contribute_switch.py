@@ -215,6 +215,14 @@ def test_switching_to_the_state_it_is_already_in_changes_nothing(app, admin_acco
         assert autogroup_calls == []
         assert auth_conn.execute("SELECT COUNT(*) FROM auth_admin_log").fetchone()[0] == 0
 
+        # The same from off: the second click is not an action either.
+        assert admin.set_contributing(auth_conn, cat, actor, admin_account, False) == "changed"
+        after_off = db.shared_version(cat)
+        assert admin.set_contributing(auth_conn, cat, actor, admin_account, False) == "unchanged"
+        assert db.shared_version(cat) == after_off
+        assert len(autogroup_calls) == 1
+        assert auth_conn.execute("SELECT COUNT(*) FROM auth_admin_log").fetchone()[0] == 1
+
 
 def test_an_unknown_account_is_refused_and_nothing_is_written(app, admin_account, cat, autogroup_calls):
     # source: admin-portal-AF2.md §3 table -- an unknown id is a 404 and writes nothing
