@@ -108,7 +108,7 @@ Each note goes under a dated heading saying where it came from (the step and pha
   and the model switches. Proposed home: `commands/all.md`, plus a row in `SKILL.md`'s route table and its
   session-naming rule (the existing `Plan implement verify A` form).
 
-## 2026-12-13 — Symr, AF2 plan
+## 2026-12-12 — Symr, AF2 plan
 
 - **Suspending an account**, as a flow-auth candidate: `auth_accounts.suspended_at`; suspending ends every
   sign-in, the gate treats a suspended account's sign-in as none, its machine tokens resolve to nothing, and the

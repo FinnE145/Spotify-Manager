@@ -208,7 +208,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AE1 (Symr for everyone — generations as a choice, whose playlists count, scoring without tenure) ✅
   ──► AE2 (Symr for everyone — automatic library refresh, a looser auto-group) ✅
   ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch) ✅
-  ──► AF2 (the admin portal — catalog-wide controls)
+  ──► AF2 (the admin portal — catalog-wide controls) ✅
   ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap)
   ──► F (listening stats data — the totals, top lists and rollups G draws)
   ──► G (the visual stats pages over F's data — Wrapped-style, charts, covers — plus the site-wide UI: navbar, shell)
@@ -229,14 +229,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2 and AF1 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1 and AF2 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
 (with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10; AE1 verified and merged
-2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local). Their
+2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local). Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -2047,7 +2047,18 @@ spec and three phases:
   by default, 404s the Advanced pages and their endpoints. Also a suggestions queue on the home page, and the
   round-trip running by itself in production after each completed pull and right after an import. Planning found
   nothing on the dev pages acts on the whole catalog, so AF1 needs no admin gate.
-- **AF2 — the admin portal. Specced 2026-12-13 → `docs/specs/admin-portal-AF2.md`.** A portal at `/admin` (not a
+- **AF2 ✅ DONE → `docs/specs/admin-portal-AF2.md`**, authoritative for what shipped (its "Where the implementation
+  departed" list carries Verify's one change: every portal response is `Cache-Control: no-store`). Verified and
+  merged 2026-12-12 (local); `feat/dev-mode-AF` stays open. **Took**, from commit times (UTC, 12-13): plan's start
+  is not in the history, the spec at 02:16; implement 02:16 to 02:34, ~20m against ~1h15m–2h estimated (the third
+  implement in a row well under its estimate: AE2's took ~25m); verify about 02:55 to the merge at about 03:30,
+  ~35m against ~1h–1h30m. The owner's hands-on so far is a few minutes of answers; still to come is the production
+  round of the spec's §13 with an invited test account (~30m) and `deploy.sh` (~5m), with no migration to run (both
+  new tables migrate themselves at startup). **Verify's measurements:** mutation killed 65 of 76 targeted mutants;
+  all 11 survivors also survived the whole suite and none was a code bug (unread values: the Accounts page's dash
+  and separators, both exception lists' order, the auto-group worker's state, the latest sign-in, a repeated off,
+  an expired invite's revoke, a half-way sign-in on suspension); with the added tests 10 die, and the open-invite
+  list's order, which the spec leaves open, is the one left. Specced 2026-12-12. A portal at `/admin` (not a
   separate admin account) for any account with the admin flag, today the owner's only; the flag is still granted
   only by a command on the box. Every page and action behind the fresh second factor. Five pages: Accounts (a page
   per account with **Suspend** and the **contribute switch**, which replaces AB2's D17 "contributing is always on"),
