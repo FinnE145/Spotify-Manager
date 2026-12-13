@@ -1029,61 +1029,6 @@ def test_a_non_spotify_exception_records_an_error(fake_spotify, conn):
     assert db.get_meta(conn, "scrobble_backoff_until") is None
 
 
-# -- Settling the ISRC queue row (§5.3) ---------------------------------------
-
-
-def test_clearing_the_isrc_row_settles_every_matching_track(conn):
-    # source: scrobbling-R.md §5.3 -- "[Clear] ... INSERT OR IGNOREs every
-    # currently-matching track_id into track_isrc_absent". The route is in the
-    # catalog, which only proves it responds (P2-010) -- a no-op body passes
-    # that and leaves the queue reading the same count forever.
-    track_id = builders.make_track(conn, "t1", isrc=None)
-    track_uri = conn.execute(
-        "SELECT uri FROM track WHERE track_id = ?", (track_id,)
-    ).fetchone()["uri"]
-    builders.make_play(conn, uri=track_uri)
-    assert roundtrip.counts(conn)["incomplete_isrc_uris"] == 1
-
-    roundtrip.settle_incomplete_isrc(conn)
-
-    assert conn.execute(
-        "SELECT 1 FROM track_isrc_absent WHERE track_id = ?", (track_id,)
-    ).fetchone() is not None
-    assert roundtrip.counts(conn)["incomplete_isrc_uris"] == 0
-
-
-def test_clearing_the_isrc_row_leaves_tracks_that_have_an_isrc_alone(conn):
-    # source: scrobbling-R.md §5.3 -- it settles what the row *counts*, and a
-    # track with an ISRC was never in that set. Settling one would suppress a
-    # genuine future re-request if its ISRC were ever cleared.
-    track_id = builders.make_track(conn, "t1", isrc="ISRCT1")
-    track_uri = conn.execute(
-        "SELECT uri FROM track WHERE track_id = ?", (track_id,)
-    ).fetchone()["uri"]
-    builders.make_play(conn, uri=track_uri)
-
-    roundtrip.settle_incomplete_isrc(conn)
-
-    assert conn.execute("SELECT COUNT(*) FROM track_isrc_absent").fetchone()[0] == 0
-
-
-def test_the_clear_endpoint_settles_the_isrc_queue(client, conn, advanced_on):
-    # source: scrobbling-R.md §5.3 -- the wiring from the button to the
-    # settle, which only a route test can see.
-    track_id = builders.make_track(conn, "t1", isrc=None)
-    track_uri = conn.execute(
-        "SELECT uri FROM track WHERE track_id = ?", (track_id,)
-    ).fetchone()["uri"]
-    builders.make_play(conn, uri=track_uri)
-
-    resp = client.post("/api/roundtrip/incomplete-isrc/clear")
-
-    assert resp.status_code == 200
-    assert conn.execute(
-        "SELECT 1 FROM track_isrc_absent WHERE track_id = ?", (track_id,)
-    ).fetchone() is not None
-
-
 # -- The next-poll line (§7) --------------------------------------------------
 
 

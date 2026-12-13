@@ -59,6 +59,11 @@ class Case:
     #: hand-kept list, so a route added without it is caught by the "Advanced routes
     #: are gated" test failing, not by nobody remembering.
     advanced: bool = False
+    #: True for a route of the admin portal (admin-portal-AF2.md §3): 404 for a
+    #: signed-in non-admin, a confirm redirect for an admin whose sign-in is not fresh.
+    #: The portal's test reads this, and a second test checks every `/admin` rule in the
+    #: app carries it, so a new portal route cannot slip past the gate unlisted.
+    admin: bool = False
 
     @property
     def slug(self):
@@ -151,6 +156,27 @@ CASES = (
     Case("advanced_import", "GET", "/advanced/import", advanced=True),
     Case("advanced_roundtrip", "GET", "/advanced/round-trip", advanced=True),
     Case("advanced_scoring", "GET", "/advanced/scoring", advanced=True),
+    Case("advanced_stats", "GET", "/advanced/stats", advanced=True),
+    # -- The admin portal (admin-portal-AF2.md §11). Account 1 is the fixture owner.
+    Case("admin_index", "GET", "/admin", admin=True),
+    Case("admin_accounts", "GET", "/admin/accounts", admin=True),
+    Case("admin_account", "GET", "/admin/accounts/1", admin=True),
+    Case("admin_account_contribute", "POST", "/admin/accounts/1/contribute",
+         form={"state": "on"}, admin=True),
+    Case("admin_account_suspend", "POST", "/admin/accounts/1/suspend", admin=True),
+    Case("admin_account_unsuspend", "POST", "/admin/accounts/1/unsuspend", admin=True),
+    Case("admin_invites", "GET", "/admin/invites", admin=True),
+    Case("admin_invite_make", "POST", "/admin/invites", admin=True),
+    Case("admin_invite_revoke", "POST", "/admin/invites/1/revoke", admin=True),
+    Case("admin_autogroup", "GET", "/admin/auto-group", admin=True),
+    Case("admin_autogroup_run", "POST", "/admin/auto-group/run", admin=True),
+    Case("admin_exceptions", "GET", "/admin/exceptions", admin=True),
+    Case("admin_failed_clear", "POST", "/admin/exceptions/failed/clear",
+         form={"uri": "spotify:track:nothing"}, admin=True),
+    Case("admin_isrc_clear", "POST", "/admin/exceptions/isrc/clear",
+         form={"track": "nothing"}, admin=True),
+    Case("admin_isrc_settle", "POST", "/admin/exceptions/isrc/settle", admin=True),
+    Case("admin_log", "GET", "/admin/log", admin=True),
     Case("generations_page", "GET", "/generations"),
     Case("generations_tenure", "GET", "/generations/tenure"),
     Case("advanced_grouping_review", "GET", "/advanced/grouping/review", advanced=True),
@@ -234,14 +260,12 @@ CASES = (
     Case("start_roundtrip", "POST", "/api/roundtrip/reconcile", variant="reconcile", advanced=True),
     Case("stop_roundtrip", "POST", "/api/roundtrip/stop", advanced=True),
     Case("alias_roundtrip_uris", "POST", "/api/roundtrip/alias", json={"aliases": []}),
-    Case("clear_roundtrip_failures", "POST", "/api/roundtrip/clear-failures", advanced=True),
     Case("clear_wanted_uris", "POST", "/api/roundtrip/wanted/clear", json={"source": "album"}, advanced=True),
     Case(
         "mute_roundtrip_listening",
         "POST",
         "/api/roundtrip/listening/mute",
         json={"muted": True}, advanced=True),
-    Case("clear_incomplete_isrc", "POST", "/api/roundtrip/incomplete-isrc/clear", advanced=True),
     # -- Scrobble API -------------------------------------------------------
     Case("api_scrobble_poll", "POST", "/api/scrobble/poll", advanced=True),
     Case("api_scrobble_toggle", "POST", "/api/scrobble/toggle", json={"enabled": True}, advanced=True),
@@ -456,8 +480,6 @@ _AUTH = (
     ("auth.passkey_verify", "POST", "/account/passkeys/verify"),
     ("auth.passkey_remove", "POST", "/account/passkeys/1/remove"),
     ("auth.recovery", "POST", "/account/recovery"),
-    ("auth.make_invite", "POST", "/account/invites"),
-    ("auth.revoke_invite", "POST", "/account/invites/1/revoke"),
     ("auth.sign_out_everywhere", "POST", "/account/sign-ins/revoke-all"),
     ("auth.sign_out_one", "POST", "/account/sign-ins/1/revoke"),
     ("auth.keys_page", "GET", "/account/keys"),
@@ -491,6 +513,7 @@ def cases_for(conn):
             golden=case.golden,
             variant=case.variant,
             advanced=case.advanced,
+            admin=case.admin,
         )
         for case in CASES
     ]

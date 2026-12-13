@@ -1,8 +1,6 @@
 """Sign-up in its three modes: the only place an account is created."""
 
-import re
-
-from auth import keys, store
+from auth import accounts, keys, store
 from auth_helpers import EMAIL, PASSWORD, PROD_ORIGIN, code_in, conn, sign_up
 from auth_fixtures import client_for, make_app, prod_settings
 
@@ -102,10 +100,12 @@ def _invite_app(tmp_path, mailbox):
     return app, owner
 
 
-def _invite_link(client):
-    page = client.post("/account/invites")
-    assert page.status_code == 200, page.status_code
-    return re.search(r"/signup\?invite=([\w-]+)", page.text).group(1)
+def _invite_link(app):
+    """A new invite's raw code, made the way the admin portal makes one (invites left
+    /account in AF2, docs/specs/admin-portal-AF2.md §10.1)."""
+    with conn(app) as c:
+        raw, _ = accounts.make_invite(c, store.find_account(c, EMAIL)["id"])
+    return raw
 
 
 def test_invite_mode_needs_a_valid_invite(tmp_path, mailbox):
@@ -123,7 +123,7 @@ def test_invite_mode_needs_a_valid_invite(tmp_path, mailbox):
 def test_an_invite_works_once(tmp_path, mailbox):
     # source: flow-auth sign-up modes -- an invite is single use
     app, owner = _invite_app(tmp_path, mailbox)
-    invite = _invite_link(owner)
+    invite = _invite_link(app)
     friend = client_for(app, PROD_ORIGIN)
     assert friend.get(f"/signup?invite={invite}").status_code == 200
     assert sign_up(friend, mailbox, "friend@example.test", invite=invite).status_code == 303
@@ -135,7 +135,7 @@ def test_an_invite_works_once(tmp_path, mailbox):
 def test_an_invite_is_spent_only_with_the_account(tmp_path, mailbox):
     # source: flow-auth sign-up modes -- two sign-ups racing on one invite: only the first to confirm gets an account
     app, owner = _invite_app(tmp_path, mailbox)
-    invite = _invite_link(owner)
+    invite = _invite_link(app)
     one, two = client_for(app, PROD_ORIGIN), client_for(app, PROD_ORIGIN)
     for client, email in ((one, "one@example.test"), (two, "two@example.test")):
         client.post("/signup", data={"email": email, "password": PASSWORD, "again": PASSWORD,
@@ -150,32 +150,18 @@ def test_an_invite_is_spent_only_with_the_account(tmp_path, mailbox):
 def test_an_invite_expires_and_can_be_revoked(tmp_path, mailbox, clock):
     # source: flow-auth sign-up modes -- invites last INVITE_SECONDS; revoking one needs no fresh check
     app, owner = _invite_app(tmp_path, mailbox)
-    expiring, revoked = _invite_link(owner), _invite_link(owner)
+    expiring, revoked = _invite_link(app), _invite_link(app)
     with conn(app) as c:
         invite_id = c.execute("SELECT id FROM auth_invites WHERE code_hash = ?",
                               (keys.digest(revoked),)).fetchone()[0]
-    clock.advance(11 * 60)  # past the fresh check
-    assert owner.post(f"/account/invites/{invite_id}/revoke").headers["location"] == (
-        "/account?msg=invite_revoked")
+    with conn(app) as c:
+        assert store.revoke_invite(c, invite_id) is True
+        assert store.revoke_invite(c, invite_id) is False  # already spent
     stranger = client_for(app, PROD_ORIGIN)
     assert stranger.get(f"/signup?invite={revoked}").status_code == 400
     assert stranger.get(f"/signup?invite={expiring}").status_code == 200
     clock.advance(7 * 86400)
     assert stranger.get(f"/signup?invite={expiring}").status_code == 400
-
-
-def test_one_account_cant_revoke_anothers_invite(tmp_path, mailbox):
-    # source: flow-auth multi-account -- every action on an account's things is scoped to the account
-    app, owner = _invite_app(tmp_path, mailbox)
-    invite = _invite_link(owner)
-    friend = client_for(app, PROD_ORIGIN)
-    sign_up(friend, mailbox, "friend@example.test", invite=invite)
-    mine = _invite_link(owner)
-    with conn(app) as c:
-        invite_id = c.execute("SELECT id FROM auth_invites WHERE code_hash = ?",
-                              (keys.digest(mine),)).fetchone()[0]
-    assert friend.post(f"/account/invites/{invite_id}/revoke").status_code == 404
-    assert client_for(app, PROD_ORIGIN).get(f"/signup?invite={mine}").status_code == 200
 
 
 def test_invites_are_offered_only_in_invite_mode(prod_client, mailbox):

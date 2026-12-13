@@ -440,17 +440,6 @@ def test_v1_through_the_cookie_is_the_signed_in_accounts_library_not_the_admins(
     assert client.get("/api/v1/tracks/t-zebra-1").status_code == 200
 
 
-def test_a_non_admin_cannot_make_an_invite(app, monkeypatch):
-    # source: accounts-AB2.md D11 -- invites are the admin's alone
-    import config
-    monkeypatch.setattr(config, "SIGNUP_MODE", "invite")
-    from auth import flows, gate
-    plain = gate.Principal(kind="user", account_id=2, is_admin=False) if hasattr(gate, "Principal") else None
-    admin = gate.Principal(kind="user", account_id=1, is_admin=True)
-    assert flows.can_invite(plain) is False
-    assert flows.can_invite(admin) is True
-
-
 # -- Rechecks (another account may have done the work meanwhile) -----------------------
 
 
@@ -1045,20 +1034,6 @@ def test_the_dev_sign_in_acts_as_the_admin_account(app, client, conn):
     secret = open(os.environ["SYMR_DEV_LOGIN_FILE"]).read().strip()
     assert dev.post("/dev-login", data={"secret": secret}).status_code == 200
     assert dev.get("/track/t-zebra-1").status_code == 200
-
-
-def test_only_the_admin_can_make_an_invite_through_the_real_sign_in(app, client):
-    # source: accounts-AB2.md D11 -- "only the admin may invite"; the principal's admin
-    # flag comes from the gate, so this goes through a real sign-in, not a hand-made one
-    import dataclasses
-    auth = app.extensions["auth"]
-    auth.settings = dataclasses.replace(auth.settings, signup_mode="invite")
-    other = _second(app)
-    with closing(store.connect(auth.settings.db_path)) as c:
-        c.execute("UPDATE auth_sign_ins SET last_fresh_at = ?", (store.now(),))
-    assert other.post("/account/invites").status_code == 404
-    made = client.post("/account/invites")
-    assert made.status_code == 200 and "/signup?invite=" in made.get_data(as_text=True)
 
 
 def test_stopping_one_accounts_job_leaves_anothers_running():

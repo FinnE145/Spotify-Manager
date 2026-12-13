@@ -1168,34 +1168,6 @@ def test_the_alias_route_refuses_a_half_formed_entry_before_the_module_sees_it(
     assert alias_target(conn, uri("x")) is None
 
 
-def test_the_clear_failures_route_reopens_every_failed_uri(client, conn, advanced_on):
-    """[Clear] beside the failed-uri table. The point is not that rows
-    disappear but that the uris come *back into the work list* -- clearing
-    only ever re-opens work, which is why it needs no confirm step.
-    """
-    # source: S_sweep.md §3 -- `true` at app.py:897, asserted beside the
-    # behaviour it reports (the mutant flips the flag while the delete still
-    # happens). The behavioural half is roundtrip.clear_failures' docstring:
-    # "Empties roundtrip_failed_uri so a later run retries those uris."
-    for name in ("dead", "review", "untouched"):
-        builders.make_play(conn, uri=uri(name))
-    roundtrip._fail_uris(conn, [uri("dead")], roundtrip.STATE_DEAD)
-    roundtrip._fail_uris(conn, [uri("review")], roundtrip.STATE_NEEDS_REVIEW)
-    conn.commit()
-    assert set(roundtrip._work_list(conn)) == {uri("untouched")}
-
-    resp = client.post("/api/roundtrip/clear-failures")
-
-    assert resp.status_code == 200
-    assert resp.get_json() == {"ok": True}
-    assert failed_uris(conn) == set()
-    assert set(roundtrip._work_list(conn)) == {
-        uri("dead"),
-        uri("review"),
-        uri("untouched"),
-    }
-
-
 def test_clearing_one_wanted_source_leaves_the_other_source_intact(client, conn, advanced_on):
     """The queue box's two [Clear] buttons, and the reason this test asserts
     on *which* rows survive rather than how many.
@@ -1262,36 +1234,6 @@ def test_the_mute_route_drops_the_listening_arm_and_unmutes_it_again(client, con
         uri("filled"),
     }
     assert roundtrip.counts(conn)["listening_muted"] is False
-
-
-def test_the_isrc_clear_route_closes_its_own_queue_row_and_no_other(client, conn, advanced_on):
-    """The fourth queue row's [Clear]. It settles rather than deletes, so the
-    observable outcome is that *that row's* count goes to zero -- the other
-    arms of the partition are untouched, and a track that has an ISRC was
-    never in the set and must not be settled either.
-    """
-    # source: S_sweep.md §3 -- `true` at app.py:936, asserted beside the
-    # behaviour (the mutant flips the flag while the settle still lands).
-    # scrobbling-R.md §5.3: track_isrc_absent is arm 3's own stop condition.
-    for track_id in ("noisrc-a", "noisrc-b"):
-        builders.make_track(conn, track_id, isrc=None)
-        builders.make_play(conn, uri=uri(track_id))
-    builders.make_track(conn, "has-isrc", isrc="GBAAA0000001")
-    builders.make_play(conn, uri=uri("has-isrc"))
-    conn.execute("INSERT INTO wanted_uri (uri, source) VALUES (?, 'album')", (uri("page"),))
-    conn.commit()
-    assert roundtrip.counts(conn)["incomplete_isrc_uris"] == 2
-
-    resp = client.post("/api/roundtrip/incomplete-isrc/clear")
-
-    assert resp.status_code == 200
-    assert resp.get_json() == {"ok": True}
-    counts = roundtrip.counts(conn)
-    assert counts["incomplete_isrc_uris"] == 0
-    assert counts["album_page_uris"] == 1
-    assert {
-        row["track_id"] for row in conn.execute("SELECT track_id FROM track_isrc_absent")
-    } == {"noisrc-a", "noisrc-b"}
 
 
 # -- AE1 §7: creating the loader playlist ------------------------------------

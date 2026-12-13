@@ -1811,11 +1811,11 @@ def test_the_advanced_index_the_sidebar_and_the_gear_menu_list_every_advanced_pa
             url_for(endpoint)
             for endpoint in (
                 "advanced_library", "advanced_grouping", "advanced_import",
-                "advanced_roundtrip", "advanced_scoring",
+                "advanced_roundtrip", "advanced_scoring", "advanced_stats",
             )
         ]
     for href in hrefs:
         assert body.count(f'href="{href}"') == 3, href
     # Only the gear's menu: the account menu beside it has dropdown items of its own.
     gear = body.split('class="nav-dev dropdown"')[1].split("</ul>")[0]
-    assert gear.count('class="dropdown-item') == 5
+    assert gear.count('class="dropdown-item') == 6
