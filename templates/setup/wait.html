@@ -1,0 +1,28 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% set report_open = wait.state == 'failed' %}
+{% block heading %}Reading your library{% endblock %}
+{% block body %}
+{% from "_macros.html" import datetime_span, datetime_exact_span %}
+<div data-wait data-wait-url="{{ url_for('setup_status') }}" data-wait-baseline="{{ wait.baseline }}" data-wait-state="{{ wait.state }}">
+  <div data-wait-working {% if wait.state in ('ready', 'rate_limited', 'failed') %}hidden{% endif %}>
+    <div class="progress mb-2" role="progressbar" aria-label="Progress"><div class="progress-bar" data-wait-bar></div></div>
+    <p class="small mb-3" data-wait-label>{{ 'Importing your export' if wait.job == 'history_import' else 'Pulling your playlists' }}</p>
+  </div>
+  <div data-wait-ready {% if wait.state != 'ready' %}hidden{% endif %}>
+    <div class="alert alert-success" role="status"><i class="bi bi-check-circle-fill me-1"></i>Your library is in.</div>
+  </div>
+  <div data-wait-limited {% if wait.state != 'rate_limited' %}hidden{% endif %}>
+    <div class="alert alert-warning" role="status"><i class="bi bi-hourglass-split me-1"></i>
+      Spotify will not take requests from this app until <span data-wait-until>{% if wait.until %}{{ datetime_exact_span(wait.until) }}, {{ datetime_span(wait.until) }}{% endif %}</span>. You can leave this page. The pull starts again by itself when the wait is over, the next time any page of Symr loads.</div>
+  </div>
+  <div data-wait-failed {% if wait.state != 'failed' %}hidden{% endif %}>
+    <div class="alert alert-danger" role="alert"><i class="bi bi-exclamation-octagon-fill me-1"></i><strong>Error:</strong> The pull failed twice{% if wait.reason %} ({{ wait.reason }}){% endif %}.</div>
+    <form method="post" action="{{ url_for('setup_post', step=step) }}" class="mb-3">
+      <button type="submit" name="action" value="retry" class="btn btn-primary"><i class="bi bi-arrow-repeat me-1"></i>Retry</button>
+    </form>
+  </div>
+</div>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back, show=(wait.state == 'ready')) }}
+{% endblock %}

@@ -1,0 +1,11 @@
+{#- Report a problem (§14.3): on every setup page, and on the error page for a signed-in
+    account. Opens by itself when the page is showing a failure. -#}
+<details class="mt-4 small" {% if report_open %}open{% endif %}>
+  <summary>Report a problem</summary>
+  <form method="post" action="{{ url_for('setup_report') }}" class="mt-2">
+    <input type="hidden" name="next" value="{{ report_next or '/setup' }}">
+    <label class="form-label" for="report-what">What happened?</label>
+    <textarea id="report-what" name="what" class="form-control mb-2" rows="3" maxlength="2000"></textarea>
+    <button type="submit" class="btn btn-outline-secondary btn-sm">Send</button>
+  </form>
+</details>

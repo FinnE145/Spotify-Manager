@@ -106,7 +106,8 @@ def test_the_refresh_setting_saves_and_the_select_shows_it(client, conn):
     assert autorefresh.get_interval(conn) == "3d"
     page = client.get("/settings").get_data(as_text=True)
     assert re.search(r'<option value="3d"\s+selected>3 days</option>', page)
-    assert page.count("selected") == 1
+    select = re.search(r'<select[^>]*name="interval".*?</select>', page, re.S).group(0)
+    assert select.count("selected") == 1
 
 
 def test_an_unknown_refresh_interval_is_refused_and_changes_nothing(client, conn):

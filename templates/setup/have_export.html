@@ -1,0 +1,8 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Do you have your streaming history export?{% endblock %}
+{% block body %}
+<p class="text-body-secondary">The extended streaming history Spotify sends you as a zip file.</p>
+{{ yes_no(step, have_export) }}
+{{ nav(step, can_back, show=false) }}
+{% endblock %}

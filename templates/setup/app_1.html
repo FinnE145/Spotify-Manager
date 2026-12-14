@@ -1,0 +1,10 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Create a Spotify app{% endblock %}
+{% block body %}
+<p>Symr reads your library through an app of your own. Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, sign in with the Spotify account you listen on and press <strong>Create app</strong>.</p>
+{{ illustration("1-dashboard.svg", "The Spotify developer dashboard with no apps, and the Create app button at the top right") }}
+<p>The app only works while its owner has Premium, and stops working if it lapses.</p>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

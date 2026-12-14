@@ -83,6 +83,17 @@ def has_app(conn):
     return bool(row and row["client_id"] and row["client_secret_enc"])
 
 
+def app_problem(client_id, client_secret):
+    """What is wrong with a typed client id and secret: `client_id`, `client_secret`, or
+    None. The one check `/settings` and onboarding share, so a credential one accepts the
+    other does too. Callers strip the text first."""
+    if not (client_id.isalnum() and 1 <= len(client_id) <= 64):
+        return "client_id"
+    if not 1 <= len(client_secret) <= 128:
+        return "client_secret"
+    return None
+
+
 def set_app(conn, client_id, client_secret):
     """Stores the account's app, sealing the secret. Replacing it drops the token:
     one issued for another app does not refresh under this one. Commits."""

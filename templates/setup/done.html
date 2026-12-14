@@ -1,0 +1,8 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}You are set up{% endblock %}
+{% block body %}
+<p>Your library is in and your settings are saved. Everything can be changed later in Settings.</p>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back, "Go to Symr") }}
+{% endblock %}

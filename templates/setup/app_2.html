@@ -1,0 +1,10 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Fill in the form{% endblock %}
+{% block body %}
+<p>Use <strong>Symr</strong> as the name and the description, or anything else. Leave the website blank. Paste the redirect URI exactly as shown, <code>https://</code> included, press <strong>Add</strong>, tick the terms and press <strong>Save</strong>.</p>
+{{ copy_field("redirect-uri", redirect_uri, "Redirect URI") }}
+{{ illustration("2-create-app.svg", "The Create app form with the Redirect URI field highlighted") }}
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

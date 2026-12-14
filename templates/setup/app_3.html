@@ -1,0 +1,9 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Find the client ID and secret{% endblock %}
+{% block body %}
+<p>On the new app's page, copy the <strong>Client ID</strong>. Then press <strong>View client secret</strong> and copy that too. The next page asks for both.</p>
+{{ illustration("3-app-credentials.svg", "The app's Basic Information page with the Client ID field and the View client secret link highlighted") }}
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

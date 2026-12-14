@@ -12,7 +12,7 @@ dismissed again or its set empties (owner's call at AF1's verify): coming back
 deletes the stored dismissal, or acting on the new member alone would hide it
 again while older ones are still waiting.
 
-Reads `generations`, `artists` and `roundtrip`; writes only its own `meta` keys
+Reads `generations`, `artists` and `roundtrip` and the import and scrobble logs (the Streaming history card, `history_reason`); writes only its own `meta` keys
 (`suggestion_dismissed:<kind>`), and `for_home` deletes one only when its kind
 comes back, so a home page load takes a write lock at most once per return. Nothing imports it but app.py. Later kinds (an
 out-of-date versioned playlist name, a catch-all playlist missing tracks, ...) are
@@ -21,6 +21,7 @@ added here by the features that bring them.
 
 import json
 import threading
+from datetime import datetime, timezone
 
 import api_log
 import artists
@@ -32,7 +33,14 @@ import scoring
 KEY_PREFIX = "suggestion_dismissed:"
 
 # The closed set of kinds, in the order they are shown.
-KINDS = ("generation", "artists", "aliases", "loader")
+KINDS = ("generation", "artists", "aliases", "loader", "history", "second_factor")
+
+# How old the newest export may get before the history card says so, in months
+# (docs/specs/onboarding-AD1.md §13.3). `meta.history_remind_months`; absent or unknown is
+# the default.
+REMIND_CHOICES = (1, 2, 3, 6, 12)
+DEFAULT_REMIND_MONTHS = 3
+REMIND_KEY = "history_remind_months"
 
 # Measured on the dev library (15.7k tracks, 2026-12-12), warm: generation ~1ms,
 # aliases <1ms, artists ~23ms, and the round-trip's work list ~78ms, which is over the
@@ -61,9 +69,78 @@ def _remaining_uris_cached(conn):
         return hit[1]
 
 
-def _members(conn, kind):
+def remind_months(conn):
+    raw = db.get_meta(conn, REMIND_KEY)
+    return int(raw) if raw in {str(n) for n in REMIND_CHOICES} else DEFAULT_REMIND_MONTHS
+
+
+def set_remind_months(conn, months):
+    """The one writer of the re-request interval. ValueError for anything but a choice.
+    Does not commit."""
+    if months not in REMIND_CHOICES:
+        raise ValueError(months)
+    db.set_meta(conn, REMIND_KEY, str(months))
+
+
+def _months_before(moment, months):
+    """`moment` less whole calendar months, the day clamped to the shorter month's."""
+    index = moment.year * 12 + moment.month - 1 - months
+    year, month = divmod(index, 12)
+    month += 1
+    for day in (moment.day, 30, 29, 28):
+        try:
+            return moment.replace(year=year, month=month, day=day)
+        except ValueError:
+            continue
+    raise AssertionError("unreachable")
+
+
+def _second(text):
+    """A stored time to the second, as text, so an export's and a poll's compare."""
+    return (text or "")[:19]
+
+
+def history_reason(conn, now=None):
+    """The one reason the Streaming history card shows, first that holds (§13.1), as
+    `(reason, members, details)`, or None. `members` is what identifies the reason, so a
+    dismissed card returns only for something new: `none`; `gap:<range_end>` and
+    `poll:<id>`; `age:<range_end>`."""
+    newest = conn.execute(
+        "SELECT range_end FROM play_import WHERE error IS NULL AND range_end IS NOT NULL "
+        "ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if newest is None:
+        return "none", {"none"}, {}
+    ended = _second(newest["range_end"])
+    members, details = set(), {}
+    # No overlap: the first poll that read anything after the export starts later than
+    # the export ends, so plays between the two are in neither.
+    first = conn.execute(
+        "SELECT oldest_played FROM scrobble_poll WHERE oldest_played IS NOT NULL "
+        "AND substr(started_at, 1, 19) > ? ORDER BY id LIMIT 1", (ended,)
+    ).fetchone()
+    if first is not None and _second(first["oldest_played"]) > ended:
+        members.add(f"gap:{newest['range_end']}")
+        details.update(range_end=newest["range_end"], oldest_played=first["oldest_played"])
+    for poll in conn.execute(
+        "SELECT id, started_at FROM scrobble_poll WHERE gap_warning = 1 "
+        "AND substr(started_at, 1, 19) > ? ORDER BY id", (ended,)
+    ):
+        members.add(f"poll:{poll['id']}")
+        details["poll_at"] = poll["started_at"]
+    if members:
+        return "gap", members, details
+    now = now or datetime.now(timezone.utc)
+    cutoff = _months_before(now, remind_months(conn)).strftime("%Y-%m-%dT%H:%M:%S")
+    if ended < cutoff:
+        return "age", {f"age:{newest['range_end']}"}, {"range_end": newest["range_end"]}
+    return None
+
+
+def _members(conn, kind, extra=None):
     """The identities (a set of strings) that make up `kind` right now. Empty means
-    there is nothing to suggest."""
+    there is nothing to suggest. `extra` carries what only the auth layer knows
+    (`no_second_factor`), which the caller works out."""
     if kind == "generation":
         pending = generations.pending_new_generation(conn)
         return {pending["playlist_id"]} if pending else set()
@@ -79,6 +156,12 @@ def _members(conn, kind):
         if db.get_meta(conn, roundtrip.LOADER_META_KEY):
             return set()
         return _remaining_uris_cached(conn)
+    if kind == "history":
+        found = history_reason(conn)
+        return found[1] if found else set()
+    if kind == "second_factor":
+        # One member that never changes, so a dismissal is permanent (§13.2).
+        return {"none"} if (extra or {}).get("no_second_factor") else set()
     raise ValueError(kind)
 
 
@@ -91,13 +174,13 @@ def _stored(conn, kind):
     return set(value) if isinstance(value, list) else set()
 
 
-def for_home(conn):
+def for_home(conn, extra=None):
     """The rows to render, in KINDS order: `{"kind", "count"}`, plus `playlist_id`
     and `name` for a generation. Absent kinds are simply not in the list. Deletes the
     dismissal of a kind that has come back; the caller commits."""
     rows = []
     for kind in KINDS:
-        members = _members(conn, kind)
+        members = _members(conn, kind, extra)
         stored = _stored(conn, kind)
         if not members - stored:
             continue
@@ -107,13 +190,16 @@ def for_home(conn):
         if kind == "generation":
             pending = generations.pending_new_generation(conn)
             row["playlist_id"], row["name"] = pending["playlist_id"], pending["name"]
+        elif kind == "history":
+            row["reason"], _, details = history_reason(conn)
+            row.update(details)
         rows.append(row)
     return rows
 
 
-def dismiss(conn, kind):
+def dismiss(conn, kind, extra=None):
     """Stores `kind`'s current identities as dismissed. Raises ValueError for a kind
     outside KINDS. Does not commit."""
     if kind not in KINDS:
         raise ValueError(kind)
-    db.set_meta(conn, KEY_PREFIX + kind, json.dumps(sorted(_members(conn, kind))))
+    db.set_meta(conn, KEY_PREFIX + kind, json.dumps(sorted(_members(conn, kind, extra))))

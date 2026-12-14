@@ -34,6 +34,10 @@ _status = jobs.AccountStatus(
     started_at=None,
     finished_at=None,
     error=None,
+    # What the error was, built from the exception's kind (`_failure_reason`), never its
+    # text: the one thing about a failed run that is safe to store or show beyond the page
+    # that watched it (onboarding records it on the Errors page).
+    error_reason=None,
     retry_at=None,
     failed_playlists=[],
     # Spotify requests issued by the current run. Per-run only, reset at the
@@ -312,14 +316,16 @@ def _run_pull(force_all, auto=False):
             record_auto_failure(conn, _failure_reason(e))
         conn.commit()
         scoring.recompute(conn)
-        _status.set(phase="error", error=str(e), retry_at=e.retry_at, finished_at=jobs.now_iso())
+        _status.set(phase="error", error=str(e), error_reason=_failure_reason(e),
+                    retry_at=e.retry_at, finished_at=jobs.now_iso())
     except Exception as e:
         conn.rollback()
         if auto:
             record_auto_failure(conn, _failure_reason(e))
             conn.commit()
         scoring.recompute(conn)
-        _status.set(phase="error", error=str(e), finished_at=jobs.now_iso())
+        _status.set(phase="error", error=str(e), error_reason=_failure_reason(e),
+                    finished_at=jobs.now_iso())
     finally:
         conn.close()
 

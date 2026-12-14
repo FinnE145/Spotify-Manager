@@ -1,0 +1,36 @@
+{#- Onboarding's page furniture (docs/specs/onboarding-AD1.md §1). One decision per page: a
+    page's own form is `#setup-form`, Back is a form of its own, and Continue is a button
+    that points at `#setup-form` from the footer row, so the row stays one place. -#}
+{% macro form(step, multipart=false) %}<form id="setup-form" method="post" action="{{ url_for('setup_post', step=step) }}"{% if multipart %} enctype="multipart/form-data"{% endif %}>{{ caller() }}</form>{% endmacro %}
+
+{% macro nav(step, can_back, label="Continue", show=true) %}
+<div class="d-flex justify-content-between align-items-center mt-4">
+  {% if can_back %}
+  <form method="post" action="{{ url_for('setup_post', step=step) }}" class="mb-0">
+    <button type="submit" name="action" value="back" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Back</button>
+  </form>
+  {% else %}<span></span>{% endif %}
+  {% if show %}<button type="submit" form="setup-form" class="btn btn-primary">{{ label }}<i class="bi bi-arrow-right ms-1"></i></button>{% endif %}
+</div>
+{% endmacro %}
+
+{#- A yes/no page continues by choosing, so its buttons are its submit. The one already
+    chosen carries a check as well as the fill. -#}
+{% macro yes_no(step, current, yes="Yes", no="No") %}
+{% call form(step) %}
+<div class="d-flex gap-2">
+  <button type="submit" name="choice" value="yes" class="btn flex-fill {{ 'btn-primary' if current == 'yes' else 'btn-outline-primary' }}">{% if current == 'yes' %}<i class="bi bi-check-lg me-1"></i>{% endif %}{{ yes }}</button>
+  <button type="submit" name="choice" value="no" class="btn flex-fill {{ 'btn-primary' if current == 'no' else 'btn-outline-primary' }}">{% if current == 'no' %}<i class="bi bi-check-lg me-1"></i>{% endif %}{{ no }}</button>
+</div>
+{% endcall %}
+{% endmacro %}
+
+{% macro illustration(file, alt) %}<img class="img-fluid rounded border my-3" src="{{ url_for('static', filename='img/setup/' ~ file) }}" alt="{{ alt }}">{% endmacro %}
+
+{% macro copy_field(id, value, label) %}
+<label class="form-label" for="{{ id }}">{{ label }}</label>
+<div class="input-group mb-3">
+  <input id="{{ id }}" class="form-control" type="text" readonly value="{{ value }}">
+  <button type="button" class="btn btn-outline-secondary" data-copy-target="{{ id }}"><i class="bi bi-clipboard"></i> Copy</button>
+</div>
+{% endmacro %}

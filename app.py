@@ -24,11 +24,13 @@ import generations
 import history_import
 import jobs
 import play_context
+import problems
 import resources
 import roundtrip
 import scoring
 import scrobble
 import search
+import setup
 import snapshot
 import spotify_client
 import suggestions
@@ -104,6 +106,7 @@ def create_app():
             request.endpoint is None
             or request.endpoint in _NO_SPOTIFY_NEEDED
             or request.endpoint.startswith("settings")
+            or request.endpoint.startswith("setup")
             or request.endpoint.startswith("admin_")
             or request.blueprint == "auth"
         )
@@ -149,6 +152,37 @@ def create_app():
         token = g.pop("account_token", None)
         if token is not None:
             api_log.account_context.reset(token)
+
+    # Onboarding's redirect (docs/specs/onboarding-AD1.md §4.2): a signed-in account whose
+    # setup is not done goes to /setup on every page GET. It needs the account set above,
+    # and runs before require_spotify, whose own redirect would send an account with no app
+    # to /settings. **It is not leakproof and must not need to be**: every page and
+    # endpoint still answers an account in any state of setup without a 5xx, and the
+    # routes sweep runs once more mid-setup. Left alone: /setup itself, /account and the
+    # sign-in pages (the auth Blueprint), /static, /health, the two OAuth routes page 14
+    # uses, and every /api/* (internal endpoints keep their guards and v1 keeps answering
+    # keys and sign-ins).
+    _SETUP_EXEMPT = {"spotify_login", "callback", "static", "health"}
+
+    @app.before_request
+    def setup_redirect():
+        if request.method != "GET" or g.account_id is None:
+            return None
+        who = flask_layer.principal()
+        if who is None or who.kind != "user":
+            return None
+        endpoint = request.endpoint
+        if (
+            endpoint is None
+            or endpoint in _SETUP_EXEMPT
+            or endpoint.startswith("setup")
+            or request.blueprint in ("auth", "api")
+            or request.path.startswith(("/api/", "/static/", "/account", "/setup"))
+        ):
+            return None
+        if setup.is_done(db.get_db()):
+            return None
+        return redirect(url_for("setup_page"))
 
     # Runs only for a request the gate let through. Asks one thing: does Symr's
     # Spotify connection exist? Only a signed-in account can make it
@@ -265,6 +299,7 @@ def create_app():
         ("admin_invites", "Invites"),
         ("admin_autogroup", "Auto-group"),
         ("admin_exceptions", "Catalog exceptions"),
+        ("admin_errors", "Errors"),
         ("admin_log", "Log"),
     ]
 
@@ -378,10 +413,19 @@ def create_app():
 
     # -- Pages --------------------------------------------------------
 
+    def _suggestion_extra():
+        """What only the auth layer knows, for the suggestions that need it: whether the
+        account has neither an authenticator app nor a passkey (onboarding-AD1.md §13.2)."""
+        with flask_layer.auth().conn() as auth_conn:
+            account = auth_store.get_account(auth_conn, g.account_id)
+            has = bool(account and account["totp_secret_enc"]) or bool(
+                auth_store.list_passkeys(auth_conn, g.account_id))
+        return {"no_second_factor": not has}
+
     @app.route("/")
     def index():
         conn = db.get_db()
-        rows = suggestions.for_home(conn)
+        rows = suggestions.for_home(conn, _suggestion_extra())
         conn.commit()  # a suggestion that came back drops its dismissal (§6)
         return render_template("home.html", active="home", suggestions=rows)
 
@@ -392,7 +436,7 @@ def create_app():
         request."""
         conn = db.get_db()
         try:
-            suggestions.dismiss(conn, request.form.get("kind", ""))
+            suggestions.dismiss(conn, request.form.get("kind", ""), _suggestion_extra())
         except ValueError:
             abort(400, description="Unknown suggestion.")
         conn.commit()
@@ -1160,6 +1204,10 @@ def create_app():
 
     # -- OAuth ----------------------------------------------------------
 
+    # Where the callback sends the browser afterwards: a closed set, never a path the
+    # query string supplies. "setup" is the third member (onboarding-AD1.md §9.1).
+    _OAUTH_RETURNS = {"index": "index", "settings": "settings", "setup": "setup_page"}
+
     @app.route("/spotify/login")
     def spotify_login():
         try:
@@ -1170,43 +1218,170 @@ def create_app():
             return redirect(url_for("settings"))
         state = secrets.token_urlsafe(32)
         session["oauth_state"] = state
-        # Where the callback sends the browser afterwards: a closed set, never a
-        # path the query string supplies.
-        session["oauth_return"] = "settings" if request.args.get("return") == "settings" else "index"
+        wanted = request.args.get("return")
+        session["oauth_return"] = wanted if wanted in _OAUTH_RETURNS else "index"
         return redirect(auth_manager.get_authorize_url(state=state))
+
+    # What page 14 says when the connection fails (§9.1): a closed table, never Spotify's
+    # own words or anything the request carried.
+    _CONNECT_PROBLEMS = {
+        "denied": "Spotify did not give access: it was refused.",
+        "no_state": "The sign-in did not start from this browser. Try again.",
+        "bad_state": "The sign-in did not match this browser. Try again.",
+        "no_code": "Spotify sent no authorization code.",
+        "no_app": "This account has no Spotify app.",
+        "rejected": "Spotify did not accept the app's client ID and secret.",
+    }
 
     @app.route("/callback")
     def callback():
+        conn = db.get_db()
+        # Mid-setup, a failure comes back to page 14 with what happened, recorded for the
+        # admin, instead of the error page. Anywhere else it is the 400 it always was.
+        in_setup = not setup.is_done(conn)
+
+        def refused(key, text):
+            if not in_setup:
+                abort(400, description=text)
+            problems.record(g.account_id, "connect", "connect_failed", f"the connection failed ({key})")
+            flash(_CONNECT_PROBLEMS[key], "problem")
+            return redirect(url_for("setup_page"))
+
         error = request.args.get("error")
         if error:
-            abort(400, description=f"Spotify authorization failed: {error}")
+            return refused("denied", f"Spotify authorization failed: {error}")
 
         expected = session.pop("oauth_state", None)
         if not expected:
-            abort(400, description="This session carried no OAuth state.")
+            return refused("no_state", "This session carried no OAuth state.")
         if request.args.get("state") != expected:
-            abort(400, description="The OAuth state did not match.")
+            return refused("bad_state", "The OAuth state did not match.")
 
         code = request.args.get("code")
         if not code:
-            abort(400, description="Missing authorization code.")
+            return refused("no_code", "Missing authorization code.")
 
         try:
             auth_manager = get_auth_manager(g.account_id)
         except NoSpotifyApp:
-            abort(400, description="This account has no Spotify app.")
-        auth_manager.get_access_token(code, as_dict=False)
+            return refused("no_app", "This account has no Spotify app.")
+        try:
+            auth_manager.get_access_token(code, as_dict=False)
+        except Exception as e:
+            if not in_setup:
+                raise
+            problems.record(g.account_id, "connect", "connect_failed", problems.describe(e))
+            flash(_CONNECT_PROBLEMS["rejected"], "problem")
+            return redirect(url_for("setup_page"))
 
         # Who the token is for, once: the Settings page shows it, and it is the
         # name a guard failure can be explained with. One request, logged to this
         # account; a failure here must not undo a connection that worked.
-        conn = db.get_db()
         try:
             me = get_spotify_client(g.account_id).current_user()
             spotify_client.set_user(conn, me.get("id"), me.get("display_name") or me.get("id"))
         except Exception:
             pass
-        return redirect(url_for(session.pop("oauth_return", "index")))
+        target = _OAUTH_RETURNS.get(session.pop("oauth_return", "index"), "index")
+        if in_setup:
+            # Page 14 is satisfied, and the first pull starts here (§9.1).
+            setup.connected(conn)
+            setup.tick(conn)
+            conn.commit()
+            target = "setup_page"
+        return redirect(url_for(target))
+
+    # -- Onboarding (docs/specs/onboarding-AD1.md) -------------------------
+    #
+    # setup.py owns the state, the answers and every page's read path; these routes parse
+    # the request, check the second factor where a credential is saved, and answer. Only
+    # the current page is served, and a post to any other changes nothing. Page 8a's
+    # upload and the two polls live here too, because the account has no Spotify token yet
+    # and the /api/* endpoints they resemble refuse it.
+
+    @app.route("/setup", endpoint="setup_page")
+    def setup_index():
+        conn = db.get_db()
+        if setup.is_done(conn):
+            return redirect(url_for("index"))
+        setup.start(conn)
+        setup.tick(conn)
+        conn.commit()
+        step = setup.current_step(conn)
+        return render_template(f"setup/{step}.html", **setup.page_data(conn, step))
+
+    @app.route("/setup/<step>", endpoint="setup_step")
+    def setup_step_get(step):
+        return redirect(url_for("setup_page"))
+
+    @app.route("/setup/<step>", methods=["POST"], endpoint="setup_post")
+    def setup_post(step):
+        conn = db.get_db()
+        if step not in setup.STEPS:
+            abort(404)
+        if setup.is_done(conn):
+            return redirect(url_for("index"))
+        outcome = setup.advance(conn, step, request.form, fresh=flask_layer.principal().fresh)
+        if outcome is None:
+            conn.rollback()
+            return redirect(url_for("setup_page"))
+        if outcome.fresh:
+            # The form is not kept: a secret is never held across a redirect.
+            conn.rollback()
+            return redirect(f"{gate.ACCOUNT_PATH}/fresh?next={url_for('setup_page')}")
+        conn.commit()
+        if outcome.recompute:
+            scoring.recompute(conn)
+        if outcome.problem:
+            flash(outcome.text or setup.PROBLEMS[outcome.problem], "problem")
+        if outcome.notify:
+            _notify(outcome.notify)
+        return redirect(url_for("setup_page"))
+
+    @app.route("/setup/import", methods=["POST"], endpoint="setup_import")
+    def setup_import():
+        """Page 8a's upload: the same import path /import uses, started in the background."""
+        conn = db.get_db()
+        if setup.is_done(conn) or setup.current_step(conn) != "upload":
+            return redirect(url_for("setup_page"))
+        upload = request.files.get("file")
+        if upload is None or not upload.filename or not upload.filename.lower().endswith(".zip"):
+            flash("Choose the export's .zip file itself.", "problem")
+        elif history_import.busy():
+            flash("Something else is running. Try again in a minute.", "problem")
+        else:
+            folder = history_import.save_upload(upload)
+            if not history_import.start_upload(folder, upload.filename):
+                flash("Something else is running. Try again in a minute.", "problem")
+        return redirect(url_for("setup_page"))
+
+    @app.route("/setup/status", endpoint="setup_status")
+    def setup_status():
+        """What setup.js polls: the import's progress on page 8a, the wait page's state on
+        page 19 (`?baseline=` is the share the page opened at, which the bar is relative
+        to), and a nudge to start the pull when the rule of §9.3 says so."""
+        conn = db.get_db()
+        if setup.is_done(conn):
+            return jsonify({"done": True})
+        setup.tick(conn)
+        conn.commit()
+        step = setup.current_step(conn)
+        data = {"done": False, "step": step, "history": setup.history_state(conn)}
+        if step == "wait":
+            data["wait"] = setup.wait_state(conn, request.args.get("baseline", type=float))
+        return jsonify(data)
+
+    @app.route("/setup/report", methods=["POST"], endpoint="setup_report")
+    def setup_report():
+        """Report a problem (§14.3): the setup pages from 6 on and the error page, for a
+        signed-in account. Tied to the account's last error of the last hour."""
+        conn = db.get_db()
+        step = "site" if setup.is_done(conn) else setup.current_step(conn)
+        if problems.report(g.account_id, step, request.form.get("what", "")) == "sent":
+            flash("Report sent.", "info")
+        else:
+            flash("Too many reports today. Try again tomorrow.", "problem")
+        return redirect(gate.safe_next(request.form.get("next"), url_for("setup_page")))
 
     # -- Settings (accounts-AB2.md §6.2) ----------------------------------
 
@@ -1224,6 +1399,7 @@ def create_app():
         "refresh_saved": "Automatic refresh saved.",
         "advanced_saved": "Advanced options saved.",
         "roundtrip_auto_saved": "Automatic round-trip saved.",
+        "remind_saved": "Export reminder saved.",
     }
 
     # Keyed like the messages above, so a flash is never free text from a request.
@@ -1290,6 +1466,8 @@ def create_app():
             refresh_interval=autorefresh.get_interval(conn),
             advanced=db.advanced_enabled(conn),
             roundtrip_auto=roundtrip.auto_enabled(conn),
+            remind_choices=suggestions.REMIND_CHOICES,
+            remind_months=suggestions.remind_months(conn),
             fresh=flask_layer.principal().fresh,
         )
 
@@ -1299,10 +1477,8 @@ def create_app():
             return refused
         client_id = request.form.get("client_id", "").strip()
         client_secret = request.form.get("client_secret", "").strip()
-        if not (client_id.isalnum() and 1 <= len(client_id) <= 64):
-            return _settings_redirect(problem="client_id")
-        if not 1 <= len(client_secret) <= 128:
-            return _settings_redirect(problem="client_secret")
+        if (problem := spotify_client.app_problem(client_id, client_secret)) is not None:
+            return _settings_redirect(problem=problem)
         spotify_client.set_app(db.get_db(), client_id, client_secret)
         sent = _notify("Your Spotify app was set")
         return _settings_redirect("app_saved", mail_failed=not sent)
@@ -1327,24 +1503,13 @@ def create_app():
             conn.execute("DELETE FROM meta WHERE key = ?", (roundtrip.LOADER_META_KEY,))
             conn.commit()
             return _settings_redirect("playlist_cleared")
-        playlist_id = roundtrip.parse_playlist_id(raw)
-        if playlist_id is None:
-            return _settings_redirect(problem="not_a_playlist")
-        sp = get_spotify_client(g.account_id)
-        owner = spotify_client.spotify_user_id(conn)
-        if sp is None or not owner:
-            return _settings_redirect(problem="not_connected")
         # The same two checks the round-trip makes before every run, here once as a
         # courtesy so a typo is found now: one request, and nothing is saved unless
-        # the playlist is the loader and is yours.
-        try:
-            playlist = sp.playlist(playlist_id, fields="name,owner(id)")
-        except Exception:
-            return _settings_redirect(problem="playlist_unreadable")
-        if playlist.get("name") != roundtrip.LOADER_NAME:
-            return _settings_redirect(problem="playlist_name")
-        if (playlist.get("owner") or {}).get("id") != owner:
-            return _settings_redirect(problem="playlist_owner")
+        # the playlist is the loader and is yours (roundtrip.check_loader_candidate,
+        # which onboarding's page 18 uses too).
+        playlist_id, problem = roundtrip.check_loader_candidate(conn, get_spotify_client(g.account_id), raw)
+        if problem:
+            return _settings_redirect(problem=problem)
         db.set_meta(conn, roundtrip.LOADER_META_KEY, playlist_id)
         conn.commit()
         return _settings_redirect("playlist_saved")
@@ -1437,6 +1602,16 @@ def create_app():
         roundtrip.set_auto(conn, _switch_arg("roundtrip_auto"))
         conn.commit()
         return _settings_redirect("roundtrip_auto_saved")
+
+    @app.route("/settings/history-reminder", methods=["POST"], endpoint="settings_history_reminder")
+    def settings_history_reminder():
+        conn = db.get_db()
+        try:
+            suggestions.set_remind_months(conn, request.form.get("months", type=int))
+        except ValueError:
+            abort(400, description="Unknown reminder interval.")
+        conn.commit()
+        return _settings_redirect("remind_saved")
 
     @app.route("/settings/shared", methods=["POST"], endpoint="settings_shared")
     def settings_shared():
@@ -1674,6 +1849,13 @@ def create_app():
         with _admin_conns() as (auth_conn, _cat):
             data = admin.log_page(auth_conn, _page_arg())
         return render_template("admin_log.html", active="admin_log", **data)
+
+    @app.route("/admin/errors", endpoint="admin_errors")
+    @_admin_only
+    def admin_errors_page():
+        with _admin_conns() as (auth_conn, cat_conn):
+            data = admin.errors_page(auth_conn, cat_conn, _page_arg())
+        return render_template("admin_errors.html", active="admin_errors", **data)
 
     # -- Stable links to a group (accounts-AB2.md §8.1, D22) --------------
 

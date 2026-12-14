@@ -1,0 +1,38 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+{% from "_admin_macros.html" import pager %}
+
+{% block title %}Symr | Admin | Errors{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Errors</h1>
+  {% if rows %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>When</th><th>Account</th><th>Step</th><th>Kind</th><th>Message</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ datetime_span(r.at) }}</td>
+          <td>{{ r.email or ("account " ~ r.account_id) }}</td>
+          <td><code>{{ r.step }}</code></td>
+          <td>{{ r.kind.replace("_", " ") }}</td>
+          <td class="text-break">{{ r.message }}</td>
+        </tr>
+        {% for report in r.reports %}
+        <tr>
+          <td></td>
+          <td colspan="4" class="text-break"><i class="bi bi-chat-left-text me-1"></i><strong>Report</strong>, {{ datetime_span(report.at) }}: {{ report.message or "(no text)" }}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager('admin_errors', 'page', page, last) }}
+  {% else %}
+  <p class="empty">Nothing recorded yet.</p>
+  {% endif %}
+</main>
+{% endblock %}

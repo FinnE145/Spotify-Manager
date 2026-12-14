@@ -463,6 +463,18 @@ def _suggested(client):
     return re.findall(r'data-suggestion="(\w+)"', body)
 
 
+def _settled(client, conn):
+    """The two cards onboarding added (onboarding-AD1.md §13) out of the way: an account
+    with a recent import and its second-factor card dismissed. Every test below is about
+    the AF1 kinds, and a fixture account would otherwise carry both."""
+    stamp = FROZEN_NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        "INSERT INTO play_import (kind, folder, files_parsed, rows_read, rows_inserted, range_start, range_end) "
+        "VALUES ('upload', 'f', 1, 1, 1, ?, ?)", (stamp, stamp))
+    conn.commit()
+    client.post("/suggestions/dismiss", data={"kind": "second_factor"})
+
+
 def _no_loader(conn):
     """The suite's account has a round-trip playlist set from the start; these tests
     are about an account that has not set one."""
@@ -478,6 +490,7 @@ def _same_name_artists(conn, ids, name="Twin"):
 
 def test_no_suggestions_section_when_there_is_nothing(client, conn):
     # source: advanced-mode-AF1.md §6 -- "absent when it has nothing to show".
+    _settled(client, conn)
     body = client.get("/").get_data(as_text=True)
 
     assert "Suggestions" not in body and _suggested(client) == []
@@ -487,6 +500,7 @@ def test_the_artists_suggestion_shows_with_its_count_and_link(client, conn):
     # source: advanced-mode-AF1.md §6 -- the `artists` kind: "n possible duplicate artist
     # pairs to check" (n counts pairs: three same-named artists are three pairs), arrow to
     # /grouping#artists.
+    _settled(client, conn)
     _same_name_artists(conn, ["ar-1", "ar-2", "ar-3", "ar-4"])
 
     body = client.get("/").get_data(as_text=True)
@@ -531,6 +545,7 @@ def test_the_loader_suggestion_needs_waiting_tracks_and_no_playlist(client, conn
 def test_dismissing_hides_a_suggestion_and_only_that_one(client, conn):
     # source: advanced-mode-AF1.md §6 -- "Dismissing hides a suggestion until something
     # new arrives", per kind.
+    _settled(client, conn)
     _no_loader(conn)
     _same_name_artists(conn, ["ar-1", "ar-2"])
     builders.make_play(conn, uri="spotify:track:w1")
@@ -546,6 +561,7 @@ def test_dismissing_hides_a_suggestion_and_only_that_one(client, conn):
 def test_a_dismissed_suggestion_stays_hidden_while_its_set_only_shrinks_and_returns_with_one_new_member(client, conn):
     # source: advanced-mode-AF1.md §6 -- "A shrinking set therefore never brings one
     # back, and one new member does."
+    _settled(client, conn)
     _same_name_artists(conn, ["ar-1", "ar-2", "ar-3"])
     client.post("/suggestions/dismiss", data={"kind": "artists"})
     assert _suggested(client) == []

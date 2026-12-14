@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import datetime_span %}
 
 {% block title %}Symr{% endblock %}
 
@@ -19,6 +20,12 @@
           {% elif s.kind == 'artists' %}{{ "{:,}".format(s.count) }} possible duplicate artist pair{{ "" if s.count == 1 else "s" }} to check
           {% elif s.kind == 'aliases' %}{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} need{{ "s" if s.count == 1 }} a manual alias
           {% elif s.kind == 'loader' %}{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} can't be looked up without a round-trip playlist
+          {% elif s.kind == 'history' %}
+            {% if s.reason == 'none' %}No streaming history imported yet.
+            {% elif s.reason == 'gap' %}Plays may be missing{% if s.oldest_played %} between your export's end ({{ datetime_span(s.range_end) }}) and the scrobbler's first read ({{ datetime_span(s.oldest_played) }}){% elif s.poll_at %}: the scrobbler missed some around {{ datetime_span(s.poll_at) }}{% endif %}.
+            {% else %}Your streaming history export ends {{ datetime_span(s.range_end) }}. Request a newer one.
+            {% endif %}
+          {% elif s.kind == 'second_factor' %}Add an authenticator app or a passkey to your account.
           {% endif %}
         </span>
         {% if s.kind == 'generation' %}
@@ -34,6 +41,11 @@
         <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('grouping_page') }}#aliases" aria-label="Go to track aliases"><i class="bi bi-arrow-right"></i></a>
         {% elif s.kind == 'loader' %}
         <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('settings') }}#round-trip" aria-label="Go to the round-trip playlist setting"><i class="bi bi-arrow-right"></i></a>
+        {% elif s.kind == 'history' %}
+        <a class="btn btn-primary btn-sm" href="{{ url_for('import_page') }}">Import</a>
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('settings') }}#history" aria-label="Go to the export reminder setting"><i class="bi bi-gear"></i></a>
+        {% elif s.kind == 'second_factor' %}
+        <a class="btn btn-outline-secondary btn-sm" href="/account" aria-label="Go to your account"><i class="bi bi-arrow-right"></i></a>
         {% endif %}
         <form method="post" action="{{ url_for('suggestions_dismiss') }}" class="mb-0">
           <input type="hidden" name="kind" value="{{ s.kind }}">

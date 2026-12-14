@@ -52,6 +52,8 @@ def _second(app):
             conn, "b-client-id", "b-client-secret",
             {"access_token": "t", "refresh_token": "r", "expires_at": 9999999999},
         )
+        db.set_meta(conn, "setup_done", "1")
+        conn.commit()
     return browser
 
 

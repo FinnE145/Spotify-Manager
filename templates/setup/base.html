@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block title %}Symr | Setup{% endblock %}
+{% block content %}
+<main class="page setup-page">
+  <div class="row justify-content-center">
+    <div class="col-12 col-md-10 col-lg-8 col-xl-6">
+      <h1 class="h3 mb-3">{% block heading %}{% endblock %}</h1>
+      {% block body %}{% endblock %}
+      {% include "setup/_report.html" %}
+    </div>
+  </div>
+</main>
+<script src="{{ url_for('static', filename='js/setup.js') }}" defer></script>
+{% endblock %}

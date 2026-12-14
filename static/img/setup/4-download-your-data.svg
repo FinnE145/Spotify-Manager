@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+  <rect width="800" height="520" rx="22" fill="#121212"/>
+  <text x="40" y="66" font-size="38" font-weight="800" fill="#ffffff">Download your data</text>
+
+  <rect x="40" y="96" width="340" height="300" rx="14" fill="#1f1f1f" opacity="0.55"/>
+  <text x="62" y="136" font-size="22" font-weight="800" fill="#8a8a8a">Account data</text>
+  <rect x="62" y="156" width="200" height="10" rx="5" fill="#3a3a3a"/>
+  <rect x="62" y="180" width="240" height="10" rx="5" fill="#3a3a3a"/>
+  <rect x="62" y="204" width="180" height="10" rx="5" fill="#3a3a3a"/>
+  <rect x="62" y="228" width="220" height="10" rx="5" fill="#3a3a3a"/>
+
+  <rect x="410" y="96" width="350" height="300" rx="14" fill="#1f1f1f" stroke="#1ed760" stroke-width="3"/>
+  <text x="432" y="136" font-size="20" font-weight="800" fill="#ffffff">Extended streaming history</text>
+  <text x="432" y="170" font-size="14" fill="#a7a7a7">Everything you have streamed, with</text>
+  <text x="432" y="190" font-size="14" fill="#a7a7a7">when and how you streamed it.</text>
+  <circle cx="440" cy="248" r="9" fill="none" stroke="#a7a7a7" stroke-width="2"/>
+  <path d="M440 242 v6 h5" fill="none" stroke="#a7a7a7" stroke-width="2"/>
+  <text x="460" y="253" font-size="14" fill="#a7a7a7">Preparation time 30 days</text>
+  <rect x="432" y="284" width="22" height="22" rx="4" fill="#1ed760"/>
+  <path d="M437 295 l5 5 l9 -11" fill="none" stroke="#121212" stroke-width="3"/>
+  <text x="466" y="301" font-size="15" font-weight="700" fill="#ffffff">Select Extended streaming history</text>
+
+  <rect x="300" y="420" width="200" height="52" rx="26" fill="#1ed760"/>
+  <text x="400" y="453" font-size="19" font-weight="800" fill="#121212" text-anchor="middle">Request data</text>
+</svg>

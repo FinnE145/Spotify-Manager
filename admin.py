@@ -23,6 +23,7 @@ import api_log
 import canonical_autogroup
 import db
 import decisions
+import problems
 import spotify_client
 from auth import accounts as auth_accounts
 from auth import store
@@ -319,6 +320,22 @@ def log_page(auth_conn, page):
         dict(r, words=ACTION_WORDS.get(r["action"], r["action"]))
         for r in store.list_admin_log(auth_conn, PAGE_SIZE, offset)
     ]
+    return {"rows": rows, "page": page, "last": last, "total": total}
+
+
+def errors_page(auth_conn, cat_conn, page):
+    """The Errors page (onboarding-AD1.md §14.2): newest first, a report under its error.
+    The account is shown by address where it still exists, else as its id."""
+    total = problems.count(cat_conn)
+    page, offset, last = page_bounds(page, total)
+    rows = problems.listing(cat_conn, PAGE_SIZE, offset)
+    emails = {}
+    for row in rows:
+        account_id = row["account_id"]
+        if account_id not in emails:
+            account = store.get_account(auth_conn, account_id)
+            emails[account_id] = account["email"] if account else None
+        row["email"] = emails[account_id]
     return {"rows": rows, "page": page, "last": last, "total": total}
 
 

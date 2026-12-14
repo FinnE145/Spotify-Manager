@@ -1,0 +1,9 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Keep the scrobbler on?{% endblock %}
+{% block body %}
+<p>Recommended. It records every play from now on, which is what keeps your stats current between exports.</p>
+<p>It records each track you play, when, and what you played it from. It reads Spotify's recently played list every 100 minutes, which holds your last 50 plays. The <a href="/privacy">privacy policy</a> covers how that is kept.</p>
+{{ yes_no(step, 'yes' if current else 'no', "Keep it on", "Turn it off") }}
+{{ nav(step, can_back, show=false) }}
+{% endblock %}

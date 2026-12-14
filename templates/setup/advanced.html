@@ -1,0 +1,8 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Show the advanced pages?{% endblock %}
+{% block body %}
+<p>They are the raw library pulls, the review queues, the round-trip and the scoring controls. Most people never need them, and they can be turned on later in Settings.</p>
+{{ yes_no(step, 'yes' if current else 'no') }}
+{{ nav(step, can_back, show=false) }}
+{% endblock %}

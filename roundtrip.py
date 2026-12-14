@@ -34,6 +34,7 @@ import jobs
 import normalize
 import scoring
 import snapshot
+import spotify_client
 from jobs import RateLimited
 from spotify_client import get_spotify_client
 
@@ -64,6 +65,30 @@ def parse_playlist_id(text):
                      r"([A-Za-z0-9]{22})(?:[/?#].*)?$", text)
     candidate = match.group(1) if match else text
     return candidate if _PLAYLIST_ID_RE.fullmatch(candidate) else None
+
+
+def check_loader_candidate(conn, sp, raw):
+    """What `/settings` and onboarding both check before saving a pasted playlist as the
+    loader: `(playlist id, None)`, or `(None, problem)` where problem is one of
+    `not_a_playlist`, `not_connected`, `playlist_unreadable`, `playlist_name`,
+    `playlist_owner`. One request, and nothing is saved here: this is the guard's
+    courtesy copy, so a typo is found now rather than at the first run. `sp` is the
+    caller's client, so the caller decides how it is built."""
+    playlist_id = parse_playlist_id(raw)
+    if playlist_id is None:
+        return None, "not_a_playlist"
+    owner = spotify_client.spotify_user_id(conn)
+    if sp is None or not owner:
+        return None, "not_connected"
+    try:
+        playlist = sp.playlist(playlist_id, fields="name,owner(id)")
+    except Exception:
+        return None, "playlist_unreadable"
+    if playlist.get("name") != LOADER_NAME:
+        return None, "playlist_name"
+    if (playlist.get("owner") or {}).get("id") != owner:
+        return None, "playlist_owner"
+    return playlist_id, None
 
 
 class CreateLoaderError(RuntimeError):

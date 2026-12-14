@@ -1,0 +1,14 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Request your streaming history{% endblock %}
+{% block body %}
+<ol>
+  <li>Open <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener">spotify.com/account/privacy</a> and scroll to <strong>Download your data</strong>.</li>
+  <li>Tick <strong>Extended streaming history</strong> only. The account data package is not what Symr reads.</li>
+  <li>Press <strong>Request data</strong> and confirm the email Spotify sends.</li>
+</ol>
+{{ illustration("4-download-your-data.svg", "Spotify's Download your data page, with the Extended streaming history option ticked and the Request data button below it") }}
+<p>Spotify says it can take up to 30 days. In practice it takes a few days. The email that follows has the download link. Upload the zip it gives you on the Data Import page.</p>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

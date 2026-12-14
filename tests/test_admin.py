@@ -78,7 +78,7 @@ def test_every_admin_route_is_a_plain_404_for_a_signed_in_non_admin(app, client,
     unknown = re.search(r'role="alert">(.*?)</div>', other.get("/no-such-page").get_data(as_text=True), re.S).group(1)
     assert "not found on the server" in unknown
     cases = admin_cases(conn)
-    assert len(cases) == 16
+    assert len(cases) == 17
 
     for case in cases:
         resp = routes_catalog.issue(other, case)
@@ -147,7 +147,8 @@ def test_a_fresh_admin_and_the_dev_sign_in_get_every_page(app, client, corpus, c
         c.execute("UPDATE auth_sign_ins SET last_fresh_at = ?", (store.now(),))
     pages = [c for c in admin_cases(conn) if c.method == "GET" and c.endpoint != "admin_index"]
     assert {c.endpoint for c in pages} == {
-        "admin_accounts", "admin_account", "admin_invites", "admin_autogroup", "admin_exceptions", "admin_log"}
+        "admin_accounts", "admin_account", "admin_invites", "admin_autogroup", "admin_exceptions", "admin_errors",
+        "admin_log"}
 
     for who in (client, dev):
         for case in pages:

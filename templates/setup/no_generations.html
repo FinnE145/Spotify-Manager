@@ -1,0 +1,10 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Symr will score without generations{% endblock %}
+{% block body %}
+<p>How long a song stays in the playlists you replace as your taste moves on is one of the strongest signals Symr has. Without that, scores rest on your plays and on which playlists hold a song.</p>
+<p>If keeping old playlists instead of deleting them, or making a new one rather than emptying the old, would suit you, it can give better results. A system you do not really use is worse than none, so only change how you work if you want to.</p>
+<p>Generations can be turned on any time in Settings.</p>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

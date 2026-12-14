@@ -266,6 +266,7 @@ import roundtrip  # noqa: E402
 import autorefresh  # noqa: E402
 import scoring  # noqa: E402
 import scrobble  # noqa: E402
+import setup as setup_module  # noqa: E402
 import search  # noqa: E402
 import snapshot  # noqa: E402
 import spotify_client  # noqa: E402
@@ -589,7 +590,7 @@ def autogroup_calls(monkeypatch):
 # source reaches none of them -- each has to be rebound individually, and a
 # module missing from this list silently gets the real client (which, with no
 # cached token, returns None and makes the code under test quietly no-op).
-_SPOTIFY_CLIENT_IMPORTERS = (app_module, backfill, entities, resources, roundtrip, scrobble, snapshot)
+_SPOTIFY_CLIENT_IMPORTERS = (app_module, backfill, entities, resources, roundtrip, scrobble, setup_module, snapshot)
 
 
 @pytest.fixture
@@ -652,7 +653,20 @@ def _make_owner(app, browser):
     with closing(store.connect(auth.settings.db_path)) as c:
         raw = accounts.start_sign_in(c, account_id, "pytest")
     browser.set_cookie(auth.session_cookie, raw)
+    mark_setup_done(account_id)
     return browser
+
+
+def mark_setup_done(account_id):
+    """The account has finished onboarding, so no page redirects it to /setup
+    (onboarding-AD1.md §4.2). Every account a route test signs in as is done unless the
+    test is about setup: a fixture account with no pull and no step is a brand-new one."""
+    conn = db.connect(account_id)
+    try:
+        db.set_meta(conn, "setup_done", "1")
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def make_api_key(app, account_id, name="test key", write=False, spend=False, days=None):

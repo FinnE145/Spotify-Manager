@@ -1,0 +1,10 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Restore your deleted playlists{% endblock %}
+{% block body %}
+<p>Spotify keeps a deleted playlist for 90 days and can restore it. Symr cannot see a deleted playlist any other way.</p>
+<p>Restore the ones you want counted at <a href="https://www.spotify.com/account/recover-playlist/" target="_blank" rel="noopener">spotify.com/account/recover-playlist</a> before you connect, so their history is part of your library.</p>
+<p>From now on you can keep a tidy library by putting old playlists in a folder instead of deleting them.</p>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

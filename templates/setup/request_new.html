@@ -1,0 +1,11 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Request a new export now{% endblock %}
+{% block body %}
+<p>An export only covers up to the day Spotify made it. The scrobbler sees only your last 50 plays when it starts, so everything played in between is missing until a newer export fills it.</p>
+<p>Request another one now and import it when it arrives.</p>
+{% call form(step) %}
+<button type="submit" name="action" value="how" class="btn btn-outline-secondary"><i class="bi bi-question-circle me-1"></i>Remind me how</button>
+{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

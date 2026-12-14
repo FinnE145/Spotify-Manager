@@ -147,6 +147,22 @@ CREATE TABLE IF NOT EXISTS track_isrc_absent (
     confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
+-- Every error state onboarding records, and every "Report a problem" (onboarding-AD1.md
+-- §14). No foreign keys and kept forever, like the admin log: it must outlive an account.
+-- `message` is built from an exception's kind and Spotify's status, never a response body,
+-- a token or a request's text; a `report` row alone holds a person's own words, and
+-- `error_id` ties it to the last error that account recorded within the hour.
+CREATE TABLE IF NOT EXISTS problem_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         TEXT NOT NULL,
+    account_id INTEGER NOT NULL,
+    step       TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    message    TEXT NOT NULL,
+    error_id   INTEGER
+);
+CREATE INDEX IF NOT EXISTS problem_log_account ON problem_log (account_id, id);
+
 -- Key/value for the catalog as a whole (accounts-AB2.md §3.2). Named so it can
 -- never collide with an account's own `meta`, which SQLite would resolve first.
 CREATE TABLE IF NOT EXISTS catalog_meta (
@@ -822,7 +838,7 @@ ENFORCE_VISIBILITY = True
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
 ACCOUNT_SCHEMA_VERSION = 3
-CATALOG_SCHEMA_VERSION = 4
+CATALOG_SCHEMA_VERSION = 5
 
 
 class _Visible:
@@ -1028,7 +1044,7 @@ def _migrate_catalog(conn):
     `shared_group_decision.certain`: CREATE IF NOT EXISTS leaves an older table as
     it was, so it is added here, and only when missing, with every existing row
     certain. Version 4 (AF2 §7) adds `contribution_off`, a new table, which the
-    schema script above has already created."""
+    schema script above has already created. Version 5 (AD1 §14) adds `problem_log`, likewise."""
     have = {row[1] for row in conn.execute("PRAGMA table_info(shared_group_decision)")}
     if "certain" not in have:
         conn.execute("ALTER TABLE shared_group_decision ADD COLUMN certain INTEGER NOT NULL DEFAULT 1")

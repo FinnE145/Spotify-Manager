@@ -15,5 +15,10 @@
   {% if exc %}
   <div class="alert alert-danger" role="alert"><code>{{ exc }}</code></div>
   {% endif %}
+  {# Report a problem (onboarding-AD1.md §14.3): for a signed-in account only. #}
+  {% if auth_principal and auth_principal.kind == 'user' %}
+  {% set report_next = '/' %}
+  {% include "setup/_report.html" %}
+  {% endif %}
 </main>
 {% endblock %}

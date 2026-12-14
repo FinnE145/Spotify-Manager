@@ -1,0 +1,9 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Setup takes about {{ estimate_minutes }} minutes{% endblock %}
+{% block body %}
+<p>It is well worth it. Symr works from what you tell it here, and your library is pulled in the background while you answer.</p>
+<p>Your progress is saved after every page. Close the tab whenever you like and come back to the same page.</p>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back, "Start") }}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}What do you do with songs you like right now?{% endblock %}
+{% block body %}
+<p class="text-body-secondary">Tick all that apply.</p>
+{% call form(step) %}
+{% for key, label in options %}
+<div class="form-check mb-2">
+  <input class="form-check-input" type="checkbox" name="choice" value="{{ key }}" id="c-{{ key }}" {% if key in checked %}checked{% endif %}>
+  <label class="form-check-label" for="c-{{ key }}">{{ label }}</label>
+</div>
+{% endfor %}
+{% endcall %}
+{{ nav(step, can_back) }}
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% block heading %}Do other people's playlists count as yours?{% endblock %}
+{% block body %}
+<p class="text-body-secondary">Should playlists you follow but did not make shape your taste?</p>
+{{ yes_no(step, 'yes' if current else 'no') }}
+{{ nav(step, can_back, show=false) }}
+{% endblock %}

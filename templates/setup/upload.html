@@ -1,0 +1,25 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
+{% set report_open = history.failed %}
+{% block heading %}Upload your export{% endblock %}
+{% block body %}
+<div data-history-poll="{{ url_for('setup_status') }}" data-history-running="{{ 1 if history.running else 0 }}">
+  {% if history.imported %}
+  <div class="alert alert-success" role="status"><i class="bi bi-check-circle-fill me-1"></i>Your export is imported.</div>
+  {% elif history.failed %}
+  <div class="alert alert-danger" role="alert"><i class="bi bi-exclamation-octagon-fill me-1"></i><strong>Error:</strong> The import failed. Choose the zip again to try again, or report a problem below.</div>
+  {% endif %}
+  <div data-history-progress {% if not history.running %}hidden{% endif %}>
+    <div class="progress mb-2"><div class="progress-bar" data-history-bar></div></div>
+    <p class="small mb-3" data-history-label>Importing</p>
+  </div>
+</div>
+<form method="post" action="{{ url_for('setup_import') }}" enctype="multipart/form-data" data-upload-form>
+  <div class="input-group mb-3">
+    <input type="file" class="form-control" name="file" accept=".zip,application/zip" required {% if history.running %}disabled{% endif %}>
+    <button type="submit" class="btn btn-primary" {% if history.running %}disabled{% endif %}>Upload</button>
+  </div>
+</form>
+{% call form(step) %}{% endcall %}
+{{ nav(step, can_back, "Continue" if history.imported or history.running else "Continue without it") }}
+{% endblock %}

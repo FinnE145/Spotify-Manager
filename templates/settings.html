@@ -76,7 +76,8 @@
       </form>
       {% if app_status.connected %}
       <form method="post" action="{{ url_for('settings_playlist_create') }}" class="mt-2">
-        <button type="submit" class="btn btn-outline-secondary"><i class="bi bi-plus-lg"></i> Create it for me</button>
+        <button type="submit" class="btn btn-outline-secondary"{% if playlist_id %} disabled{% endif %}><i class="bi bi-plus-lg"></i> Create it for me</button>
+        {{ help("This makes a new playlist, so it is only for someone who deleted theirs. While one is set it stays off.", "creating the playlist") }}
       </form>
       {% endif %}
       <form method="post" action="{{ url_for('settings_roundtrip_auto') }}" class="mt-4">
@@ -85,6 +86,23 @@
           <input class="form-check-input" type="checkbox" role="switch" id="roundtrip_auto" name="roundtrip_auto" value="1"
                  {% if roundtrip_auto %}checked{% endif %}>
           <label class="form-check-label" for="roundtrip_auto">Run automatically{{ help("After each library pull and each history import, played tracks Symr does not know yet are looked up on Spotify through this playlist. It needs the playlist above to be set.", "running automatically") }}</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card mb-3" id="history">
+    <div class="card-body">
+      <h2 class="h5">Streaming history{{ help("Spotify's export only covers up to the day it was made, so a newer one fills in what the scrobbler could not see. Symr reminds you on the home page when your newest export is older than this.", "the export reminder") }}</h2>
+      <form method="post" action="{{ url_for('settings_history_reminder') }}">
+        <div class="mb-3">
+          <label class="form-label" for="months">Remind me to request a new export every</label>
+          <select id="months" name="months" class="form-select w-auto">
+            {% for n in remind_choices %}
+            <option value="{{ n }}"{% if n == remind_months %} selected{% endif %}>{{ n }} month{{ "" if n == 1 else "s" }}</option>
+            {% endfor %}
+          </select>
         </div>
         <button type="submit" class="btn btn-primary">Save</button>
       </form>

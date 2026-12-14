@@ -177,6 +177,7 @@ CASES = (
          form={"track": "nothing"}, admin=True),
     Case("admin_isrc_settle", "POST", "/admin/exceptions/isrc/settle", admin=True),
     Case("admin_log", "GET", "/admin/log", admin=True),
+    Case("admin_errors", "GET", "/admin/errors", admin=True),
     Case("generations_page", "GET", "/generations"),
     Case("generations_tenure", "GET", "/generations/tenure"),
     Case("advanced_grouping_review", "GET", "/advanced/grouping/review", advanced=True),
@@ -211,6 +212,15 @@ CASES = (
     Case("settings_refresh", "POST", "/settings/refresh", form={"interval": "default"}),
     Case("settings_advanced", "POST", "/settings/advanced", form={"advanced": "0"}),
     Case("settings_roundtrip_auto", "POST", "/settings/roundtrip-auto", form={"roundtrip_auto": "1"}),
+    Case("settings_history_reminder", "POST", "/settings/history-reminder", form={"months": "3"}),
+    # -- Onboarding (onboarding-AD1.md §4): a finished account is sent home from every one
+    # of these, so the sweep proves they answer; the mid-setup sweep is test_setup.py's.
+    Case("setup_page", "GET", "/setup", golden=False),
+    Case("setup_step", "GET", "/setup/how_long", golden=False),
+    Case("setup_post", "POST", "/setup/how_long", golden=False),
+    Case("setup_import", "POST", "/setup/import", golden=False),
+    Case("setup_status", "GET", "/setup/status", golden=False),
+    Case("setup_report", "POST", "/setup/report", form={"what": "a problem", "next": "/"}, golden=False),
     Case("suggestions_dismiss", "POST", "/suggestions/dismiss", form={"kind": "artists"}),
     Case("song_by_track", "GET", "/song/by-track/{track}"),
     Case("version_by_track", "GET", "/version/by-track/{track}"),
