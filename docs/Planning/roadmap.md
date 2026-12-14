@@ -2052,9 +2052,10 @@ spec and three phases:
   merged 2026-12-12 (local); `feat/dev-mode-AF` stays open. **Took**, from commit times (UTC, 12-13): plan's start
   is not in the history, the spec at 02:16; implement 02:16 to 02:34, ~20m against ~1h15m–2h estimated (the third
   implement in a row well under its estimate: AE2's took ~25m); verify about 02:55 to the merge at about 03:30,
-  ~35m against ~1h–1h30m. The owner's hands-on so far is a few minutes of answers; still to come is the production
-  round of the spec's §13 with an invited test account (~30m) and `deploy.sh` (~5m), with no migration to run (both
-  new tables migrate themselves at startup). **Verify's measurements:** mutation killed 65 of 76 targeted mutants;
+  ~35m against ~1h–1h30m. Deployed 2026-12-13 (local) with no migration (both new tables migrate themselves at startup),
+  and the spec's §13 production round passed with the owner, on the test account an earlier invite made (no new
+  sign-up: that path is unchanged; the portal's invite was made and revoked instead). The owner's hands-on was
+  about 20m: answers, the deploy and the two rounds. **Verify's measurements:** mutation killed 65 of 76 targeted mutants;
   all 11 survivors also survived the whole suite and none was a code bug (unread values: the Accounts page's dash
   and separators, both exception lists' order, the auto-group worker's state, the latest sign-in, a repeated off,
   an expired invite's revoke, a half-way sign-in on suspension); with the added tests 10 die, and the open-invite
