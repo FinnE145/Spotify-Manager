@@ -39,6 +39,19 @@ an admin page and two queue kinds):
   the words: Implement writes the copy, to CLAUDE.md's *Frontend* rules. The privacy points of §12 are the one
   place whose *content* is fixed line by line.
 
+**Where the implementation departed (2026-12-14).**
+- **The done rule (§4.1) is narrower than written.** An account with a `setup_step` is never done by its pull alone: read literally ("no `setup_done` and a completed pull"), the pull finishing at page 19 would have let the account into the site before pages 20 to 23. The rule is `setup_done`, or **no `setup_step` and** a completed pull. `setup_step` is written on the first `/setup` visit (`setup.start`), which the redirect forces for any new account, not at account creation (the auth layer knows nothing of account files).
+- **The redirect hook (§4.2) sits after `set_api_context`**, not straight after the gate, because it needs the account the request is for. It is still ahead of `require_spotify`.
+- **The upload, the polls and Report a problem have their own endpoints** (`POST /setup/import`, `GET /setup/status`, `POST /setup/report`): the account has no Spotify token during pages 8 to 13, so `/api/history/*` (which `require_spotify` answers 503) cannot serve them. Every `setup*` endpoint is skipped by `require_spotify` and `refresh_scores`, like `settings*`. The upload is a plain form post, not a fetch.
+- **Page 8b is one page and page 12 is three** (`app_1` to `app_3`, one illustration each); page 8b's Continue returns to 8c when the export answer was yes.
+- **A failed `/callback` mid-setup** comes back to page 14 whatever `oauth_return` said: an account whose setup is not done can only connect from page 14.
+- **Page 20 is one POST with three actions** (`apply` ticks the pattern's matches, `edit` keeps a hand edit, `continue` adds the ticked ones); the draft is kept in `meta.setup_generation_draft` between them. Three presets are offered (`v#.#.#`, `v#`, `* #`; the third reads as both "Favourites 1" and "January 2026").
+- **Quiz answers are stored in the page's order**, each once, not in the order the browser sent them.
+- **`tick` commits what the caller has pending before it records an error.** The catalog is attached to an IMMEDIATE connection, so a connection that has written holds the catalog's write lock, and `problems.record` writes the catalog through its own connection; without the commit it waits out the busy timeout and loses the row.
+- **Shared with `/settings`**: `spotify_client.app_problem` (the credential check) and `roundtrip.check_loader_candidate` (the pasted-playlist check) now serve both pages, and `snapshot`'s status carries `error_reason` (the exception's kind, never its text) for the Errors page.
+- Page 6 has no Back (nothing precedes it) and neither does page 23.
+- The sign-in a sign-up starts was already fresh (`accounts.start_sign_in` stamps it), so §3.3 needed no change there; a test pins it.
+
 ## 1. What this step is
 
 A person opens an invite link and ends, about a quarter of an hour later, on a home page with their library
@@ -133,10 +146,11 @@ the only change to freshness.
 ### 4.1 What is stored
 
 In the account's `meta`: `setup_step` (the page the account is on, one of a closed set of names) and
-`setup_done` (`"1"` once page 23 is reached). An account file with **no `setup_done` and at least one completed
+`setup_done` (`"1"` once page 23 is reached). An account file with **no `setup_step` and at least one completed
 library pull counts as done**: that is what keeps the owner's account, and any other account that predates AD1,
-out of the flow with no migration. A new account's `setup_step` is written at creation (page 6), so the rule never
-mistakes a new account for an old one.
+out of the flow with no migration. A new account's `setup_step` is written on its first `/setup` visit (page 6), so
+the rule never mistakes a new account for an old one, and a pull that completes mid-flow never finishes setup by
+itself.
 
 `/setup` reads `setup_step` and renders that page; Continue and Back post to `/setup/<step>` and move it. A request
 for a page the account has not reached, or a POST to any page but the current one, lands on the current page and

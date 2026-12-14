@@ -276,6 +276,14 @@ Bootstrap is done. From here on, redeploys go through `deploy/deploy.sh`
 
   It removes the password, authenticator app, passkeys and recovery codes, ends every sign-in and
   prints a one-use link to set a new password within 15 minutes.
+- **Reopening onboarding for an account** (`docs/specs/onboarding-AD1.md` §4.4) is a command too, run the
+  same way and never reachable through the web:
+
+  ```bash
+  docker compose -f /srv/stacks/symr/repo/deploy/docker-compose.yml exec symr python -m setup_reopen <email>
+  ```
+
+  It puts the account back at page 7 of setup (the streaming history export) and deletes nothing.
 - **First deploy after AB1** needs the four auth lines in `symr.env` first (production refuses to
   start without the mail key): `/srv/fe-pro/review/symr-AB1-auth-env.sh`. `auth.db` and `auth-key`
   are then made by the app on first start, in `/srv/stacks/symr/data/`.

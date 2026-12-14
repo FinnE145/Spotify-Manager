@@ -129,3 +129,18 @@ Each note goes under a dated heading saying where it came from (the step and pha
 - **Name the session after what it actually does, down to the number or sub-letter**, whatever the command said:
   `/flow plan AD` that turns out to be step AD1 is `Plan AD1`, and a sub-letter step is named in full (`Plan
   AB2b`). Rename once it is known. Proposed home: `SKILL.md`'s *Name the session*.
+
+## 2026-12-14 — found while implementing Symr's AD1
+
+- **A spec's "done" rule has to be read against the flow's own last steps.** AD1's rule ("no done flag and a
+  completed pull counts as done", there to keep pre-existing accounts out of a new flow) would have released a new
+  account the moment its pull finished, a few pages before the flow's end. The rule that works keys on the state
+  the *new* flow always writes (a step), not on a side effect it produces midway. Proposed home: `phases/plan.md`,
+  next to the migration-free "existing accounts stay out" advice, if there is one.
+- **In SQLite, two connections writing the same attached database wait on each other.** A connection with
+  another database attached and `isolation_level` IMMEDIATE takes *all* the files' write locks at its first write,
+  so a second connection writing one of them (an error log written "on its own connection so it never blocks")
+  waits out the busy timeout and, if it swallows its failures, silently loses the row. Commit first, or write
+  through the same connection. Proposed home: `modules/python/MODULE.md` or a lessons note.
+- **Jinja: a child template's `{% from ... import %}` is needed in every child**; a parent's import is not visible
+  inside the child's blocks. Setup pages each import the macros they use.

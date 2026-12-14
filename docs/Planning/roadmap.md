@@ -2090,8 +2090,10 @@ The original entry, added 2026-12-08, Finn's call:
 ## AD — Onboarding
 
 **Split into AD1 and AD2 (owner's call, 2026-12-12, while planning AF1).** Each is its own `/flow plan` session.
-- **AD1 — setup. Specced 2026-12-14 → `docs/specs/onboarding-AD1.md`**, on `feat/onboarding-AD` (AD2 will share
-  it). Account creation joined the flow (Premium first, then sign-up as slides, then the privacy page), the
+- **AD1 — setup. Specced 2026-12-14 and implemented the same day → `docs/specs/onboarding-AD1.md`** (its "Where
+  the implementation departed" list is authoritative for what was built; **not yet verified**: the dev round,
+  which times the flow for page 6's 15-minute figure, and the production round are Verify's), on
+  `feat/onboarding-AD` (AD2 will share it). Account creation joined the flow (Premium first, then sign-up as slides, then the privacy page), the
   catch-all and to-listen questions are asked now and stored unread, and the Errors admin page, Report a problem
   and two home cards (Streaming history, second factor) were added. Right after **AF2**, ahead of F. The setup guides, the first pull, the setup quiz, the
   round-trip playlist's "Create it for me" button and the scrobbler choice below. **Plain Bootstrap**: it does not
