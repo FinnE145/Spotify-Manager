@@ -52,6 +52,25 @@ an admin page and two queue kinds):
 - Page 6 has no Back (nothing precedes it) and neither does page 23.
 - The sign-in a sign-up starts was already fresh (`accounts.start_sign_in` stamps it), so §3.3 needed no change there; a test pins it.
 
+**Changed at Verify (2026-12-14, owner's calls after the dev round).** The table of §2 and the sections below are
+written to match.
+- **The quiz (pages 9 to 11) comes after the connection.** It felt out of place before the app guide, and it fills
+  the first pull's time. The restore offer (§7.2) therefore comes while the pull runs, and asks for one refresh
+  after it (**I restored some**).
+- **The playlist pages (20 to 22) come before the wait**, as soon as the pull has listed the playlists (it commits
+  every playlist's row before it reads any contents), and **the wait comes last**, skipped when nothing is left to
+  wait for. Page 20's answer is applied when the pull completes, since a generation's place comes from its
+  playlist's earliest added date. Liked Songs is always offered on 21 and 22: the pull lists it only near its end.
+- **The fresh window is 15 minutes, everywhere** (`auth/gate.py`'s `FRESH_SECONDS`; CLAUDE.md's rule changed with
+  it): the dev round took 12 minutes from the code to page 13.
+- **Page 13 and `/settings`' app form ask for the second factor before the form**, so a secret is never typed twice.
+- Page 9 has no Back (it follows the connection); page 15 has one now.
+- Pages 21 and 22: **I don't have one** wins over a playlist left ticked; Continue with nothing picked asks for an
+  answer.
+- The privacy slide's first point lost a "More" that was not one of §12's points.
+- Page 20 starts from the account's own generations when it has any (a reopened account): it used to tick only
+  what the pattern fit, so Continue removed every generation named otherwise.
+
 ## 1. What this step is
 
 A person opens an invite link and ends, about a quarter of an hour later, on a home page with their library
@@ -71,29 +90,34 @@ Progress is saved on the account at every page, and a person who leaves comes ba
 | 3 | Password and confirm | — | |
 | 4 | Privacy | — | §12. **Agree** submits pages 2–4; nothing is stored before it (§3.1). |
 | 5 | Email code | — | flow-auth's existing step. The account exists from here on. |
+The pages keep their numbers; since Verify (above) they are met in this order:
+
+| # | Page | Needs | Notes |
+|---|---|---|---|
 | 6 | How long this takes | account | Friendly: about N minutes (§2.1), well worth it, progress is saved, come back any time. |
 | 7 | Do you have your streaming history export? | account | Yes → 8a. No → 8b. |
 | 8a | Upload it | | §5.2. Then the nudge page 8c. |
 | 8b | How to request it | | §5.3, one or more pages. |
 | 8c | Request a new one now | | §5.4; has **Remind me how**, which shows 8b. |
-| 9 | What do you do with songs you like right now? | | §6, tick all that apply. |
-| 10 | What do you do when you get tired of them? | | §6; skipped per §6.2. |
-| 11 | Without generations / Restore deleted playlists | | §7: the first when generations end up off, the second when the answers to page 10 include deleting playlists. Neither otherwise. |
 | 12 | Create a Spotify app | | §8, a few pages, with illustrations. |
 | 13 | Enter the client ID and secret | | §8.4. |
 | 14 | Connect to Spotify | app | Spotify's own consent page and back. **The first pull starts here** (§9.1). |
-| 15 | Do other people's playlists count as yours? | token | §10.1. |
+| 9 | What do you do with songs you like right now? | token | §6, tick all that apply. No Back. |
+| 10 | What do you do when you get tired of them? | | §6; skipped per §6.2. |
+| 11 | Without generations / Restore deleted playlists | | §7: the first when generations end up off, the second when the answers to page 10 include deleting playlists. Neither otherwise. |
+| 15 | Do other people's playlists count as yours? | | §10.1. |
 | 16 | Advanced options | | §10.2. |
 | 17 | The scrobbler | | §10.3. |
 | 18 | The round-trip playlist | | §10.4, required. |
-| 19 | Wait | | §9.2. Blocks until the pull (and any import from page 8a) is done. |
-| 20 | Generations | pull | §11.1, only when generations are on. |
-| 21 | Catch-all playlist | pull | §11.2. |
-| 22 | To-listen playlist | pull | §11.2. |
+| 20 | Generations | list | §11.1, only when generations are on. |
+| 21 | Catch-all playlist | list | §11.2. |
+| 22 | To-listen playlist | list | §11.2. |
+| 19 | Wait | | §9.2. Blocks until the pull (and any import from page 8a, and page 11's refresh) is done; skipped when it already is. |
 | 23 | Done | | Marks setup finished and goes home. |
 
-The order was chosen so page 11's restore offer comes **before** the pull starts (a playlist restored after it is
-not seen until the next refresh, up to 12 hours later), and so pages 15–18 fill the time the pull runs.
+"list" is the pull's list of playlists, written in its first seconds, before it reads any contents: pages 20 to 22
+need nothing more, and show the wait page in their place until it is in. The quiz and pages 15 to 22 fill the time
+the pull runs. Page 11's restore offer comes after the pull started, so it asks for one refresh once it completes.
 
 ### 2.1 The time estimate
 
@@ -172,8 +196,8 @@ The `no_app` redirect to `/settings` stays, for an account that finished setup a
 
 ### 4.3 Back
 
-Back is offered on every page from 7 to 22 except page 15 (going back into the connection would only show
-page 14 already done) and page 19. A page whose step is already satisfied (an app saved, Spotify connected, a
+Back is offered on every page from 7 to 22 except page 9 (it follows the connection, and going back into it would
+only show page 14 already done) and page 19. A page whose step is already satisfied (an app saved, Spotify connected, a
 playlist set, an export imported) shows that state with Continue, rather than asking again. Going back and
 answering again overwrites the earlier answer and the settings it set.
 
@@ -253,7 +277,8 @@ you do not really use is worse than none. Generations can be turned on any time 
 
 Shown when page 10's answers include *I delete the playlist*, whatever else they include. Spotify keeps deleted
 playlists for 90 days and can restore them at `https://www.spotify.com/account/recover-playlist/`; Symr cannot see
-a deleted playlist any other way. Restoring them before connecting means their history counts. They can still keep
+a deleted playlist any other way. **I restored some** asks for one refresh once the first pull completes, which reads
+the restored playlists (the wait page waits for it); Continue alone asks for nothing. They can still keep
 a tidy library by putting old playlists in a folder instead of deleting them (owner's call). Continue either way.
 
 ## 8. The Spotify app (pages 12–13)
@@ -295,8 +320,9 @@ Page 12 repeats in one line that the app only works while its owner has Premium,
 ### 8.4 Page 13, the credentials
 
 The client ID and secret, saved through `spotify_client.set_app` with the same checks as `/settings`'s form and the
-same fresh-second-factor rule (page 5's sign-in is fresh; a person returning days later is sent to
-`/account/fresh` and back, as `/settings` does). A saved app shows as done (§4.3).
+same fresh-second-factor rule (page 5's sign-in is fresh for 15 minutes). **The check comes before the form**: a
+sign-in that is not fresh sees **Confirm it's you** and the fields greyed out, so the secret is never typed twice;
+`/settings` does the same. A saved app shows as done (§4.3).
 
 ### 8.5 The export illustration
 
@@ -333,7 +359,7 @@ free; if an import from page 8a holds it, the pull starts as soon as the slot fr
 
 Setup owns one rule, checked on every setup page load and every wait-page poll: the account is past page 14, has
 no completed pull, no job running, no back-off in the future, and has not used up its automatic retry → start the
-pull. That is the whole of "start after the import", "retry once" and "start again after a rate limit"; nothing is
+pull. Once a pull has completed, the same rule starts page 11's refresh if it was asked for, once. That is the whole of "start after the import", "retry once" and "start again after a rate limit"; nothing is
 chained onto a job's end. Whether the automatic retry was used is stored in `meta` beside the setup step.
 
 ## 10. After connecting (pages 15–18)
@@ -380,13 +406,13 @@ Only when generations are on. One page, with the account's pulled playlists:
   done by the server through `generations.matches`, the one implementation). The person can tick or untick by hand.
 - **Unticking a playlist the pattern matched** shows a warning beside it: new playlists named like it will still be
   offered as generations; edit the pattern? (owner's call).
-- Continue adds the ticked playlists as generations (`generations.add_generation`, which places by start date) and
-  saves the pattern with suggestions on. Ticking none is allowed and says what it means.
+- Continue saves the pattern with suggestions on and keeps the ticked playlists, which become generations
+  (`generations.add_generation`, which places by start date) when the pull completes. Ticking none is allowed and says what it means.
 
 ### 11.2 Pages 21 and 22
 
 - **21:** "Do you have a playlist you add to and never take anything out of?" Pick it from the account's playlists
-  (Liked Songs included), or **I don't have one**.
+  (Liked Songs included, always first), or **I don't have one**.
 - **22:** "Do you have a playlist of songs you've been meaning to listen to?" Pick it, or **I don't have one**.
 - Stored as `meta.catch_all_playlist_id` and `meta.to_listen_playlist_id` (and in the raw answers); **nothing reads
   or shows them** until their features land, which add their own settings for them (owner's call).

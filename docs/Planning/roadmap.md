@@ -60,7 +60,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `everyone-settings-AE2.md` | Automatic library refresh per account (Default 12h with an adaptive skip over 150 requests a day, fixed intervals, Off; production-only; retries a busy slot; waits for the first pull), flash notices in both page shells replacing `/settings`' query strings plus standing refresh banners, auto-group as certain (today's rule, 5s tolerance, case-blind ISRC) and guessed (the queue's pre-fill plus three fixes, applied by default, still in the queue, beaten by any hand decision), and `migrate_ae2`, the owner's one-time account update (which keeps every decision that only keeps tracks apart) | `autorefresh.py`, `snapshot.py`, `serve.py`, `canonical_detect.py`, `canonical_autogroup.py`, `decisions.py`, `db.py`, `migrate_ae2.py`, `app.py`, `templates/` | AE2 | no |
 | `admin-portal-AF2.md` | The admin portal at `/admin` for accounts with the admin flag, every page behind the fresh second factor: the accounts list and a page per account with Suspend and the contribute switch (off hides its shared decisions, on brings all back), invites moved off `/account`, auto-group's Run now and run log, the catalog exception lists moved off Round-trip, the admin log; the Advanced Symr Stats page | `admin.py`, `app.py`, `auth/` (`store.py`, `gate.py`, `flows.py`, `api_keys.py`), `db.py`, `decisions.py`, `artists.py`, `canonical_autogroup.py`, `scrobble.py`, `roundtrip.py`, `templates/` | AF2 | no |
-| `onboarding-AD1.md` | Sign-up as one-decision slides (Premium first, nothing stored before the privacy page is agreed to) and the required setup flow after it: the streaming-history export and its upload, the quiz that sets generations, the Spotify app guide with simplified illustrations, the first pull waited on with a progress bar, the round-trip playlist, the playlists picked after the pull; the Streaming history and second factor home cards, the re-request interval, the Errors admin page and Report a problem | `setup.py`, `setup_reopen.py`, `problems.py`, `app.py`, `auth/` (`signup.py`, `store.py`), `suggestions.py`, `db.py`, `templates/setup/` | AD1 | no |
+| `onboarding-AD1.md` | Sign-up as one-decision slides (Premium first, nothing stored before the privacy page is agreed to) and the required setup flow after it: the streaming-history export and its upload, the Spotify app guide with simplified illustrations, then the quiz, the round-trip playlist and the playlists picked while the first pull runs, which is waited on last with a progress bar; the Streaming history and second factor home cards, the re-request interval, the Errors admin page and Report a problem | `setup.py`, `setup_reopen.py`, `problems.py`, `app.py`, `auth/` (`signup.py`, `store.py`), `suggestions.py`, `db.py`, `templates/setup/` | AD1 | no |
 | `advanced-mode-AF1.md` | Advanced options: the seven `/dev` pages split into four normal pages (Playlists, Plays, Grouping and Aliases, Data Import) and five Advanced pages in a sidebar layout behind a per-account switch that 404s them; the home page's suggestions queue with dismissals; the round-trip started automatically in production after each completed pull and after an import; v1's playlist `last_changed` sort | `app.py`, `suggestions.py`, `roundtrip.py`, `autorefresh.py`, `jobs.py`, `db.py`, `resources.py`, `api.py`, `templates/` | AF1 | no |
 | `accounts-AB3.md` | Per-account v1 API keys: v1 leaves the gate's allowlist and needs a key (`Authorization: Bearer symr_…`) or a signed-in cookie, a key reaches only v1 and acts as its own account, read-only or read-and-write plus a separate Spotify-requests switch, made on `/account/keys` behind the fresh second factor; AB2's "v1 acts as the admin" removed | `auth/` (`api_keys.py`, `gate.py`), `app.py` (`_request_account`), `api.py` | AB3 | no |
 | `accounts-AB2.md` | Per-account data on a shared catalog: one catalog file plus one SQLite file per account, the owner's library migrated into the owner's account, per-account Spotify app/token/request log/round-trip playlist/scrobbler/job slot, `/settings`, admin-only invites, v1 acting as the admin until AB3, and each account seeing only the catalog its own data reaches. **AB2b**, same spec: grouping and artist aliases shared between accounts (own decisions win, then auto-group, then others' hand decisions oldest first) and auto-group run by the server | `db.py`, `visibility.py`, `decisions.py`, `migrate_accounts.py`, `spotify_client.py`, `jobs.py`, `scoring.py`, `search.py`, `scrobble.py`, `api_log.py`, `roundtrip.py`, `backfill.py`, `canonical.py`, `canonical_autogroup.py`, `artists.py`, `entities.py`, `app.py`, `auth/`, `deploy/` | AB2 | no |
@@ -210,7 +210,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AE2 (Symr for everyone — automatic library refresh, a looser auto-group) ✅
   ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch) ✅
   ──► AF2 (the admin portal — catalog-wide controls) ✅
-  ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap)
+  ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap) ✅
   ──► F (listening stats data — the totals, top lists and rollups G draws)
   ──► G (the visual stats pages over F's data — Wrapped-style, charts, covers — plus the site-wide UI: navbar, shell)
   ──► G2 (UI clean-up of what isn't stats — canvas, the Advanced pages, … — setting the tone AD2's walkthrough follows)
@@ -230,14 +230,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1 and AF2 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1, AF2 and AD1 have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
 (with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10; AE1 verified and merged
-2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local). Their
+2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local); AD1 verified and merged 2026-12-14 (local). Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -2090,14 +2090,22 @@ The original entry, added 2026-12-08, Finn's call:
 ## AD — Onboarding
 
 **Split into AD1 and AD2 (owner's call, 2026-12-12, while planning AF1).** Each is its own `/flow plan` session.
-- **AD1 — setup. Specced 2026-12-14 and implemented the same day → `docs/specs/onboarding-AD1.md`** (its "Where
-  the implementation departed" list is authoritative for what was built; **not yet verified**: the dev round,
-  which times the flow for page 6's 15-minute figure, and the production round are Verify's), on
-  `feat/onboarding-AD` (AD2 will share it). Account creation joined the flow (Premium first, then sign-up as slides, then the privacy page), the
-  catch-all and to-listen questions are asked now and stored unread, and the Errors admin page, Report a problem
-  and two home cards (Streaming history, second factor) were added. Right after **AF2**, ahead of F. The setup guides, the first pull, the setup quiz, the
-  round-trip playlist's "Create it for me" button and the scrobbler choice below. **Plain Bootstrap**: it does not
-  wait for G2's styling.
+- **AD1 ✅ DONE → `docs/specs/onboarding-AD1.md`**, authoritative for what shipped: its "Where the implementation
+  departed" list, then its "Changed at Verify" list, which reordered the flow after the dev round (owner's calls:
+  the quiz after connecting, the playlist pages while the pull runs, the wait last and skipped when done, a
+  refresh after restoring deleted playlists, the fresh second factor at 15 minutes everywhere and asked before the
+  form). Verified and merged 2026-12-14 (local) on `feat/onboarding-AD`, which AD2 shares. **Took**, from commit
+  times (UTC, 12-14): the spec at 05:38; implement to 06:47, ~1h10m against ~3h–5h estimated; verify 06:47 to
+  07:07 and 16:12 to the merge at about 17:35 (the owner away between), ~1h45m against ~1h30m–2h30m. The owner's
+  hands-on was about 1h20m, the dev round and its changes. **The production round is still owed** after the
+  deploy (an invite, real mail, the agreement stored, `curl -sI` on `/signup`); a sign-up there that connects
+  starts a full pull. **Measured in the dev round** (the owner's own library, 157 playlists): the whole flow
+  21m40s, about 14m without a 7-minute pause on page 7, so page 6's 15 minutes stands; the first pull 1m51s and
+  265 requests, and the export import (100k plays) done before it; the wait page opened at 77% and waited 45s
+  (before the reorder). **Verify's measurements:** mutation killed 100 of 120 targeted mutants on the implement's
+  tests (the 19 real survivors were unobserved values, each given a test) and all 33 on Verify's own changes.
+  Found by driving it: "I don't have one" lost to a playlist left ticked, and page 20 deleted a reopened
+  account's generations that the name pattern did not fit.
 - **AD2 — the walkthrough of the site. Not specced.** After **G2**, before AH and AB4: the walkthrough bullet below,
   since it documents the pages F, G and G2 change. AF1 renamed dev mode to **Advanced options**.
 

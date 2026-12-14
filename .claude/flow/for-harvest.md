@@ -144,3 +144,18 @@ Each note goes under a dated heading saying where it came from (the step and pha
   through the same connection. Proposed home: `modules/python/MODULE.md` or a lessons note.
 - **Jinja: a child template's `{% from ... import %}` is needed in every child**; a parent's import is not visible
   inside the child's blocks. Setup pages each import the macros they use.
+
+## 2026-12-14 — the owner, during Symr's AD1 verify
+
+- **flow-auth: the fresh window is 15 minutes, not 10, and the check comes before the form.** A page that will
+  need a fresh second factor asks for it (a "Confirm it's you" button, the fields greyed out) before anything is
+  typed, so nobody types a secret twice; the POST still checks. Ten minutes ran out in an onboarding flow between
+  the sign-up's code and the first credential (12 minutes, measured), and 5 more minutes changes nothing anywhere
+  else. Proposed home: `modules/flow-auth/` (`FRESH_SECONDS` and the module's rules), and the CLAUDE.md rule line
+  it ships.
+- **Verify's dev round should time a new flow from the server's request log**, not a stopwatch: every page's post
+  is a timestamped line, so the measurement also shows where a person idled and how far a background job was when
+  a page opened (the poll URL carried it). Proposed home: `phases/verify.md`'s rounds.
+- **A multi-page flow that waits on a background job should ask whatever needs only the job's first output while
+  the rest runs.** AD1's playlist questions needed the list of playlists, written in the pull's first seconds, not
+  the contents. Proposed home: `phases/plan.md`, beside the one-decision-per-page advice.
