@@ -50,6 +50,12 @@ Hard limits of the Spotify Web API that shape what Symr can and can't do. Check 
 - `open.spotify.com/robots.txt` allows `/track/` under `User-agent: *` (only `/local/`, `/download/` and `/embed/` are disallowed). Symr probes at ~10/s with an honest user-agent and a 5s timeout, and only on a failed batch.
 - **Caveat:** verified against *fabricated* ids, not a genuinely withdrawn track. A delisted track may well still render a page and return 200, so treat the probe as best-effort narrowing and always keep a real backstop. Any non-200/404 (timeout, 5xx, 429) is inconclusive and must not be read as "dead".
 
+## Development mode since February 2026 (read 2026-12-14, not tested)
+- **Every development-mode app needs its owner to have an active Premium subscription.** If it lapses the app stops working, and works again once the owner resubscribes. Applied to new client ids from 2026-02-11 and to existing ones from 2026-03-09. Each Symr account owns its own app, so each person signing up needs Premium (AD1's first question).
+- **At most 5 authenticated Spotify users per development-mode app.** No limit for Symr, where each account is its app's only user.
+- **Client ids per developer account:** one from February 2026, raised to 25 in July 2026, when quota counting also moved from per client id to per developer account.
+- Sources: Spotify's February 2026 migration guide and its 2026-02-06 and 2026-07-23 developer blog posts, read through a web search; the user cap was not confirmed as still current after July.
+
 ## Rate limits (verified)
 - Calculated over a **rolling 30-second window**. On `429`, honor the **`Retry-After`** header (seconds) and back off — don't retry before it elapses.
 - Spotify does **not** publish an exact numeric limit; it differs between *development mode* and *extended quota mode*. Community testing suggests ≈180 requests/min before `429`. Treat as a guideline, not a guarantee — batch and cache.

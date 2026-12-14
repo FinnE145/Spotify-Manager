@@ -119,3 +119,13 @@ Each note goes under a dated heading saying where it came from (the step and pha
 - **The admin flag example from AB2 changes shape:** invites move to an admin portal (`/admin/invites`), any admin
   may revoke any admin's invite, and `flows.can_invite` is gone. If the AB2 note above is harvested, harvest it in
   this shape.
+
+## 2026-12-14 — the owner, during Symr's AD1 plan
+
+- **Quoted wording is not literal.** When the owner quotes a button label, a question or a sentence while
+  planning, the meaning is decided, not the words: the spec says so and Implement writes the copy to the repo's
+  copy rules. Ask only when the exact words clearly matter (legal text, a fixed term). Proposed home:
+  `phases/plan.md`'s *How to ask* or *Writing the spec*.
+- **Name the session after what it actually does, down to the number or sub-letter**, whatever the command said:
+  `/flow plan AD` that turns out to be step AD1 is `Plan AD1`, and a sub-letter step is named in full (`Plan
+  AB2b`). Rename once it is known. Proposed home: `SKILL.md`'s *Name the session*.
