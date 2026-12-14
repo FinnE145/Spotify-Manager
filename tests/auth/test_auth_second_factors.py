@@ -266,10 +266,12 @@ FRESH_POSTS = ["/account/password", "/account/totp", "/account/totp/remove",
 
 
 def test_each_guarded_action_needs_a_fresh_second_factor(signed_up, clock):
-    # source: login-O "The account pages" -- the listed actions need a second factor entered in the last 10 minutes; signing in counts
+    # source: login-O "The account pages" -- the listed actions need a second factor entered in the last 15 minutes (10 until AD1's verify); signing in counts
     for path in FRESH_GETS:
         assert signed_up.get(path).status_code == 200, path
-    clock.advance(601)
+    clock.advance(899)
+    assert signed_up.get(FRESH_GETS[0]).status_code == 200
+    clock.advance(2)
     for path in FRESH_GETS:
         refused = signed_up.get(path)
         assert refused.status_code == 303 and refused.headers["location"].startswith(
@@ -284,20 +286,20 @@ def test_each_guarded_action_needs_a_fresh_second_factor(signed_up, clock):
 
 def test_an_emailed_code_makes_the_sign_in_fresh(signed_up, mailbox, clock):
     # source: login-O "The account pages" -- the fresh check accepts a TOTP code, an emailed code or a passkey, then continues
-    clock.advance(601)
+    clock.advance(901)  # past the 15-minute fresh window
     signed_up.post("/account/fresh/email", data={"next": "/account/password"})
     done = signed_up.post("/account/fresh", data={"kind": "email", "next": "/account/password",
                                                   "code": code_in(mailbox.last_body())})
     assert done.headers["location"] == "/account/password"
     assert signed_up.get("/account/password").status_code == 200
-    clock.advance(601)
+    clock.advance(901)  # past the 15-minute fresh window
     assert signed_up.get("/account/password").status_code == 303
 
 
 def test_a_totp_code_makes_the_sign_in_fresh(signed_up, clock):
     # source: login-O "The account pages" -- the fresh check accepts a TOTP code
     secret = setup_totp(signed_up)
-    clock.advance(601)
+    clock.advance(901)  # past the 15-minute fresh window
     wrong = signed_up.post("/account/fresh", data={"kind": "totp", "code": "000000"})
     assert wrong.status_code == 401
     done = signed_up.post("/account/fresh", data={"kind": "totp", "code": totp_now(secret)})
@@ -308,7 +310,7 @@ def test_a_totp_code_makes_the_sign_in_fresh(signed_up, clock):
 def test_a_recovery_code_doesnt_make_the_sign_in_fresh(signed_up, clock):
     # source: login-O "Second factors" -- a recovery code works at sign-in, not for the fresh check (it would burn one)
     codes = _recovery_codes(signed_up)
-    clock.advance(601)
+    clock.advance(901)  # past the 15-minute fresh window
     assert signed_up.post("/account/fresh", data={"kind": "recovery",
                                                   "code": codes[0]}).status_code == 401
 

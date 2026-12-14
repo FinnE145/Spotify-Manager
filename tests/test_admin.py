@@ -41,7 +41,7 @@ def log_rows(app):
 
 
 def make_stale(app):
-    """No sign-in has a second factor in the last ten minutes."""
+    """No sign-in has a second factor in the last fifteen minutes."""
     with _auth(app) as c:
         c.execute("UPDATE auth_sign_ins SET last_fresh_at = NULL")
 

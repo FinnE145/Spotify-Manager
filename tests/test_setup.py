@@ -153,13 +153,15 @@ def test_every_route_returns_non_5xx_for_an_account_mid_setup(mid, corpus, conn,
 
 @pytest.mark.parametrize("step", setup.STEPS)
 def test_every_page_renders_at_its_step_with_back_where_the_spec_gives_it(mid, conn, step):
-    # source: onboarding-AD1 §2 and §4.3 -- each page renders; Back on 7 to 22 except 15 and 19
+    # source: onboarding-AD1 §2 and §4.3 -- each page renders; no Back on the first page, the one after the connection (page 9 since AD1's verify), the wait and the end
+    if step in setup.LIST_STEPS:
+        _playlists(conn)  # the pull has listed them
     _at(conn, step)
     page = mid.get("/setup")
     text = page.get_data(as_text=True)
     assert page.status_code == 200
     assert text.count("<h1") == 1
-    assert ('name="action" value="back"' in text) == (step not in {"how_long", "others", "wait", "done"})
+    assert ('name="action" value="back"' in text) == (step not in {"how_long", "likes", "wait", "done"})
     assert "Report a problem" in text
 
 
@@ -193,6 +195,8 @@ _HEADINGS = {
 @pytest.mark.parametrize("step", setup.STEPS)
 def test_each_page_says_what_it_asks(mid, conn, step):
     # source: onboarding-AD1 §2 -- the table of pages, one decision each
+    if step in setup.LIST_STEPS:
+        _playlists(conn)
     _at(conn, step)
     assert _HEADINGS[step] in mid.get("/setup").get_data(as_text=True)
 
@@ -228,9 +232,9 @@ def test_continue_moves_on_and_back_returns(mid, conn):
     assert _step(conn) == "how_long"
 
 
-@pytest.mark.parametrize("step", ["how_long", "others", "wait", "done"])
+@pytest.mark.parametrize("step", ["how_long", "likes", "wait", "done"])
 def test_back_is_refused_where_the_spec_gives_none(mid, conn, step):
-    # source: onboarding-AD1 §4.3 -- Back on every page from 7 to 22 except 15 and 19 (and none before 7 or after 22)
+    # source: onboarding-AD1 §4.3 -- none on the first page, the page after the connection (page 9 since AD1's verify), the wait and the end
     _at(conn, step)
     resp = _post(mid, step, action="back")
     assert _step(conn) == step
@@ -276,7 +280,7 @@ def test_remind_me_how_shows_the_instructions_and_comes_back(mid, conn):
     _post(mid, "request_export")
     assert _step(conn) == "request_new"
     _post(mid, "request_new")
-    assert _step(conn) == "likes"
+    assert _step(conn) == "app_1"  # the quiz comes after the connection since AD1's verify
 
 
 def test_the_instructions_page_is_not_in_the_upload_path_but_back_from_it_returns(mid, conn):
@@ -344,11 +348,11 @@ def test_just_play_with_another_answer_still_asks_page_10(mid, conn):
     (["stay"], False, "no_generations"),
     (["take_out"], False, "no_generations"),
     (["stay", "take_out"], False, "no_generations"),
-    (["new_playlist"], True, "app_1"),
+    (["new_playlist"], True, "others"),
     (["delete"], True, "restore"),
     (["take_out", "delete"], True, "restore"),
     (["new_playlist", "delete"], True, "restore"),
-    (["stay", "new_playlist"], True, "app_1"),
+    (["stay", "new_playlist"], True, "others"),
 ])
 def test_page_10_sets_generations_and_page_11(mid, conn, answers, on, lands):
     # source: onboarding-AD1 §6.2 and §2 page 11 -- generations on for a new playlist or a deleted one, either alone; the restore page whenever delete is among the answers, the no-generations page exactly when they end up off
@@ -449,7 +453,7 @@ def test_continue_from_the_connect_page_needs_a_connection(mid, conn):
     assert _step(conn) == "connect" and "Connect to Spotify first." in _flashes(mid)
     _connected(conn)
     _post(mid, "connect")
-    assert _step(conn) == "others"
+    assert _step(conn) == "likes"
 
 
 @pytest.fixture
@@ -478,15 +482,15 @@ def _start_connect(client, conn):
         return sess["oauth_state"]
 
 
-def test_a_successful_connection_lands_on_page_15_and_starts_the_pull(mid, conn, exchange, stub_jobs, monkeypatch):  # noqa: F811
-    # source: onboarding-AD1 §9.1 -- "comes back to /setup ... On success the first library pull starts"
+def test_a_successful_connection_lands_on_the_quiz_and_starts_the_pull(mid, conn, exchange, stub_jobs, monkeypatch):  # noqa: F811
+    # source: onboarding-AD1 §9.1 -- "comes back to /setup ... On success the first library pull starts"; the quiz follows since AD1's verify
     monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
     _manager, calls = exchange
     state = _start_connect(mid, conn)
     monkeypatch.setattr(setup.spotify_client, "app_status", lambda c: {"connected": True})
     resp = mid.get(f"/callback?state={state}&code=c")
     assert resp.status_code == 302 and resp.headers["Location"] == "/setup"
-    assert calls == ["c"] and _step(conn) == "others"
+    assert calls == ["c"] and _step(conn) == "likes"
     assert stub_jobs == ["snapshot"]
 
 
@@ -532,7 +536,7 @@ def test_the_loader_is_required_and_create_it_for_me_sets_it(mid, conn, fake_spo
     conn.rollback()
     assert db.get_meta(conn, roundtrip.LOADER_META_KEY)
     _post(mid, "loader")
-    assert _step(conn) == "wait"
+    assert _step(conn) == "generations"  # the playlist pages come next since AD1's verify
 
 
 def test_a_loader_failure_shows_what_spotify_said_and_is_recorded_without_the_text(mid, conn, monkeypatch):
@@ -684,7 +688,7 @@ def test_continue_appears_only_once_a_pull_has_completed(mid, conn, monkeypatch,
     conn.commit()
     assert 'form="setup-form"' in mid.get("/setup").get_data(as_text=True)
     _post(mid, "wait")
-    assert _step(conn) == "generations"
+    assert _step(conn) == "done"
 
 
 def test_a_rate_limit_says_until_when_and_a_finished_pull_with_a_job_still_running_is_not_ready(mid, conn, monkeypatch):
@@ -731,16 +735,23 @@ def test_unticking_a_playlist_the_pattern_matched_warns_beside_it_and_only_it(co
     assert rows["Chill"]["ticked"] and not rows["Chill"]["matched"] and not rows["Chill"]["warn"]
 
 
-def test_continue_adds_exactly_the_ticked_playlists_as_generations(mid, conn):
-    # source: onboarding-AD1 §11.1 -- "Continue adds the ticked playlists as generations and saves the pattern with suggestions on"
+def test_continue_adds_exactly_the_ticked_playlists_as_generations_once_the_pull_completes(mid, conn):
+    # source: onboarding-AD1 §11.1 -- "Continue adds the ticked playlists as generations and saves the pattern with suggestions on";
+    # departures (AD1's verify) -- added when the pull completes, since a generation's place comes from its contents
     ids = _playlists(conn)
     _at(conn, "generations")
     _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v1.0.1"], ids["Chill"]])
     conn.rollback()
+    assert conn.execute("SELECT COUNT(*) FROM generation").fetchone()[0] == 0
+    assert generations.current_pattern(conn) == "v#.#.#" and _step(conn) == "catch_all"
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    _at(conn, "to_listen")
+    _post(mid, "to_listen", playlist="none")  # the pull is done, so the wait is skipped
+    conn.rollback()
+    assert _step(conn) == "done"
     added = [r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation ORDER BY ordinal")]
     assert sorted(added) == sorted([ids["v1.0.1"], ids["Chill"]])
     assert generations.current_pattern(conn) == "v#.#.#" and generations.suggesting(conn) is True
-    assert _step(conn) == "catch_all"
 
 
 def test_choosing_a_pattern_ticks_its_matches_on_the_page_and_ticking_none_is_allowed(mid, conn):
@@ -772,10 +783,9 @@ def test_page_20_is_skipped_when_generations_are_off(mid, conn):
     # source: onboarding-AD1 §2 -- page 20 "only when generations are on"
     generations.set_settings(conn, on=False)
     conn.commit()
-    _ready(conn, "wait")
-    db.set_meta(conn, "last_full_pull_at", _stamp())
-    conn.commit()
-    _post(mid, "wait")
+    db.set_meta(conn, roundtrip.LOADER_META_KEY, "x" * 22)
+    _at(conn, "loader")
+    _post(mid, "loader")
     assert _step(conn) == "catch_all"
 
 
@@ -793,7 +803,7 @@ def test_the_catch_all_and_to_listen_answers_are_stored_and_read_by_nothing(mid,
     assert db.get_meta(conn, "to_listen_playlist_id") is None
     assert setup.answer(conn, "catch_all") == {"has": True, "playlist_id": ids["Chill"]}
     assert setup.answer(conn, "to_listen") == {"has": False}
-    assert _step(conn) == "done"
+    assert _step(conn) == "wait"  # no completed pull yet
 
 
 def test_an_unknown_playlist_is_refused_and_changes_nothing(mid, conn):
@@ -1166,3 +1176,430 @@ def test_the_errors_page_lists_newest_first_with_a_report_under_its_error(app, c
     assert page.index("the second one") < page.index("please look") < page.index("the first one")
     assert "owner@example.test" in page and "connect failed" in page and "rate limited" in page
     assert first == _problem_rows()[0]["id"]
+
+
+# -- Verify's additions: one per mutant the suite above let through -------------------------------------------------
+
+
+def test_a_failed_import_is_recorded_once_on_the_errors_page(conn, monkeypatch):
+    # source: onboarding-AD1 §5.2 -- "A failed import ... is recorded on the Errors page"; once per run, like the pull's
+    import history_import
+    status = {"phase": "error", "finished_at": _stamp(), "error": "Bearer SECRET in a file name"}
+    monkeypatch.setattr(history_import, "get_status", lambda: status)
+    _at(conn, "upload")
+    setup.tick(conn)
+    setup.tick(conn)
+    rows = _problem_rows()
+    assert [(r["kind"], r["step"]) for r in rows] == [("import_failed", "upload")]
+    assert "SECRET" not in json.dumps(rows)
+    status["finished_at"] = _stamp(hours_before=-1)
+    setup.tick(conn)
+    assert [r["kind"] for r in _problem_rows()] == ["import_failed", "import_failed"]
+
+
+def test_the_wait_bar_counts_the_import_from_page_8a_with_the_pull(conn, monkeypatch):
+    # source: onboarding-AD1 §9.2 -- the bar "covers the import from page 8a too, when one is running"
+    import history_import
+    setup.record_answer(conn, "have_export", "yes")
+    monkeypatch.setattr(snapshot, "get_status", lambda: {"phase": "idle"})
+    monkeypatch.setattr(history_import, "get_status", lambda: {"files_done": 1, "files_total": 4})
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: "history_import")
+    assert setup.overall_fraction(conn) == pytest.approx(0.125)  # (1/4 imported + nothing pulled) / 2
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: None)
+    _import(conn, "2026-06-01T00:00:00Z")
+    assert setup.overall_fraction(conn) == pytest.approx(0.5)  # imported, nothing pulled yet
+    setup.record_answer(conn, "have_export", "no")
+    assert setup.overall_fraction(conn) == pytest.approx(0.0)  # no export: the pull alone
+
+
+def test_an_import_still_running_is_not_shown_as_imported(conn):
+    # source: onboarding-AD1 §4.3 -- "an export imported" shows as done; a row the import has only started is not one
+    conn.execute("INSERT INTO play_import (kind, folder, original_name) VALUES ('upload', 'f', 'x.zip')")
+    conn.commit()
+    assert setup.history_state(conn)["imported"] is False
+    conn.execute("UPDATE play_import SET rows_inserted = 0, files_parsed = 1")
+    conn.commit()
+    assert setup.history_state(conn)["imported"] is True
+
+
+def test_page_20_lists_the_playlists_without_liked_songs_and_pages_21_22_put_it_first(conn):
+    # source: onboarding-AD1 §11.1 and §11.2 -- page 20 lists the account's playlists; 21 and 22 "(Liked Songs included)"
+    ids = _playlists(conn)
+    builders.make_playlist(conn, snapshot.LIKED_PLAYLIST_ID, name="Liked Songs")
+    conn.commit()
+    assert sorted(r["playlist_id"] for r in setup.generation_rows(conn, "*")) == sorted(ids.values())
+    listed = [p["playlist_id"] for p in setup.page_data(conn, "catch_all")["playlists"]]
+    assert listed[0] == snapshot.LIKED_PLAYLIST_ID and sorted(listed[1:]) == sorted(ids.values())
+
+
+def test_retry_gives_a_fresh_start_and_its_own_automatic_retry(conn, stub_jobs):  # noqa: F811
+    # source: characterization -- setup.retry_pull, "a fresh pair of starts"
+    _ready(conn)
+    db.set_meta(conn, "setup_pull_starts", "2")
+    assert setup.tick(conn) is False
+    setup.retry_pull(conn)
+    assert setup.tick(conn) is True and setup.tick(conn) is True and setup.tick(conn) is False
+    assert stub_jobs == ["snapshot", "snapshot"]
+
+
+def test_refused_credentials_are_recorded_without_what_was_typed(mid, conn):
+    # source: onboarding-AD1 §14.1 -- app_refused is a recorded kind; "never ... client secrets"
+    _at(conn, "app_credentials")
+    _post(mid, "app_credentials", client_id="not-alnum!", client_secret="TYPEDSECRET")
+    rows = _problem_rows()
+    assert [(r["kind"], r["step"], r["message"]) for r in rows] == [
+        ("app_refused", "app_credentials", "the form was refused (client_id)")]
+    assert "TYPEDSECRET" not in json.dumps(rows) and "not-alnum" not in json.dumps(rows)
+
+
+def test_a_pasted_playlist_spotify_refuses_is_recorded_and_a_good_one_is_saved(mid, conn, fake_spotify):
+    # source: onboarding-AD1 §10.4 -- "the same checks as /settings"; a refusal "is recorded" (§14.1 playlist_refused); "Once set, the page shows it as done"
+    spotify_client.set_app(conn, "abc123", "secret")
+    spotify_client.set_user(conn, fake_spotify.user["id"], "Me")
+    conn.execute("DELETE FROM meta WHERE key = ?", (roundtrip.LOADER_META_KEY,))
+    conn.commit()
+    _at(conn, "loader")
+    wrong, good = "5" * 22, "6" * 22
+    fake_spotify.add_playlist(wrong, "My real favourites")
+    fake_spotify.add_playlist(good, roundtrip.LOADER_NAME)
+    _post(mid, "loader", action="have", playlist=wrong)
+    assert f"That playlist is not named {roundtrip.LOADER_NAME}." in _flashes(mid)
+    assert [(r["kind"], r["message"]) for r in _problem_rows()] == [("playlist_refused", "the playlist was refused (playlist_name)")]
+    _post(mid, "loader", action="have", playlist=f"https://open.spotify.com/playlist/{good}?si=x")
+    conn.rollback()
+    assert db.get_meta(conn, roundtrip.LOADER_META_KEY) == good and _step(conn) == "loader"
+    assert "Your round-trip playlist is set." in mid.get("/setup").get_data(as_text=True)
+
+
+def test_continuing_page_20_again_removes_what_was_unticked(mid, conn):
+    # source: onboarding-AD1 §4.3 -- "Going back and answering again overwrites the earlier answer and the settings it set"
+    ids = _playlists(conn)
+    _at(conn, "generations")
+    _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v1.0.0"], ids["v1.0.1"]])
+    conn.rollback()
+    setup.apply_generations(conn)
+    _at(conn, "generations")
+    _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v1.0.1"]])
+    conn.rollback()
+    assert setup.apply_generations(conn) is True
+    assert [r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")] == [ids["v1.0.1"]]
+
+
+def test_page_20_ignores_a_playlist_that_is_not_the_accounts(mid, conn):
+    # source: onboarding-AD1 §11.1 -- the list is "all the account's playlists"; an id from elsewhere adds nothing and breaks nothing
+    ids = _playlists(conn)
+    _at(conn, "generations")
+    resp = _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v2"], "not-mine"])
+    assert resp.status_code == 302
+    conn.rollback()
+    setup.apply_generations(conn)
+    assert [r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")] == [ids["v2"]]
+
+
+def test_the_draft_of_page_20_is_dropped_once_it_is_continued(mid, conn):
+    # source: onboarding-AD1 departures -- "the draft is kept in meta.setup_generation_draft between them", and no longer
+    ids = _playlists(conn)
+    _at(conn, "generations")
+    _post(mid, "generations", pattern_choice="v#", action="apply")
+    conn.rollback()
+    assert setup.generation_draft(conn) == {"pattern": "v#", "ticked": [ids["v2"]]}
+    _post(mid, "generations", pattern_choice="v#", playlist=[ids["v2"]])
+    conn.rollback()
+    assert setup.generation_draft(conn) is None
+
+
+def test_a_hand_edit_on_page_20_is_kept_until_continue(mid, conn):
+    # source: onboarding-AD1 §11.1 -- "The person can tick or untick by hand"; Update keeps the edit (departures: action edit)
+    ids = _playlists(conn)
+    _at(conn, "generations")
+    _post(mid, "generations", pattern_choice="v#.#.#", action="edit", playlist=[ids["v1.0.0"], ids["Chill"]])
+    page = mid.get("/setup").get_data(as_text=True)
+    ticked = set(re.findall(r'value="([^"]+)" id="p-\d+" checked', page))
+    assert ticked == {ids["v1.0.0"], ids["Chill"]}
+    assert page.count("data-generation-warning hidden") == len(ids) - 1  # v1.0.1 alone warns
+
+
+def test_a_connection_made_from_a_later_page_does_not_move_the_account(mid, conn, exchange, stub_jobs, monkeypatch):  # noqa: F811
+    # source: onboarding-AD1 §9.1 -- the callback satisfies page 14; an account already past it stays where it is
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
+    state = _start_connect(mid, conn)
+    _at(conn, "loader")
+    mid.get(f"/callback?state={state}&code=c")
+    assert _step(conn) == "loader"
+
+
+def test_the_errors_page_counts_errors_and_reports_with_none_to_sit_under(conn):
+    # source: onboarding-AD1 §14.2 -- "a report's text shown under its error": a tied report is not a row of its own
+    error = problems.record(TEST_ACCOUNT_ID, "wait", "pull_failed", "e")
+    problems.report(TEST_ACCOUNT_ID, "wait", "tied")
+    with closing(db.connect_catalog()) as c:
+        c.execute("INSERT INTO problem_log (at, account_id, step, kind, message) VALUES (?, ?, 'x', 'report', 'alone')",
+                  (_stamp(hours_before=5), TEST_ACCOUNT_ID))
+        c.commit()
+        assert problems.count(c) == 2
+        assert [(r["message"], [x["message"] for x in r["reports"]]) for r in problems.listing(c, 50, 0)] == [
+            ("alone", []), ("e", ["tied"])]
+    assert error is not None
+
+
+def test_the_dev_sign_in_is_never_sent_to_setup(app, mid, conn):
+    # source: onboarding-AD1 §4.2 -- the redirect is for "a signed-in account"; the dev sign-in is not one (departures: user principals only)
+    import conftest
+    with closing(auth_store.connect(app.extensions["auth"].settings.db_path)) as c:
+        auth_store.set_admin(c, TEST_ACCOUNT_ID)
+    dev = conftest._browser(app)
+    secret = open(os.environ["SYMR_DEV_LOGIN_FILE"]).read().strip()
+    assert dev.post("/dev-login", data={"secret": secret}).status_code == 200
+    assert mid.get("/playlists").headers["Location"] == "/setup"
+    assert dev.get("/playlists").status_code == 200
+
+
+def test_an_answer_that_changes_a_scoring_input_recomputes_once_a_pull_exists(mid, conn, monkeypatch):
+    # source: onboarding-AD1 §4.3 -- an answer overwrites "the settings it set"; scoring-H -- recompute after every write to an input
+    import scoring
+    calls = []
+    monkeypatch.setattr(scoring, "recompute", lambda c: calls.append(1))
+    generations.set_settings(conn, on=True)
+    _at(conn, "tired")
+    _post(mid, "tired", choice="new_playlist")
+    assert calls == []  # unchanged
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    _at(conn, "tired")
+    _post(mid, "tired", choice="stay")
+    assert calls == [1]
+
+
+def test_a_new_account_with_no_spotify_app_can_load_setup(mid, conn, monkeypatch):
+    # source: onboarding-AD1 §2 -- pages 6 to 13 come before the app exists; require_spotify would send them to /settings
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
+    assert not spotify_client.has_app(conn)
+    page = mid.get("/setup")
+    assert page.status_code == 200 and "Setup takes about" in page.get_data(as_text=True)
+    assert mid.get("/setup/status").get_json()["step"] == "how_long"
+    assert mid.post("/setup/how_long").headers["Location"] == "/setup"
+    assert _step(conn) == "have_export"
+
+
+def test_i_dont_have_one_wins_over_a_playlist_left_ticked(mid, conn):
+    # source: onboarding-AD1 §11.2 -- "Pick it ... or I don't have one": the button is the answer even with a radio ticked (the browser sends the radio first)
+    ids = _playlists(conn)
+    db.set_meta(conn, "catch_all_playlist_id", ids["Chill"])
+    _at(conn, "catch_all")
+    _post(mid, "catch_all", playlist=[ids["Chill"], "none"])
+    conn.rollback()
+    assert db.get_meta(conn, "catch_all_playlist_id") is None and setup.answer(conn, "catch_all") == {"has": False}
+    assert _step(conn) == "to_listen"
+
+
+def test_continue_with_no_playlist_picked_asks_for_an_answer(mid, conn):
+    # source: onboarding-AD1 §11.2 -- pick one or say there is none; nothing picked is not an unknown playlist
+    _playlists(conn)
+    _at(conn, "to_listen")
+    _post(mid, "to_listen")
+    assert _step(conn) == "to_listen" and "Choose an answer." in _flashes(mid)
+
+
+# -- AD1's verify: the reordered flow, the playlist pages during the pull, the repull, check-first -----------------
+
+
+def test_the_quiz_and_the_playlist_pages_come_after_the_connection_and_the_wait_last(conn):
+    # source: owner's call at AD1's verify -- pages 9 to 11 after page 14, then 15 to 18, then 20 to 22, then the wait, then done
+    setup.record_answer(conn, "have_export", "no")
+    setup.record_answer(conn, "likes", ["liked_songs"])
+    setup.record_answer(conn, "tired", ["delete"])
+    generations.set_settings(conn, on=True)
+    assert setup.path(conn) == [
+        "how_long", "have_export", "request_export", "app_1", "app_2", "app_3", "app_credentials",
+        "connect", "likes", "tired", "restore", "others", "advanced", "scrobbler", "loader",
+        "generations", "catch_all", "to_listen", "wait", "done"]
+
+
+@pytest.mark.parametrize("step", setup.LIST_STEPS)
+def test_a_playlist_page_waits_for_the_list_and_then_opens(mid, conn, step, monkeypatch):
+    # source: owner's call at AD1's verify -- pages 20 to 22 need the list of playlists, not their contents
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: "snapshot")
+    _at(conn, step)
+    waiting = mid.get("/setup").get_data(as_text=True)
+    assert "Reading your playlists" in waiting and "data-wait-list" in waiting
+    assert 'form="setup-form"' not in waiting  # no Continue
+    assert mid.get("/setup/status").get_json()["wait"]["listed"] is False
+    _post(mid, step, playlist="none", pattern_choice="v#")
+    assert _step(conn) == step and "Your playlists are still being read." in _flashes(mid)
+    _playlists(conn)
+    assert mid.get("/setup/status").get_json()["wait"]["listed"] is True
+    assert _HEADINGS[step] in mid.get("/setup").get_data(as_text=True)
+
+
+def test_liked_songs_is_offered_before_the_pull_lists_it(mid, conn):
+    # source: onboarding-AD1 §11.2 -- "(Liked Songs included)"; the pull lists it only near its end
+    ids = _playlists(conn)
+    _at(conn, "catch_all")
+    names = [p["name"] for p in setup.page_data(conn, "catch_all")["playlists"]]
+    assert names[0] == "Liked Songs" and len(names) == len(ids) + 1
+    _post(mid, "catch_all", playlist=snapshot.LIKED_PLAYLIST_ID)
+    conn.rollback()
+    assert db.get_meta(conn, "catch_all_playlist_id") == snapshot.LIKED_PLAYLIST_ID
+
+
+def test_leaving_the_wait_adds_the_generations_and_recomputes(mid, conn, monkeypatch):
+    # source: owner's call at AD1's verify -- page 20's answer is applied once the pull has read the contents
+    import scoring
+    calls = []
+    monkeypatch.setattr(scoring, "recompute", lambda c: calls.append(1))
+    ids = _playlists(conn)
+    _at(conn, "generations")
+    _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v1.0.0"]])
+    _post(mid, "catch_all", playlist="none")
+    _post(mid, "to_listen", playlist="none")
+    assert _step(conn) == "wait" and calls == []
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    conn.commit()
+    _post(mid, "wait")
+    conn.rollback()
+    assert _step(conn) == "done" and calls == [1]
+    assert [r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")] == [ids["v1.0.0"]]
+    assert db.get_meta(conn, setup.CHOICE_KEY) is None
+
+
+def test_a_choice_made_before_generations_were_turned_off_adds_nothing(conn):
+    # source: onboarding-AD1 §4.3 -- going back and answering again overwrites the earlier answer
+    ids = _playlists(conn)
+    db.set_meta(conn, setup.CHOICE_KEY, json.dumps({"pattern": "v#", "ticked": [ids["v2"]]}))
+    generations.set_settings(conn, on=False)
+    assert setup.apply_generations(conn) is False
+    assert conn.execute("SELECT COUNT(*) FROM generation").fetchone()[0] == 0
+    assert db.get_meta(conn, setup.CHOICE_KEY) is None
+
+
+def test_back_to_page_20_shows_the_answer_it_was_continued_with(mid, conn):
+    # source: onboarding-AD1 §4.3 -- a page whose step is satisfied shows that state
+    ids = _playlists(conn)
+    _at(conn, "generations")
+    _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["Chill"]])
+    _post(mid, "catch_all", action="back")
+    page = mid.get("/setup").get_data(as_text=True)
+    assert re.findall(r'value="([^"]+)" id="p-\d+" checked', page) == [ids["Chill"]]
+
+
+def test_i_restored_some_asks_for_one_refresh_after_the_first_pull(mid, conn, stub_jobs, monkeypatch):  # noqa: F811
+    # source: owner's call at AD1's verify -- page 11 comes during the pull, so a restored playlist needs one more read
+    _ready(conn, "restore")
+    _post(mid, "restore", action="restored")
+    assert db.get_meta(conn, setup.REPULL_KEY) == "1" and _step(conn) == "others"
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: "snapshot")
+    assert setup.tick(conn) is False  # the first pull is still running
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: None)
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    assert setup.wait_state(conn)["state"] == "starting"  # not ready: the refresh is owed
+    stub_jobs.clear()
+    kinds = []
+    monkeypatch.setattr(snapshot, "start_refresh", lambda auto=False: kinds.append("refresh") or True)
+    monkeypatch.setattr(snapshot, "start_full_pull", lambda: kinds.append("full") or True)
+    assert setup.tick(conn) is True and kinds == ["refresh"]  # a refresh, never a second full pull
+    assert db.get_meta(conn, setup.REPULL_KEY) is None
+    assert setup.tick(conn) is False and kinds == ["refresh"]  # once
+    assert setup.wait_state(conn)["state"] == "ready"
+
+
+def test_the_repull_does_not_start_into_a_rate_limit(conn, stub_jobs):  # noqa: F811
+    # source: onboarding-AD1 §9.3 -- "no back-off in the future"
+    _ready(conn, "others")
+    db.set_meta(conn, setup.REPULL_KEY, "1")
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    db.set_meta(conn, snapshot.AUTO_BACKOFF_KEY, (FROZEN_NOW.replace(hour=14)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert setup.tick(conn) is False and stub_jobs == []
+    assert setup.wait_state(conn)["state"] == "rate_limited"
+
+
+def test_continuing_page_11_without_restoring_takes_back_an_earlier_ask(mid, conn):
+    # source: onboarding-AD1 §4.3 -- answering again overwrites the earlier answer
+    _ready(conn, "restore")
+    db.set_meta(conn, setup.REPULL_KEY, "1")
+    conn.commit()
+    _post(mid, "restore")
+    conn.rollback()
+    assert db.get_meta(conn, setup.REPULL_KEY) is None
+
+
+def test_the_bar_measures_the_repull_while_it_runs(conn, monkeypatch):
+    # source: onboarding-AD1 §9.2 -- the bar shows how far along what the page waits for is
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    monkeypatch.setattr(snapshot, "get_status", lambda: {"phase": "tracks", "run_done": 1, "run_total": 2})
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: "snapshot")
+    assert setup.overall_fraction(conn) == pytest.approx(0.5)
+    monkeypatch.setattr(jobs, "active", lambda account_id=None: None)
+    assert setup.overall_fraction(conn) == pytest.approx(1.0)
+
+
+def test_retry_is_taken_on_a_playlist_page_standing_in_for_the_wait(mid, conn):
+    # source: onboarding-AD1 §9.2 -- Retry wherever the wait page shows
+    _ready(conn, "catch_all")
+    db.set_meta(conn, "setup_pull_starts", "2")
+    conn.commit()
+    _post(mid, "catch_all", action="retry")
+    conn.rollback()
+    assert db.get_meta(conn, "setup_pull_starts") == "0" and _step(conn) == "catch_all"
+
+
+def test_page_13_asks_for_the_second_factor_before_the_secret_is_typed(app, mid, conn):
+    # source: owner's call at AD1's verify; CLAUDE.md -- check before the form, so a secret is never typed twice
+    _at(conn, "app_credentials")
+    fresh = mid.get("/setup").get_data(as_text=True)
+    assert "Confirm it's you" not in fresh and "<fieldset >" in fresh and 'form="setup-form"' in fresh
+    with closing(auth_store.connect(app.extensions["auth"].settings.db_path)) as c:
+        c.execute("UPDATE auth_sign_ins SET last_fresh_at = NULL")
+        c.commit()
+    stale = mid.get("/setup").get_data(as_text=True)
+    assert "Confirm it&#39;s you before entering the secret." in stale or "Confirm it's you before entering the secret." in stale
+    assert 'href="/account/fresh?next=/setup"' in stale and "<fieldset disabled>" in stale
+    assert 'form="setup-form"' not in stale  # no app saved yet: nothing to continue with
+
+
+def test_the_settings_app_form_asks_for_the_second_factor_first(app, client):
+    # source: owner's call at AD1's verify; CLAUDE.md -- check before the form
+    assert "Confirm it" not in client.get("/settings").get_data(as_text=True)
+    with closing(auth_store.connect(app.extensions["auth"].settings.db_path)) as c:
+        c.execute("UPDATE auth_sign_ins SET last_fresh_at = NULL")
+        c.commit()
+    page = client.get("/settings").get_data(as_text=True)
+    assert 'href="/account/fresh?next=/settings"' in page and "<fieldset disabled>" in page
+
+
+def test_the_no_export_path_goes_from_the_instructions_to_the_app_guide(mid, conn):
+    # source: owner's call at AD1's verify -- the quiz comes after the connection, so page 8b leads to page 12
+    setup.record_answer(conn, "have_export", "no")
+    _at(conn, "request_export")
+    _post(mid, "request_export")
+    assert _step(conn) == "app_1"
+
+
+def test_liked_songs_alone_is_not_the_list(conn):
+    # source: owner's call at AD1's verify -- the playlist pages wait for the list; the pull writes Liked Songs' row near its end, apart from it
+    builders.make_playlist(conn, snapshot.LIKED_PLAYLIST_ID, name="Liked Songs")
+    conn.commit()
+    assert setup.listed(conn) is False
+    builders.make_playlist(conn, "p-one", name="One")
+    assert setup.listed(conn) is True
+
+
+def test_retry_before_the_connection_changes_nothing(mid, conn):
+    # source: onboarding-AD1 §9.2 -- Retry belongs to the pull, which starts at page 14
+    db.set_meta(conn, "setup_pull_starts", "2")
+    _at(conn, "app_1")
+    _post(mid, "app_1", action="retry")
+    conn.rollback()
+    assert db.get_meta(conn, "setup_pull_starts") == "2" and _step(conn) == "app_2"
+
+
+def test_a_reopened_account_starts_page_20_from_its_own_generations(mid, conn):
+    # source: onboarding-AD1 §4.4 -- reopening "deletes nothing"; found at AD1's verify, where Continue on page 20 removed every generation the pattern did not fit
+    ids = _playlists(conn)
+    generations.add_generation(conn, ids["v1.0.0"])
+    generations.add_generation(conn, ids["Chill"])  # named outside the pattern
+    db.set_meta(conn, "last_full_pull_at", _stamp())
+    _at(conn, "generations")
+    page = mid.get("/setup").get_data(as_text=True)
+    assert set(re.findall(r'value="([^"]+)" id="p-\d+" checked', page)) == {ids["v1.0.0"], ids["Chill"]}
+    _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v1.0.0"], ids["Chill"]])
+    conn.rollback()
+    assert {r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")} == {ids["v1.0.0"], ids["Chill"]}

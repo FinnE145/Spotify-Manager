@@ -291,3 +291,10 @@ def test_the_sign_in_a_sign_up_starts_counts_as_fresh(prod_app, prod_client, mai
     sign_up(prod_client, mailbox)
     with conn(prod_app) as c:
         assert c.execute("SELECT last_fresh_at FROM auth_sign_ins").fetchone()[0] is not None
+
+
+def test_a_failed_send_comes_back_on_the_privacy_slide(prod_app, prod_client, mailbox):
+    # source: onboarding-AD1 §3.1 -- "A server-side problem (... a failed send) re-renders the form on the slide that owns the field": the send is Agree's
+    mailbox.answer = {"data": {"succeeded": 0, "failed": 1, "error_code": "E_ApiResponseCodes"}}
+    response = prod_client.post("/signup", data=_form())
+    assert response.status_code == 503 and 'data-start="privacy"' in response.text

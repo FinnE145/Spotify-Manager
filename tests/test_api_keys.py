@@ -415,7 +415,7 @@ def _make(client, **fields):
 def test_making_a_key_needs_a_fresh_second_factor_and_writes_nothing_without_one(app, client, freezer):
     # source: accounts-AB3.md §3 / Tests -- "a sign-in without a fresh second factor is sent to
     # the fresh check and no row is written"
-    freezer.tick(timedelta(minutes=11))
+    freezer.tick(timedelta(minutes=16))
     page = client.get("/account/keys")
     made = _make(client)
     for resp in (page, made):
@@ -566,7 +566,7 @@ def test_revoking_needs_no_fresh_check_and_the_key_stops_working(app, client, an
     raw = make_api_key(app, A, name="gone")
     key_id = _key_rows(app)[0]["id"]
     assert anon_client.get("/api/v1/tracks", headers=bearer(raw)).status_code == 200
-    freezer.tick(timedelta(minutes=11))
+    freezer.tick(timedelta(minutes=16))
 
     resp = client.post(f"/account/keys/{key_id}/revoke")
 

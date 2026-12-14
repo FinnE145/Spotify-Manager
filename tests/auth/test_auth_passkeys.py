@@ -99,7 +99,7 @@ def test_a_removed_passkey_no_longer_signs_in(prod_app, with_passkey, phone, mai
 def test_a_passkey_makes_the_sign_in_fresh(with_passkey, phone, clock):
     # source: login-O "The account pages" -- the fresh check accepts a passkey
     _login(with_passkey, phone)
-    clock.advance(601)
+    clock.advance(901)  # past the 15-minute fresh window
     assert with_passkey.get("/account/password").status_code == 303
     options = with_passkey.post("/account/fresh/passkey/options").get_json()
     done = with_passkey.post("/account/fresh/passkey/verify", json={
@@ -138,7 +138,7 @@ def test_another_accounts_passkey_doesnt_make_a_sign_in_fresh(tmp_path, mailbox,
     sign_up(one, mailbox)
     sign_up(two, mailbox, "other@example.test")
     add_passkey(two, key_two)
-    clock.advance(601)
+    clock.advance(901)  # past the 15-minute fresh window
     options = one.post("/account/fresh/passkey/options").get_json()
     refused = one.post("/account/fresh/passkey/verify", json={"credential": key_two.sign(options)})
     assert refused.status_code == 401

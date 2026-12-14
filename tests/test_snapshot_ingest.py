@@ -769,3 +769,12 @@ def test_a_stop_ends_the_backfill_as_stopped_not_as_an_error(conn, fake_spotify,
 
     assert snapshot._status.get()["phase"] == "stopped"
     assert snapshot._status.get()["error"] is None
+
+
+def test_a_failed_run_carries_a_reason_built_from_its_kind_not_its_text(conn, fake_spotify, monkeypatch):
+    # source: onboarding-AD1 departures -- "snapshot's status carries error_reason (the exception's kind, never its text)"
+    _two_page_library(fake_spotify)
+    _tamper_first_page(monkeypatch, fake_spotify, total=61)
+    snapshot._run_pull(force_all=False)
+    status = snapshot._status.get()
+    assert status["phase"] == "error" and status["error_reason"] == "unexpected error (RuntimeError)"
