@@ -86,7 +86,7 @@ def test_the_cookie_flags_on_https(owner, mailbox):
 def test_the_cookie_over_plain_http(dev_client, tmp_path):
     # source: login-O "Signing in" -- on plain HTTP it can't be Secure, so it has the other name
     from auth_helpers import outbox_mails
-    dev_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+    dev_client.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     code = code_in(outbox_mails(tmp_path / "outbox")[-1][2])
     done = dev_client.post("/signup/confirm", data={"code": code})
     cookie = next(c for c in _cookies(done) if c.startswith("symr_session="))

@@ -15,7 +15,7 @@ def test_a_200_that_failed_is_a_failure_and_the_page_says_so(prod_client, mailbo
     # source: CLAUDE.md Auth and public pages -- "A mail provider's 200 isn't a successful send"; "No refusal or failure is silent"
     mailbox.answer = {"data": {"succeeded": 0, "failed": 1, "error_code": "E_ApiResponseCodes"}}
     with caplog.at_level(logging.WARNING, logger="auth"):
-        response = prod_client.post("/signup", data={"email": EMAIL, "password": PASSWORD,
+        response = prod_client.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD,
                                                      "again": PASSWORD})
     assert response.status_code == 503 and "Couldn&#39;t send the email." in response.text
     assert "status 200, error E_ApiResponseCodes" in caplog.text
@@ -35,7 +35,7 @@ def test_a_log_line_never_holds_a_code_or_the_key(prod_client, mailbox, caplog):
     # source: CLAUDE.md Auth and public pages -- "One module sends mail, and it never logs a code, link, key or body"
     mailbox.status = 500
     with caplog.at_level(logging.DEBUG):
-        prod_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+        prod_client.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     code = code_in(mailbox.sent[0]["json"]["text_body"])
     assert code not in caplog.text and "api-key-for-tests" not in caplog.text
     assert "status 500" in caplog.text
@@ -43,7 +43,7 @@ def test_a_log_line_never_holds_a_code_or_the_key(prod_client, mailbox, caplog):
 
 def test_dev_writes_mail_to_the_outbox_and_sends_none(dev_client, tmp_path):
     # source: CLAUDE.md Auth and public pages -- "Dev writes mail as files to an outbox ... and never sends real mail"
-    dev_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+    dev_client.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     [(to, subject, body)] = outbox_mails(tmp_path / "outbox")
     assert (to, subject) == (EMAIL, "Symr code") and code_in(body)
     [path] = list((tmp_path / "outbox").iterdir())

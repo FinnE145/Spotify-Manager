@@ -165,6 +165,15 @@ MIGRATIONS = [
         detail TEXT NOT NULL DEFAULT ''
     );
     """,
+    # 4 (Symr, AD1 §3.1): the privacy agreement, as the time it was given and the
+    # version of the text it was given to. Carried through the pending sign-up onto the
+    # account; NULL for every account that predates it.
+    """
+    ALTER TABLE auth_pending_signups ADD COLUMN agreed_at TEXT;
+    ALTER TABLE auth_pending_signups ADD COLUMN agreed_version TEXT;
+    ALTER TABLE auth_accounts ADD COLUMN agreed_at TEXT;
+    ALTER TABLE auth_accounts ADD COLUMN agreed_version TEXT;
+    """,
 ]
 
 
@@ -341,25 +350,28 @@ def account_exists(conn):
     return conn.execute("SELECT 1 FROM auth_accounts LIMIT 1").fetchone() is not None
 
 
-def create_account(conn, email, email_key, password_hash, handle, only_if_none=False):
+def create_account(conn, email, email_key, password_hash, handle, only_if_none=False, agreed=None):
     """The new account's id, or None when the address is taken, or (with
     `only_if_none`, the owner mode) when any account exists. One statement, so
-    two racing sign-ups can't both pass the check."""
+    two racing sign-ups can't both pass the check. `agreed` is the privacy
+    agreement as `(time, version)`, or None for an account made without one."""
     stamp = now()
+    at, version = agreed or (None, None)
     guard = " WHERE NOT EXISTS (SELECT 1 FROM auth_accounts)" if only_if_none else ""
     try:
         cursor = conn.execute(
             "INSERT INTO auth_accounts (email, email_key, password_hash, passkey_handle, "
-            f"created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?{guard}",
-            (email, email_key, password_hash, handle, stamp, stamp))
+            f"created_at, updated_at, agreed_at, agreed_version) SELECT ?, ?, ?, ?, ?, ?, ?, ?{guard}",
+            (email, email_key, password_hash, handle, stamp, stamp, at, version))
     except sqlite3.IntegrityError:
         return None
     return cursor.lastrowid if cursor.rowcount == 1 else None
 
 
-def create_account_with_invite(conn, email, email_key, password_hash, handle, invite_hash):
+def create_account_with_invite(conn, email, email_key, password_hash, handle, invite_hash, agreed=None):
     """Spend the invite and create the account together; None (and nothing
     changed) when the invite is used, expired or revoked, or the address is taken."""
+    at, version = agreed or (None, None)
     def work(conn):
         if not _claimed(conn.execute(
                 "UPDATE auth_invites SET used_at = ? WHERE code_hash = ? AND used_at IS NULL "
@@ -368,8 +380,8 @@ def create_account_with_invite(conn, email, email_key, password_hash, handle, in
         stamp = now()
         account_id = conn.execute(
             "INSERT INTO auth_accounts (email, email_key, password_hash, passkey_handle, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (email, email_key, password_hash, handle, stamp, stamp)).lastrowid
+            "created_at, updated_at, agreed_at, agreed_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (email, email_key, password_hash, handle, stamp, stamp, at, version)).lastrowid
         conn.execute("UPDATE auth_invites SET used_by = ? WHERE code_hash = ?",
                      (account_id, invite_hash))
         return account_id
@@ -469,12 +481,16 @@ def consume_pending_login(conn, token_hash):
         (token_hash, now())))
 
 
-def insert_pending_signup(conn, token_hash, email, email_key, password_hash, invite_hash, seconds):
+def insert_pending_signup(conn, token_hash, email, email_key, password_hash, invite_hash, seconds,
+                          agreed_version=None):
+    """A pending sign-up. `agreed_version` is the privacy text agreed to, stamped with
+    now: the moment of agreement is this insert, which nothing precedes."""
     conn.execute("DELETE FROM auth_pending_signups WHERE expires_at <= ?", (now(),))
     return conn.execute(
         "INSERT INTO auth_pending_signups (token_hash, email, email_key, password_hash, "
-        "invite_hash, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (token_hash, email, email_key, password_hash, invite_hash, later(seconds))).lastrowid
+        "invite_hash, expires_at, agreed_at, agreed_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (token_hash, email, email_key, password_hash, invite_hash, later(seconds),
+         now() if agreed_version else None, agreed_version)).lastrowid
 
 
 def get_pending_signup(conn, token_hash):

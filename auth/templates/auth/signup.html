@@ -1,12 +1,71 @@
 {% extends "auth/base.html" %}{% import "auth/_parts.html" as p %}
 {% block title %}Sign up{% endblock %}
+{#- Four slides of one form (onboarding-AD1.md §3.1): Premium, email, password, privacy. With
+    script on, signup.js shows one at a time; without it every field is on the page and the
+    Premium question is a checkbox. Nothing is sent until Agree, the last slide's submit. -#}
+{% block head %}<script src="{{ url_for('auth.static', filename='signup.js') }}" defer></script>{% endblock %}
 {% block content %}
 {{ p.problem(problem) }}
-<form method="post" action="/signup">
+<form method="post" action="/signup" id="signup-form" data-start="{{ slide }}">
 {% if invite %}<input type="hidden" name="invite" value="{{ invite }}">{% endif %}
-{{ p.field("Email", "email", "email", type="email", autocomplete="username", value=email) }}
-{{ p.field("Password", "password", "password", type="password", autocomplete="new-password", minlength=12) }}
-{{ p.field("Password again", "again", "again", type="password", autocomplete="new-password") }}
-<button class="btn btn-primary w-100">Sign up</button>
+
+<section data-slide="premium" class="mb-3">
+  <h2 class="h5">Do you have Spotify Premium?</h2>
+  <p class="text-body-secondary">Do you or your family pay for Spotify?</p>
+  <div class="form-check" data-no-script>
+    <input class="form-check-input" type="checkbox" name="premium" value="yes" id="premium" required>
+    <label class="form-check-label" for="premium">Yes, I or my family pay for Spotify</label>
+  </div>
+  <div class="d-flex gap-2" data-script-only hidden>
+    <button type="button" class="btn btn-primary flex-fill" data-premium="yes">Yes</button>
+    <button type="button" class="btn btn-outline-secondary flex-fill" data-premium="no">No</button>
+  </div>
+</section>
+
+<section data-slide="no_premium" class="mb-3" hidden>
+  <h2 class="h5">Symr needs Premium</h2>
+  <p>Symr reads your library through a Spotify developer app, and Spotify only runs one for an account with Premium. Nothing has been saved.</p>
+  <button type="button" class="btn btn-outline-secondary" data-go="premium"><i class="bi bi-arrow-left me-1"></i>Back</button>
+</section>
+
+<section data-slide="email" class="mb-3">
+  <h2 class="h5">Your email</h2>
+  {{ p.field("Email", "email", "email", type="email", autocomplete="username", value=email) }}
+  <div class="d-flex gap-2" data-script-only hidden>
+    <button type="button" class="btn btn-outline-secondary" data-go="premium"><i class="bi bi-arrow-left me-1"></i>Back</button>
+    <button type="button" class="btn btn-primary flex-fill" data-next="password">Continue</button>
+  </div>
+</section>
+
+<section data-slide="password" class="mb-3">
+  <h2 class="h5">A password</h2>
+  {{ p.field("Password", "password", "password", type="password", autocomplete="new-password", minlength=12) }}
+  {{ p.field("Password again", "again", "again", type="password", autocomplete="new-password") }}
+  <div class="d-flex gap-2" data-script-only hidden>
+    <button type="button" class="btn btn-outline-secondary" data-go="email"><i class="bi bi-arrow-left me-1"></i>Back</button>
+    <button type="button" class="btn btn-primary flex-fill" data-next="privacy">Continue</button>
+  </div>
+</section>
+
+<section data-slide="privacy" class="mb-3">
+  <h2 class="h5">What Symr does with your data</h2>
+  <ul class="list-unstyled d-grid gap-2 mb-3">
+    <li><i class="bi bi-person-check me-2"></i>Your data is used only to show you your own listening on this site. It is never sold, and never shared except as below.
+      <details class="mt-1"><summary>More</summary>
+        <p class="small mb-0">Symr is a personal library manager. The only people who see what you listened to are you, and the person who runs the server when something breaks.</p></details></li>
+    <li><i class="bi bi-lock me-2"></i>Only your account sees your plays.</li>
+    <li><i class="bi bi-file-earmark-zip me-2"></i>An export you upload is stored whole, including the IP addresses and country it carries.
+      <details class="mt-1"><summary>More</summary>
+        <p class="small mb-0">Spotify's export carries an IP address and a country for each play. Symr keeps only rough location: it never works out where you are beyond the country Spotify recorded, and uses it for nothing but your stats. The uploaded files are kept so an import can be run again.</p></details></li>
+    <li><i class="bi bi-broadcast me-2"></i>The scrobbler records each track you play, when, and what you played it from.</li>
+    <li><i class="bi bi-collection me-2"></i>Track, album and artist details go into a catalog every account shares, never who played them.</li>
+    <li><i class="bi bi-diagram-3 me-2"></i>Any correction you make to how songs are grouped or artists are merged improves everyone's catalog.</li>
+  </ul>
+  <p class="small text-body-secondary">Version {{ privacy_version }}. Read the <a href="/privacy">privacy policy</a> and the <a href="/terms">terms</a>.</p>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-outline-secondary" data-go="password" data-script-only hidden><i class="bi bi-arrow-left me-1"></i>Back</button>
+    <button type="submit" name="agree" value="1" class="btn btn-primary flex-fill">Agree and sign up</button>
+  </div>
+</section>
 </form>
 {% endblock %}

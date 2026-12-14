@@ -15,13 +15,13 @@ def test_the_auth_tables_version_on_their_own(tmp_path):
     with closing(sqlite3.connect(path)) as c:
         c.execute("PRAGMA user_version = 7")
         c.execute("CREATE TABLE things (id INTEGER PRIMARY KEY)")
-    # Three migrations: AB2 appended the admin flag (accounts-AB2.md §7), AF2 suspension
-    # and the admin log (admin-portal-AF2.md §6, §8).
-    assert store.migrate(path) == [1, 2, 3]
+    # Four migrations: AB2 appended the admin flag (accounts-AB2.md §7), AF2 suspension
+    # and the admin log (admin-portal-AF2.md §6, §8), AD1 the privacy agreement.
+    assert store.migrate(path) == [1, 2, 3, 4]
     assert store.migrate(path) == []
     with closing(sqlite3.connect(path)) as c:
         assert c.execute("PRAGMA user_version").fetchone()[0] == 7
-        assert c.execute("SELECT name, version FROM auth_schema").fetchall() == [("core", 3)]
+        assert c.execute("SELECT name, version FROM auth_schema").fetchall() == [("core", 4)]
 
 
 def test_a_newer_schema_is_refused(tmp_path):

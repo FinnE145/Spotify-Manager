@@ -1,4 +1,5 @@
 """Sign-up in its three modes: the only place an account is created."""
+import re
 
 from auth import accounts, keys, store
 from auth_helpers import EMAIL, PASSWORD, PROD_ORIGIN, code_in, conn, sign_up
@@ -11,16 +12,16 @@ def _accounts(app):
 
 
 def test_sign_up_creates_the_account_and_signs_that_browser_in(prod_app, prod_client, mailbox):
-    # source: login-O "The account and sign-up" -- email + password twice, an emailed code, then the account exists and that browser is signed in
+    # source: onboarding-AD1 §3.3 -- email + password twice, an emailed code, then the account exists, that browser is signed in and the first page is /setup
     done = sign_up(prod_client, mailbox)
-    assert done.status_code == 303 and done.headers["location"] == "/account"
+    assert done.status_code == 303 and done.headers["location"] == "/setup"
     assert _accounts(prod_app) == [EMAIL]
     assert prod_client.get("/account").status_code == 200
 
 
 def test_nothing_is_created_until_the_code_is_entered(prod_app, prod_client, mailbox):
     # source: login-O "The account and sign-up" -- until the code is entered nothing is created except a pending sign-up
-    prod_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+    prod_client.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     assert _accounts(prod_app) == []
     wrong = prod_client.post("/signup/confirm", data={"code": "000000"})
     assert wrong.status_code == 400 and "Wrong or expired code." in wrong.text
@@ -29,7 +30,7 @@ def test_nothing_is_created_until_the_code_is_entered(prod_app, prod_client, mai
 
 def test_a_pending_sign_up_expires_with_its_code(prod_app, prod_client, mailbox, clock):
     # source: login-O "The account and sign-up" -- a pending sign-up expires with its code, 10 minutes
-    prod_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+    prod_client.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD, "again": PASSWORD})
     code = code_in(mailbox.last_body())
     clock.advance(601)
     assert prod_client.post("/signup/confirm", data={"code": code}).status_code == 400
@@ -43,7 +44,7 @@ def test_the_sign_up_problems(prod_client):
              ({"email": EMAIL, "password": "x" * 1025, "again": "x" * 1025}, "at most 1,024"),
              ({"email": EMAIL, "password": PASSWORD, "again": PASSWORD + "!"}, "don&#39;t match")]
     for data, problem in cases:
-        response = prod_client.post("/signup", data=data)
+        response = prod_client.post("/signup", data={"premium": "yes", "agree": "1", **data})
         assert response.status_code == 400 and problem in response.text, problem
 
 
@@ -53,7 +54,7 @@ def test_owner_mode_closes_sign_up_once_an_account_exists(prod_app, prod_client,
     assert prod_client.get("/signup").status_code == 404
     stranger = client_for(prod_app, PROD_ORIGIN)
     assert stranger.get("/signup").status_code == 401
-    assert stranger.post("/signup", data={"email": "b@example.test", "password": PASSWORD,
+    assert stranger.post("/signup", data={"premium": "yes", "agree": "1", "email": "b@example.test", "password": PASSWORD,
                                           "again": PASSWORD}).status_code == 401
     assert "Sign up" not in stranger.get("/login").text
 
@@ -61,7 +62,7 @@ def test_owner_mode_closes_sign_up_once_an_account_exists(prod_app, prod_client,
 def test_a_stale_pending_sign_up_creates_nothing_once_the_owner_exists(prod_app, mailbox):
     # source: login-O "Tests" -- a sign-up completed after the account exists (a stale pending sign-up with a valid code) creates nothing
     late, first = client_for(prod_app, PROD_ORIGIN), client_for(prod_app, PROD_ORIGIN)
-    late.post("/signup", data={"email": "late@example.test", "password": PASSWORD,
+    late.post("/signup", data={"premium": "yes", "agree": "1", "email": "late@example.test", "password": PASSWORD,
                                "again": PASSWORD})
     late_code = code_in(mailbox.last_body("late@example.test"))
     sign_up(first, mailbox)
@@ -114,7 +115,7 @@ def test_invite_mode_needs_a_valid_invite(tmp_path, mailbox):
     stranger = client_for(app, PROD_ORIGIN)
     assert stranger.get("/signup").status_code == 400
     assert stranger.get("/signup?invite=made-up").status_code == 400
-    refused = stranger.post("/signup", data={"email": EMAIL, "password": PASSWORD,
+    refused = stranger.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL, "password": PASSWORD,
                                              "again": PASSWORD, "invite": "made-up"})
     assert refused.status_code == 400 and mailbox.sent == []
     assert "Sign up" not in stranger.get("/login").text
@@ -138,7 +139,7 @@ def test_an_invite_is_spent_only_with_the_account(tmp_path, mailbox):
     invite = _invite_link(app)
     one, two = client_for(app, PROD_ORIGIN), client_for(app, PROD_ORIGIN)
     for client, email in ((one, "one@example.test"), (two, "two@example.test")):
-        client.post("/signup", data={"email": email, "password": PASSWORD, "again": PASSWORD,
+        client.post("/signup", data={"premium": "yes", "agree": "1", "email": email, "password": PASSWORD, "again": PASSWORD,
                                      "invite": invite})
     codes = {e: code_in(mailbox.last_body(e)) for e in ("one@example.test", "two@example.test")}
     assert one.post("/signup/confirm", data={"code": codes["one@example.test"]}).status_code == 303
@@ -185,9 +186,10 @@ def test_a_taken_address_reads_like_a_new_one_and_its_owner_hears(tmp_path, mail
     app = make_app(prod_settings(tmp_path, "open"), mailbox)
     sign_up(client_for(app, PROD_ORIGIN), mailbox)
     taken, fresh = client_for(app, PROD_ORIGIN), client_for(app, PROD_ORIGIN)
-    data = {"password": "another long password", "again": "another long password"}
-    a = taken.post("/signup", data={"email": EMAIL.upper(), **data})
-    b = fresh.post("/signup", data={"email": "new@example.test", **data})
+    data = {"password": "another long password", "again": "another long password",
+            "premium": "yes", "agree": "1"}
+    a = taken.post("/signup", data={"premium": "yes", "agree": "1", "email": EMAIL.upper(), **data})
+    b = fresh.post("/signup", data={"premium": "yes", "agree": "1", "email": "new@example.test", **data})
     assert a.status_code == b.status_code == 200
     assert a.text == b.text
     assert ("Set-Cookie" in a.headers) and ("Set-Cookie" in b.headers)
@@ -204,7 +206,7 @@ def test_two_racing_owner_sign_ups_create_one_account(prod_app, mailbox, monkeyp
     from auth import flows, gate, signup
     one, two = client_for(prod_app, PROD_ORIGIN), client_for(prod_app, PROD_ORIGIN)
     for client, email in ((one, EMAIL), (two, "two@example.test")):
-        client.post("/signup", data={"email": email, "password": PASSWORD, "again": PASSWORD})
+        client.post("/signup", data={"premium": "yes", "agree": "1", "email": email, "password": PASSWORD, "again": PASSWORD})
     late_code = code_in(mailbox.last_body("two@example.test"))
     assert one.post("/signup/confirm", data={"code": code_in(mailbox.last_body())}).status_code == 303
     # Both passed the "is sign-up open" check before either created the account.
@@ -214,3 +216,78 @@ def test_two_racing_owner_sign_ups_create_one_account(prod_app, mailbox, monkeyp
     out = signup.signup_confirm(prod_app.extensions["auth"], req)
     assert out.status == 404
     assert _accounts(prod_app) == [EMAIL]
+
+
+# -- Onboarding's sign-up (docs/specs/onboarding-AD1.md §3) -------------------------------------
+
+
+def _pending(app):
+    with conn(app) as c:
+        return c.execute("SELECT COUNT(*) FROM auth_pending_signups").fetchone()[0]
+
+
+def _form(**changes):
+    data = {"email": EMAIL, "password": PASSWORD, "again": PASSWORD, "premium": "yes", "agree": "1"}
+    data.update(changes)
+    return {k: v for k, v in data.items() if v is not None}
+
+
+def test_a_post_without_the_agreement_stores_and_sends_nothing(prod_app, prod_client, mailbox):
+    # source: onboarding-AD1 §3.1 -- "nothing a person types is stored before they have agreed"
+    # (a post with every field valid but no agreement: the old form had none to withhold)
+    response = prod_client.post("/signup", data=_form(agree=None))
+    assert response.status_code == 400
+    assert 'data-start="privacy"' in response.text
+    assert "Agree to the privacy points to sign up." in response.text
+    assert _pending(prod_app) == 0
+    assert mailbox.sent == []
+
+
+def test_a_post_without_premium_stores_and_sends_nothing(prod_app, prod_client, mailbox):
+    # source: onboarding-AD1 §3.2 -- "A sign-up POST without Premium is refused"; nothing stored
+    for value in (None, "no", "1"):
+        response = prod_client.post("/signup", data=_form(premium=value))
+        assert response.status_code == 400
+        assert 'data-start="premium"' in response.text
+    assert _pending(prod_app) == 0
+    assert mailbox.sent == []
+
+
+def test_the_agreement_ends_up_on_the_account_with_the_text_version(prod_app, prod_client, mailbox):
+    # source: onboarding-AD1 §3.1 -- "The agreement is stored on the account ... the time and a version string"
+    from auth import settings
+    prod_client.post("/signup", data=_form())
+    prod_client.post("/signup/confirm", data={"code": code_in(mailbox.last_body())})
+    with conn(prod_app) as c:
+        row = c.execute("SELECT agreed_at, agreed_version FROM auth_accounts").fetchone()
+    assert row["agreed_version"] == settings.PRIVACY_VERSION == "2026-12-14"
+    assert row["agreed_at"].startswith("20") and row["agreed_at"].endswith("Z")
+
+
+def test_a_server_problem_shows_on_the_slide_that_owns_the_field(prod_app, prod_client):
+    # source: onboarding-AD1 §3.1 -- "re-renders the form on the slide that owns the field, with the problem shown there"
+    bad_email = prod_client.post("/signup", data=_form(email="nope"))
+    assert 'data-start="email"' in bad_email.text and "valid email" in bad_email.text
+    weak = prod_client.post("/signup", data=_form(password="short", again="short"))
+    assert 'data-start="password"' in weak.text
+    mismatch = prod_client.post("/signup", data=_form(again=PASSWORD + "!"))
+    assert 'data-start="password"' in mismatch.text and "match" in mismatch.text
+
+
+def test_the_sign_up_page_is_four_slides_with_no_report_form_and_no_inline_script(prod_app, prod_client):
+    # source: onboarding-AD1 §3.1 -- "slides of the one existing sign-up form ... external file"; "Pages 1-5 carry no Report a problem form"
+    page = prod_client.get("/signup").text
+    for slide in ("premium", "email", "password", "privacy"):
+        assert f'data-slide="{slide}"' in page
+    assert "Report a problem" not in page
+    assert 'src="/auth/static/signup.js"' in page or "signup.js" in page
+    # the one inline script is the theme's, which the CSP admits by hash; nothing else
+    inline = [s for s in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", page)]
+    assert len(inline) == 1
+
+
+def test_the_sign_in_a_sign_up_starts_counts_as_fresh(prod_app, prod_client, mailbox):
+    # source: onboarding-AD1 §3.3 -- "The sign-in it starts counts as fresh", so page 13 needs no second check
+    sign_up(prod_client, mailbox)
+    with conn(prod_app) as c:
+        assert c.execute("SELECT last_fresh_at FROM auth_sign_ins").fetchone()[0] is not None

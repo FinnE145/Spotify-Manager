@@ -259,7 +259,7 @@ def test_the_smtp2go_key_is_kept_out_of_the_settings_repr(tmp_path):
 def test_dev_origin_is_plain_http_and_its_cookie_is_not_secure(dev_client):
     # source: CLAUDE.md Auth and public pages -- "on HTTPS Secure with a __Host- name"; dev serves plain HTTP
     assert DEV_ORIGIN.startswith("http://")
-    response = dev_client.post("/signup", data={"email": "a@example.test",
+    response = dev_client.post("/signup", data={"premium": "yes", "agree": "1", "email": "a@example.test",
                                                 "password": "x" * 12, "again": "x" * 12})
     cookie = response.headers["Set-Cookie"]
     assert cookie.startswith("symr_signup=") and "Secure" not in cookie

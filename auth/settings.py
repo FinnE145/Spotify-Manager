@@ -45,6 +45,10 @@ def _theme_script_hash():
 #: CSP hashes of the inline scripts the auth pages carry (gate's PAGE_HEADERS).
 #: Never `'unsafe-inline'`.
 PAGE_SCRIPT_HASHES = (_theme_script_hash(),)
+#: The version of the privacy text a sign-up agrees to (docs/specs/onboarding-AD1.md §3.1,
+#: §12). Stored on the account beside the time; the legal pages (AH) can ask again when it
+#: changes. Bump it with any change to what the privacy slide says.
+PRIVACY_VERSION = "2026-12-14"
 #: Security emails say when, in this time zone (UTC when the box has no tz data).
 TIME_ZONE = "America/Toronto"
 #: Bound into the TOTP secret's encryption. Changing it makes every stored

@@ -62,7 +62,8 @@ def link_token(text):
 
 def sign_up(client, mailbox, email=EMAIL, password=PASSWORD, invite=None):
     """The real two-step sign-up; returns the confirm response."""
-    data = {"email": email, "password": password, "again": password}
+    data = {"email": email, "password": password, "again": password,
+            "premium": "yes", "agree": "1"}
     if invite:
         data["invite"] = invite
     first = client.post("/signup", data=data)
