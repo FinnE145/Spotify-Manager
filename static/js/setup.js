@@ -60,7 +60,9 @@
         () => `${wait.dataset.waitUrl}?baseline=${encodeURIComponent(wait.dataset.waitBaseline)}`,
         (data) => {
           const w = data.wait;
-          if (!w || w.state !== first && !(first === "starting" && w.state === "running")) {
+          // Standing in for pages 20 to 22, the page is done as soon as the list is in.
+          const listIn = "waitList" in wait.dataset && w && w.listed;
+          if (!w || listIn || w.state !== first && !(first === "starting" && w.state === "running")) {
             window.location.reload();
             return false;
           }

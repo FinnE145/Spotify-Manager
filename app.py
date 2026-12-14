@@ -1308,7 +1308,10 @@ def create_app():
         setup.tick(conn)
         conn.commit()
         step = setup.current_step(conn)
-        return render_template(f"setup/{step}.html", **setup.page_data(conn, step))
+        data = setup.page_data(conn, step)
+        # Pages 20 to 22 before the pull has listed the playlists: the wait page stands in.
+        template = "setup/wait.html" if data.get("list_wait") else f"setup/{step}.html"
+        return render_template(template, fresh=flask_layer.principal().fresh, **data)
 
     @app.route("/setup/<step>", endpoint="setup_step")
     def setup_step_get(step):
@@ -1367,7 +1370,7 @@ def create_app():
         conn.commit()
         step = setup.current_step(conn)
         data = {"done": False, "step": step, "history": setup.history_state(conn)}
-        if step == "wait":
+        if step == "wait" or step in setup.LIST_STEPS:
             data["wait"] = setup.wait_state(conn, request.args.get("baseline", type=float))
         return jsonify(data)
 
@@ -1429,7 +1432,7 @@ def create_app():
         return redirect(url_for("settings"))
 
     def _fresh_or_redirect():
-        """None when a second factor was entered in the last ten minutes on this
+        """None when a second factor was entered in the last fifteen minutes on this
         sign-in (CLAUDE.md: changing a credential needs one), else the redirect
         that asks for one and brings the browser back here. The form is not kept:
         a secret is never held across a redirect."""

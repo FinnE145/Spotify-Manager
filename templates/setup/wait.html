@@ -1,10 +1,10 @@
 {% extends "setup/base.html" %}
 {% from "setup/_macros.html" import form, nav, yes_no, illustration, copy_field %}
 {% set report_open = wait.state == 'failed' %}
-{% block heading %}Reading your library{% endblock %}
+{% block heading %}{{ 'Reading your playlists' if list_wait else 'Reading your library' }}{% endblock %}
 {% block body %}
 {% from "_macros.html" import datetime_span, datetime_exact_span %}
-<div data-wait data-wait-url="{{ url_for('setup_status') }}" data-wait-baseline="{{ wait.baseline }}" data-wait-state="{{ wait.state }}">
+<div data-wait data-wait-url="{{ url_for('setup_status') }}" data-wait-baseline="{{ wait.baseline }}" data-wait-state="{{ wait.state }}"{% if list_wait %} data-wait-list{% endif %}>
   <div data-wait-working {% if wait.state in ('ready', 'rate_limited', 'failed') %}hidden{% endif %}>
     <div class="progress mb-2" role="progressbar" aria-label="Progress"><div class="progress-bar" data-wait-bar></div></div>
     <p class="small mb-3" data-wait-label>{{ 'Importing your export' if wait.job == 'history_import' else 'Pulling your playlists' }}</p>

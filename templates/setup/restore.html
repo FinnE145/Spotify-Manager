@@ -3,8 +3,10 @@
 {% block heading %}Restore your deleted playlists{% endblock %}
 {% block body %}
 <p>Spotify keeps a deleted playlist for 90 days and can restore it. Symr cannot see a deleted playlist any other way.</p>
-<p>Restore the ones you want counted at <a href="https://www.spotify.com/account/recover-playlist/" target="_blank" rel="noopener">spotify.com/account/recover-playlist</a> before you connect, so their history is part of your library.</p>
+<p>Restore the ones you want counted at <a href="https://www.spotify.com/account/recover-playlist/" target="_blank" rel="noopener">spotify.com/account/recover-playlist</a>. If you do, Symr reads your playlists again once the first pull is done, so their history is part of your library.</p>
 <p>From now on you can keep a tidy library by putting old playlists in a folder instead of deleting them.</p>
-{% call form(step) %}{% endcall %}
+{% call form(step) %}
+<button type="submit" name="action" value="restored" class="btn btn-outline-primary"><i class="bi bi-arrow-counterclockwise me-1"></i>I restored some</button>
+{% endcall %}
 {{ nav(step, can_back) }}
 {% endblock %}

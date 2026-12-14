@@ -21,7 +21,16 @@
           <button type="button" class="btn btn-outline-secondary" id="copy-redirect-uri"><i class="bi bi-clipboard"></i> Copy</button>
         </div>
       </div>
+      {% if not fresh %}
+      {#- The check comes before the form, so a secret is never typed twice (CLAUDE.md). #}
+      <div class="alert alert-info d-flex align-items-center gap-2" role="status">
+        <i class="bi bi-shield-lock"></i>
+        <span class="flex-fill">Confirm it's you to change the app.</span>
+        <a class="btn btn-primary btn-sm" href="/account/fresh?next={{ url_for('settings')|urlencode }}">Confirm</a>
+      </div>
+      {% endif %}
       <form method="post" action="{{ url_for('settings_spotify_app') }}" autocomplete="off">
+        <fieldset {% if not fresh %}disabled{% endif %}>
         <div class="mb-3">
           <label class="form-label" for="client-id">Client ID</label>
           <input id="client-id" name="client_id" class="form-control" type="text" maxlength="64"
@@ -37,6 +46,7 @@
         <div class="button-row">
           <button type="submit" class="btn btn-primary">{{ 'Replace' if app_status.secret_set else 'Save' }}</button>
         </div>
+        </fieldset>
       </form>
       {% if app_status.client_id or app_status.secret_set %}
       <form method="post" action="{{ url_for('settings_spotify_app_remove') }}" class="mt-2">

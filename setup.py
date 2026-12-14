@@ -36,15 +36,22 @@ from spotify_client import get_spotify_client
 #: Page 6's figure, until Verify's dev round measures the real flow (§2.1).
 ESTIMATE_MINUTES = 15
 
+#: In the order an account meets them. Reordered at AD1's verify (owner's call): the quiz and
+#: page 11 come after the connection, so they and pages 15 to 18 fill the first pull's time;
+#: the playlist pages (20 to 22) open as soon as the pull has listed the playlists, and the
+#: wait comes last, skipped when there is nothing left to wait for.
 STEPS = (
-    "how_long", "have_export", "upload", "request_new", "request_export", "likes", "tired",
-    "no_generations", "restore", "app_1", "app_2", "app_3", "app_credentials", "connect",
-    "others", "advanced", "scrobbler", "loader", "wait", "generations", "catch_all",
-    "to_listen", "done",
+    "how_long", "have_export", "upload", "request_new", "request_export", "app_1", "app_2",
+    "app_3", "app_credentials", "connect", "likes", "tired", "no_generations", "restore",
+    "others", "advanced", "scrobbler", "loader", "generations", "catch_all", "to_listen",
+    "wait", "done",
 )
 
 #: Pages with no Back (§4.3): the first, the one after the connection, the wait and the end.
-NO_BACK = frozenset({"how_long", "others", "wait", "done"})
+NO_BACK = frozenset({"how_long", "likes", "wait", "done"})
+
+#: The pages that ask about the playlists themselves: they need the list, not the contents.
+LIST_STEPS = ("generations", "catch_all", "to_listen")
 
 STEP_KEY = "setup_step"
 DONE_KEY = "setup_done"
@@ -56,6 +63,12 @@ RECORDED_KEY = "setup_pull_recorded_at"
 FAILURE_KEY = "setup_pull_error"
 IMPORT_RECORDED_KEY = "setup_import_recorded_at"
 DRAFT_KEY = "setup_generation_draft"
+#: Page 20's answer, kept until the pull completes: a generation's place comes from its
+#: playlist's earliest added date, which only the contents give.
+CHOICE_KEY = "setup_generation_choice"
+#: Page 11's "I restored some": one refresh once the first pull is done, so the restored
+#: playlists are read (the first pull listed the library before they came back).
+REPULL_KEY = "setup_repull"
 MAX_STARTS = 2
 
 CATCH_ALL_KEY = "catch_all_playlist_id"
@@ -98,6 +111,7 @@ PROBLEMS = {
     "loader_create": "Spotify did not create the playlist.",
     "need_loader": "Set the round-trip playlist first.",
     "pull_not_done": "The first pull has not finished yet.",
+    "not_listed": "Your playlists are still being read.",
     "pattern": f"The pattern must be 1 to {generations.MAX_PATTERN_LENGTH} characters.",
     "unknown_playlist": "That playlist is not in your library.",
 }
@@ -210,7 +224,7 @@ def path(conn):
     have = answer(conn, "have_export")
     pages = ["how_long", "have_export"]
     pages += ["upload", "request_new"] if have == "yes" else ["request_export"]
-    pages.append("likes")
+    pages += ["app_1", "app_2", "app_3", "app_credentials", "connect", "likes"]
     likes = answer(conn, "likes")
     if likes is not None:
         if only_just_play(likes):
@@ -223,18 +237,17 @@ def path(conn):
                     pages.append("restore")
                 elif not generations_wanted(tired):
                     pages.append("no_generations")
-    pages += ["app_1", "app_2", "app_3", "app_credentials", "connect", "others", "advanced",
-              "scrobbler", "loader", "wait"]
+    pages += ["others", "advanced", "scrobbler", "loader"]
     if generations.enabled(conn):
         pages.append("generations")
-    pages += ["catch_all", "to_listen", "done"]
+    pages += ["catch_all", "to_listen", "wait", "done"]
     return pages
 
 
 def next_step(conn, step):
     if step == "request_export":
         # Reached by "Remind me how" after an upload: it comes back (§5.4).
-        return "request_new" if answer(conn, "have_export") == "yes" else "likes"
+        return "request_new" if answer(conn, "have_export") == "yes" else "app_1"
     pages = path(conn)
     if step in pages:
         return pages[min(pages.index(step) + 1, len(pages) - 1)]
@@ -300,12 +313,20 @@ def tick(conn):
     "start after the import", "retry once" and "start again after a rate limit": nothing is
     chained onto a job's end. Returns whether a pull was started. Caller commits."""
     _note_outcomes(conn)
-    if not past_connect(conn) or has_pull(conn) or jobs.active() is not None:
+    if not past_connect(conn) or jobs.active() is not None:
         return False
     if backoff_until(conn) is not None:
         return False
     if not spotify_client.app_status(conn)["connected"]:
         return False
+    if has_pull(conn):
+        # Page 11's repull, once the first pull is done: a refresh, which reads only the
+        # playlists that changed or are new. It is asked for once, so a refresh that fails
+        # is not retried here (the account's automatic refresh catches it later).
+        if db.get_meta(conn, REPULL_KEY) != "1" or not snapshot.start_refresh():
+            return False
+        conn.execute("DELETE FROM meta WHERE key = ?", (REPULL_KEY,))
+        return True
     starts = int(db.get_meta(conn, STARTS_KEY) or 0)
     # The last start ended in a rate limit (a back-off set after it began): that is not a
     # failure and does not spend the retry.
@@ -350,7 +371,8 @@ def _import_fraction(conn):
 
 
 def _pull_fraction(conn):
-    if has_pull(conn):
+    # A running pull is measured even after a first one completed: page 11's repull.
+    if has_pull(conn) and jobs.active() != "snapshot":
         return 1.0
     status = snapshot.get_status()
     phase = status.get("phase")
@@ -384,12 +406,15 @@ def wait_state(conn, baseline=None):
         baseline = fraction
     until = backoff_until(conn)
     starts = int(db.get_meta(conn, STARTS_KEY) or 0)
+    repull = db.get_meta(conn, REPULL_KEY) == "1"
     if jobs.active() is not None:
         state = "running"
-    elif has_pull(conn):
+    elif has_pull(conn) and not repull:
         state = "ready"
     elif until is not None:
         state = "rate_limited"
+    elif has_pull(conn):
+        state = "starting"  # the repull, which the next tick starts
     elif starts >= MAX_STARTS:
         state = "failed"
     else:
@@ -403,7 +428,19 @@ def wait_state(conn, baseline=None):
         "shown": relative_progress(fraction, baseline),
         "until": until.strftime("%Y-%m-%dT%H:%M:%SZ") if until else None,
         "reason": db.get_meta(conn, FAILURE_KEY),
+        "listed": listed(conn),
     }
+
+
+def listed(conn):
+    """Whether the playlist list is in, which is all pages 20 to 22 need: a completed pull,
+    or one past its listing. The pull commits every playlist's row before it reads any
+    contents, and a listing it refuses writes nothing."""
+    if has_pull(conn):
+        return True
+    return conn.execute(
+        "SELECT 1 FROM snapshot WHERE playlist_id != ? LIMIT 1", (snapshot.LIKED_PLAYLIST_ID,)
+    ).fetchone() is not None
 
 
 # -- pages' read paths ----------------------------------------------------------------------
@@ -458,6 +495,11 @@ def history_state(conn):
 def page_data(conn, step):
     """The template's kwargs for `step`."""
     data = {"step": step, "can_back": step not in NO_BACK, "estimate_minutes": ESTIMATE_MINUTES}
+    if step in LIST_STEPS and not listed(conn):
+        # The pull has not listed the playlists yet: the wait page stands in, and reloads
+        # into this page once they are in.
+        data.update(list_wait=True, wait=wait_state(conn))
+        return data
     if step == "have_export":
         data["have_export"] = answer(conn, "have_export")
     elif step == "upload":
@@ -484,28 +526,79 @@ def page_data(conn, step):
     elif step == "wait":
         data["wait"] = wait_state(conn)
     elif step == "generations":
-        draft = generation_draft(conn) or {}
+        # A draft while the page is being edited; else the answer it was continued with.
+        draft = generation_draft(conn) or _generation_choice(conn) or {}
         pattern = draft.get("pattern") or generations.current_pattern(conn)
         ticked = set(draft["ticked"]) if "ticked" in draft else None
+        if ticked is None:
+            # An account reopened with `setup_reopen` already has generations: those are
+            # its answer until it edits it. Ticking only what the pattern fits would have
+            # Continue remove every generation named otherwise (found at AD1's verify).
+            ticked = {r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")} or None
         data.update(presets=PRESETS, pattern=pattern,
                     custom=pattern not in {p for p, _ in PRESETS},
                     rows=generation_rows(conn, pattern, ticked))
     elif step in ("catch_all", "to_listen"):
         key = CATCH_ALL_KEY if step == "catch_all" else TO_LISTEN_KEY
-        data["playlists"] = [dict(r) for r in conn.execute(
-            "SELECT playlist_id, name FROM snapshot ORDER BY (playlist_id = ?) DESC, name COLLATE NOCASE",
-            (snapshot.LIKED_PLAYLIST_ID,),
-        )]
+        data["playlists"] = _pickable(conn)
         data["chosen"] = db.get_meta(conn, key)
     return data
+
+
+def _pickable(conn):
+    """Pages 21 and 22's list: Liked Songs first, always (the pull lists it only near its
+    end), then the account's playlists by name."""
+    rows = [dict(r) for r in conn.execute(
+        "SELECT playlist_id, name FROM snapshot WHERE playlist_id != ? ORDER BY name COLLATE NOCASE",
+        (snapshot.LIKED_PLAYLIST_ID,),
+    )]
+    return [{"playlist_id": snapshot.LIKED_PLAYLIST_ID, "name": "Liked Songs"}] + rows
+
+
+def _generation_choice(conn):
+    raw = db.get_meta(conn, CHOICE_KEY)
+    try:
+        choice = json.loads(raw) if raw else None
+    except ValueError:
+        choice = None
+    return choice if isinstance(choice, dict) and isinstance(choice.get("ticked"), list) else None
+
+
+def apply_generations(conn):
+    """Makes page 20's ticked playlists the account's generations, now that the pull has
+    read their contents (`add_generation` places each by its earliest added date). Returns
+    whether anything was applied. Caller commits."""
+    choice = _generation_choice(conn)
+    conn.execute("DELETE FROM meta WHERE key = ?", (CHOICE_KEY,))
+    if choice is None or not generations.enabled(conn):
+        return False
+    ticked = [p for p in choice["ticked"] if isinstance(p, str)]
+    have = {r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")}
+    for playlist_id in have - set(ticked):
+        generations.remove_generation(conn, playlist_id)
+    for playlist_id in ticked:
+        try:
+            generations.add_generation(conn, playlist_id)
+        except ValueError:
+            pass  # gone from the library since page 20
+    return True
 
 
 # -- the pages' writes --------------------------------------------------------------------------
 
 
 def _go(conn, step):
-    set_step(conn, next_step(conn, step))
+    following = next_step(conn, step)
+    if following == "wait" and wait_state(conn)["state"] == "ready":
+        return _leave_wait(conn)  # nothing left to wait for
+    set_step(conn, following)
     return Outcome()
+
+
+def _leave_wait(conn):
+    applied = apply_generations(conn)
+    set_step(conn, next_step(conn, "wait"))
+    return Outcome(recompute=applied)
 
 
 def _choice(form):
@@ -646,13 +739,17 @@ def _loader(conn, form, fresh):
 
 
 def _wait(conn, form, fresh):
-    if form.get("action") == "retry":
-        retry_pull(conn)
-        return Outcome()
-    state = wait_state(conn)["state"]
-    if state != "ready":
+    if wait_state(conn)["state"] != "ready":
         return Outcome(problem="pull_not_done")
-    return _go(conn, "wait")
+    return _leave_wait(conn)
+
+
+def _restore(conn, form, fresh):
+    if form.get("action") == "restored":
+        db.set_meta(conn, REPULL_KEY, "1")
+    else:
+        conn.execute("DELETE FROM meta WHERE key = ?", (REPULL_KEY,))
+    return _go(conn, "restore")
 
 
 def _generations(conn, form, fresh):
@@ -674,26 +771,26 @@ def _generations(conn, form, fresh):
     if action == "edit":
         db.set_meta(conn, DRAFT_KEY, json.dumps({"pattern": pattern, "ticked": ticked}))
         return Outcome()
-    have = {r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")}
-    for playlist_id in have - set(ticked):
-        generations.remove_generation(conn, playlist_id)
-    for playlist_id in ticked:
-        generations.add_generation(conn, playlist_id)
+    # The generations themselves are made when the pull completes (apply_generations).
+    db.set_meta(conn, CHOICE_KEY, json.dumps({"pattern": pattern, "ticked": ticked}))
     generations.set_settings(conn, suggest=True, pattern=pattern)
     conn.execute("DELETE FROM meta WHERE key = ?", (DRAFT_KEY,))
-    set_step(conn, next_step(conn, "generations"))
-    return Outcome(recompute=True)
+    return _go(conn, "generations")
 
 
 def _pick_playlist(step, question, key):
     def handler(conn, form, fresh):
-        choice = form.get("playlist", "")
+        # "I don't have one" is a button named like the radios, so a radio left ticked
+        # comes first in what the browser sends: the button has to win over it.
+        chosen = form.getlist("playlist")
+        choice = "none" if "none" in chosen else (chosen[0] if chosen else "")
+        if not choice:
+            return Outcome(problem="pick_one")
         if choice == "none":
             conn.execute("DELETE FROM meta WHERE key = ?", (key,))
             record_answer(conn, question, {"has": False})
         else:
-            known = {r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM snapshot")}
-            if choice not in known:
+            if choice not in {p["playlist_id"] for p in _pickable(conn)}:
                 return Outcome(problem="unknown_playlist")
             db.set_meta(conn, key, choice)
             record_answer(conn, question, {"has": True, "playlist_id": choice})
@@ -716,7 +813,7 @@ _HANDLERS = {
     "likes": _likes,
     "tired": _tired,
     "no_generations": _plain_continue("no_generations"),
-    "restore": _plain_continue("restore"),
+    "restore": _restore,
     "app_1": _plain_continue("app_1"),
     "app_2": _plain_continue("app_2"),
     "app_3": _plain_continue("app_3"),
@@ -740,6 +837,12 @@ def advance(conn, step, form, fresh=True):
     Caller commits (and recomputes, when the outcome asks)."""
     if step != current_step(conn):
         return None
+    if form.get("action") == "retry" and past_connect(conn):
+        # Retry is offered wherever the wait page shows, which pages 20 to 22 do too.
+        retry_pull(conn)
+        return Outcome()
+    if step in LIST_STEPS and form.get("action") != "back" and not listed(conn):
+        return Outcome(problem="not_listed")  # the wait page is standing in for this one
     if form.get("action") == "back":
         previous = back_step(conn, step)
         if previous is None:

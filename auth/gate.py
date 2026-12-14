@@ -19,7 +19,10 @@ from auth import keys, settings, store
 PENDING_LIFETIME = 600
 #: Last-use times are written at most this often (seconds).
 TOUCH_GAP = 60
-FRESH_SECONDS = 600
+#: A second factor counts as fresh for this long (CLAUDE.md, *Auth and public pages*). 15
+#: minutes, not flow's 10 (owner's call at AD1's verify): onboarding's pages between the
+#: sign-up's code and the Spotify app's secret take most people longer than 10.
+FRESH_SECONDS = 900
 
 # -- what answers without a principal (this repo edits these) -------------------
 
