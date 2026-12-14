@@ -68,6 +68,11 @@ written to match.
 - Pages 21 and 22: **I don't have one** wins over a playlist left ticked; Continue with nothing picked asks for an
   answer.
 - The privacy slide's first point lost a "More" that was not one of §12's points.
+- **Found in the production round:** a sign-up form sent back with a problem kept the Premium answer nowhere, so
+  the next Agree was refused for no Premium; it is kept now. A failed send comes back on the **password** slide,
+  not the privacy one: the passwords are never sent back, and Agree alone would submit a form whose hidden
+  password fields are empty, which the browser refuses without a word. Agree greys out and says "Sending the
+  code" while the server hashes the password and sends the email.
 - Page 20 starts from the account's own generations when it has any (a reopened account): it used to tick only
   what the pattern fit, so Continue removed every generation named otherwise.
 

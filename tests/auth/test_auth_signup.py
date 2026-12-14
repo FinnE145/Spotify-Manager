@@ -293,8 +293,18 @@ def test_the_sign_in_a_sign_up_starts_counts_as_fresh(prod_app, prod_client, mai
         assert c.execute("SELECT last_fresh_at FROM auth_sign_ins").fetchone()[0] is not None
 
 
-def test_a_failed_send_comes_back_on_the_privacy_slide(prod_app, prod_client, mailbox):
-    # source: onboarding-AD1 §3.1 -- "A server-side problem (... a failed send) re-renders the form on the slide that owns the field": the send is Agree's
+def test_a_failed_send_comes_back_on_the_password_slide_with_premium_kept(prod_app, prod_client, mailbox):
+    # source: onboarding-AD1 §3.1 -- "A server-side problem (... a failed send) re-renders the form"; departures (production round) -- on the password slide, since the passwords must be typed again
     mailbox.answer = {"data": {"succeeded": 0, "failed": 1, "error_code": "E_ApiResponseCodes"}}
     response = prod_client.post("/signup", data=_form())
-    assert response.status_code == 503 and 'data-start="privacy"' in response.text
+    assert response.status_code == 503 and 'data-start="password"' in response.text  # found in AD1's production round: the passwords come back empty, so Agree alone could not submit
+    assert 'id="premium" required checked' in response.text
+
+
+def test_a_problem_after_the_first_slide_keeps_the_premium_answer(prod_app, prod_client):
+    # source: onboarding-AD1 §3.1 -- the re-rendered form is the same form on a later slide; found in AD1's production round, where the next Agree was refused for no Premium
+    for changes in ({"email": "nope"}, {"password": "short", "again": "short"}, {"agree": None}):
+        response = prod_client.post("/signup", data=_form(**changes))
+        assert 'id="premium" required checked' in response.text, changes
+    refused = prod_client.post("/signup", data=_form(premium=None))
+    assert 'id="premium" required>' in refused.text
