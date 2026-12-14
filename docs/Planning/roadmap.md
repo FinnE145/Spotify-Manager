@@ -2097,9 +2097,14 @@ The original entry, added 2026-12-08, Finn's call:
   form). Verified and merged 2026-12-14 (local) on `feat/onboarding-AD`, which AD2 shares. **Took**, from commit
   times (UTC, 12-14): the spec at 05:38; implement to 06:47, ~1h10m against ~3h–5h estimated; verify 06:47 to
   07:07 and 16:12 to the merge at about 17:35 (the owner away between), ~1h45m against ~1h30m–2h30m. The owner's
-  hands-on was about 1h20m, the dev round and its changes. **The production round is still owed** after the
-  deploy (an invite, real mail, the agreement stored, `curl -sI` on `/signup`); a sign-up there that connects
-  starts a full pull. **Measured in the dev round** (the owner's own library, 157 playlists): the whole flow
+  hands-on was about 1h20m, the dev round and its changes. Deployed 2026-12-14 (local) with no migration
+  (auth migration 4 and the catalog's `problem_log` apply at startup). **The production round** passed with the
+  owner, stopping before Connect so it spent no Spotify requests: an invite from the portal, real mail, pages 6 to
+  13, a report shown on the Errors page, the CSP on `/signup` still admitting nothing inline. It found three
+  sign-up bugs, fixed and redeployed the same evening (the spec's verify list): the Premium answer lost when the
+  form came back with a problem, a failed send landing on a slide that could not submit, and no sign of progress
+  after Agree. The one failed send was a network error reaching the mail provider, shown on the page as it should
+  be. **Measured in the dev round** (the owner's own library, 157 playlists): the whole flow
   21m40s, about 14m without a 7-minute pause on page 7, so page 6's 15 minutes stands; the first pull 1m51s and
   265 requests, and the export import (100k plays) done before it; the wait page opened at 77% and waited 45s
   (before the reorder). **Verify's measurements:** mutation killed 100 of 120 targeted mutants on the implement's
