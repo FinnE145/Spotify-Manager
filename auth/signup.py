@@ -43,10 +43,14 @@ def _invalid_invite():
 AFTER_SIGNUP_PATH = "/setup"
 
 
-def _form(status=200, invite="", email="", problem="", slide="premium"):
-    """The sign-up form on the slide that owns what went wrong (§3.1)."""
+def _form(status=200, invite="", email="", problem="", slide="premium", premium=False):
+    """The sign-up form on the slide that owns what went wrong (§3.1). `premium` keeps the
+    first slide's answer: without it the next Agree is refused for no Premium (found in
+    AD1's production round). The passwords are never sent back, so a problem found after
+    them lands on a slide no later than theirs."""
     return flows.page("auth/signup.html", status, invite=invite, email=email,
-                      problem=problem, slide=slide, privacy_version=settings.PRIVACY_VERSION)
+                      problem=problem, slide=slide, premium=premium,
+                      privacy_version=settings.PRIVACY_VERSION)
 
 
 def signup_page(a, req):
@@ -70,7 +74,7 @@ def signup(a, req):
     if req.form.get("premium") != "yes":
         return _form(400, invite, typed, "Symr needs Spotify Premium.", "premium")
     if req.form.get("agree") != "1":
-        return _form(400, invite, typed, "Agree to the privacy points to sign up.", "privacy")
+        return _form(400, invite, typed, "Agree to the privacy points to sign up.", "privacy", True)
     slide, problem = "email", None
     if email is None:
         problem = "Enter a valid email address."
@@ -79,7 +83,7 @@ def signup(a, req):
     elif password != again:
         slide, problem = "password", "The passwords don't match."
     if problem:
-        return _form(400, invite, typed, problem, slide)
+        return _form(400, invite, typed, problem, slide, True)
     # Hashed whether or not the address is taken: the same work either way.
     password_hash = accounts.hash_password(password)
     raw = keys.new_token()
@@ -98,7 +102,10 @@ def signup(a, req):
                 agreed_version=settings.PRIVACY_VERSION)
             status = accounts.send_code(conn, a.mailer, "sign_up", email, signup_id=signup_id)
     if status != "sent":
-        return _form(503, invite, email, flows.NOTICES[status], "privacy")
+        # The send is Agree's, but the passwords have to be typed again first: the
+        # privacy slide alone would submit a form whose hidden password fields are empty,
+        # which the browser refuses without a word.
+        return _form(503, invite, email, flows.NOTICES[status], "password", True)
     out = flows.page("auth/signup_code.html", problem="")
     out.cookies.append((a.signup_cookie, raw, accounts.CODE_SECONDS))
     return out

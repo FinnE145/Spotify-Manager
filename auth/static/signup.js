@@ -58,6 +58,18 @@
     if (next) { event.preventDefault(); next.click(); }
   });
 
+  // Agree hashes the password and sends the email, which takes a moment: say so, and keep it
+  // from being pressed twice. Disabled a tick later, or the browser drops the button's own
+  // agree=1 from what it sends (a disabled submitter is left out).
+  form.addEventListener("submit", (event) => {
+    const button = event.submitter;
+    if (!button) return;
+    setTimeout(() => {
+      button.disabled = true;
+      button.textContent = "Sending the code";
+    }, 0);
+  });
+
   // A server problem shows on the slide that owns the field; otherwise the first.
   show(slides[form.dataset.start] ? form.dataset.start : "premium");
 })();
