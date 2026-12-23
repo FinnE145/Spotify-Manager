@@ -10,7 +10,7 @@
 
 ## Spec index
 
-What each of the 36 indexed specs in `docs/specs/` actually covers, and the code it's
+What each of the indexed specs in `docs/specs/` actually covers, and the code it's
 authoritative for — built during P1 (`docs/codebase-health/P1_spec_audit.md`) after tracing a
 cross-module question (which spec introduced `jobs.py`'s single-lock design?) through four
 files before landing on the answer. This table exists so that question, and ones like it, are
@@ -57,6 +57,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `cross-site-writes.md` | Refuses state-changing requests another site's page makes Finn's browser send (Go 1.25's `CrossOriginProtection`: `Sec-Fetch-Site`, then a scheme-blind `Origin`/`Host` match); the gap Q §12's reachability argument left open | `app.py` (`reject_cross_origin_writes`, the second `before_request` hook) | standalone | no |
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
+| `home-new-look-F.md` | The new look on every page (tokens, fonts, logo, icons, light/dark/auto), the navbar with banners and the bell, home's hero and 18 fixed cards with hovers and partial states, cover colours, a time zone per account, and the 30-second rule for play counts on the site and in v1 | `listening.py`, `home_data.py`, `home_view.py`, `cover_colours.py`, `covers.py`, `templates/home/`, `static/css/tokens.css`, `suggestions.py`, `setup.py`, `play_context.py`, `resources.py` | F | no |
 | `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `everyone-settings-AE2.md` | Automatic library refresh per account (Default 12h with an adaptive skip over 150 requests a day, fixed intervals, Off; production-only; retries a busy slot; waits for the first pull), flash notices in both page shells replacing `/settings`' query strings plus standing refresh banners, auto-group as certain (today's rule, 5s tolerance, case-blind ISRC) and guessed (the queue's pre-fill plus three fixes, applied by default, still in the queue, beaten by any hand decision), and `migrate_ae2`, the owner's one-time account update (which keeps every decision that only keeps tracks apart) | `autorefresh.py`, `snapshot.py`, `serve.py`, `canonical_detect.py`, `canonical_autogroup.py`, `decisions.py`, `db.py`, `migrate_ae2.py`, `app.py`, `templates/` | AE2 | no |
 | `admin-portal-AF2.md` | The admin portal at `/admin` for accounts with the admin flag, every page behind the fresh second factor: the accounts list and a page per account with Suspend and the contribute switch (off hides its shared decisions, on brings all back), invites moved off `/account`, auto-group's Run now and run log, the catalog exception lists moved off Round-trip, the admin log; the Advanced Symr Stats page | `admin.py`, `app.py`, `auth/` (`store.py`, `gate.py`, `flows.py`, `api_keys.py`), `db.py`, `decisions.py`, `artists.py`, `canonical_autogroup.py`, `scrobble.py`, `roundtrip.py`, `templates/` | AF2 | no |
@@ -211,9 +212,10 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch) ✅
   ──► AF2 (the admin portal — catalog-wide controls) ✅
   ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap) ✅
-  ──► F (listening stats data — the totals, top lists and rollups G draws)
-  ──► G (the visual stats pages over F's data — Wrapped-style, charts, covers — plus the site-wide UI: navbar, shell)
-  ──► G2 (UI clean-up of what isn't stats — canvas, the Advanced pages, … — setting the tone AD2's walkthrough follows)
+  ──► F (the new look, the navbar, home's fixed cards and the data under them)
+  ──► G (home's rotating cards, spotlights, curiosities and daily layout)
+  ──► AJ (subpages — what each home card opens, period totals, rankings, the country map)
+  ──► G2 (the other pages' layouts, and leaving Bootstrap — setting the tone AD2's walkthrough follows)
   ──► AD2 (onboarding — the walkthrough of the site)
   ──► AH (legal pages — privacy policy, cookies, terms; written and linked)
   ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
@@ -325,6 +327,13 @@ will need redoing for anyway — AB1's account menu goes into today's navbar kno
 **G2** is the UI clean-up of what isn't stats (the canvas page, the dev pages, and the like), and is
 where the site's tone for AD's walkthrough is set: G2 designs with that walkthrough in mind, and AD
 still writes it. The order is AF ──► F ──► G ──► G2 ──► AD.
+
+**F and G were redrawn, and AJ added — the owner's call, 2026-12-22, while planning F.** The home page was designed in
+full outside the repo (the "handoff": `~/symr-handoff` on fe-pro, private), so "data first, pages second" stopped
+being the useful cut: data is easiest to check with a card showing it. **F** is now the look, the navbar, home's fixed
+cards and their data; **G** the rest of home; **AJ** (new) the subpages, which take everything F and G used to list
+that home does not show; **G2** the other pages. AJ's place before G2 is provisional: neither is designed. (The label
+AI is skipped because it reads as the word.)
 
 **AH sits between AD and AB4 — Finn's call, 2026-12-08.** (Since AD's split, between AD2 and AB4.) Nobody outside Finn signs up before
 AB4, and nobody should be able to sign up without a privacy policy and terms to agree to.
@@ -625,25 +634,34 @@ an end-of-run line that says what the run captured rather than implying a total 
 has ever recorded, and it is deliberately kept for failed runs too — it is the only
 evidence of where the ceiling actually sits.
 
-## F / G / G2 — listening stats, the stats pages, and the UI clean-up
+## F / G / AJ / G2 — the new look, home, the stats subpages, and the UI clean-up
 
-**Not specced.** Three steps, each its own `/flow plan` session, in the order F ──► G ──► G2, after
-**AF** and before **AD** and **AB4** — moved up 2026-12-08, Finn's call, so the site is finished
-when it goes public and what it shows is decided before anyone else sees it. Split three ways
-2026-12-09, Finn's call (the ordering notes above say why):
+**F is specced → `docs/specs/home-new-look-F.md`. G, AJ and G2 are not.** Redrawn 2026-12-22 (the ordering notes above
+say why); each is its own `/flow plan` session. The design is the private handoff at `~/symr-handoff` on fe-pro: a
+reference for the look, never code to copy.
 
-- **F — the data.** Everything below that is a number or a ranking: the period totals, the top
-  lists per period, the score rankings, "winning clearly", and whatever rollups G's charts draw.
-  No pages beyond what verifying it needs.
-- **G — the stats pages, and the site-wide UI.** The visual pages and charts over F's data, as the
-  brainstorm below describes, plus the site's shell around them: the navbar (AB1's account menu
-  included) and the page layout most of the site will need redoing for.
-- **G2 — the UI clean-up of what isn't stats.** The canvas page, the dev pages (whatever AF leaves
-  of them, the Advanced pages since AF1) and the like, brought into G's look, plus AD1's onboarding pages, built
-  in plain Bootstrap before it. **G2 sets the tone AD2's walkthrough follows**: designed with that walkthrough in
-  mind; AD2 still writes it. (Before that it was deferred: the full inventory is carried in
-`feature_ideas.md` under *Listening analytics*, and G waited on the Power BI prototype step and the
-still-open charting-library choice — whether either gate still stands is this step's to decide.)
+- **F — the look, the navbar and home's fixed cards**, with the data under them: tokens, fonts, logo and icons on every
+  page (other pages' layouts unchanged), banners and the bell in the navbar, the hero and 18 cards, the 30-second play
+  rule on the site and in v1, a time zone per account.
+- **G — the rest of home:** the rotating cards and their pool, both spotlights with their ridgelines, the visual of the
+  week and its schedule, curiosity rotation, the card menu, drag, the daily layout, *Request a visual*. The handoff
+  designs all of it. Decided already (owner, 2026-12-22): the ridgelines a little lighter than drawn in light mode; the
+  skips card's hover lists what was played from, as drawn, since imports carry scrobbled contexts onto export rows;
+  albums to finish are chosen by track count, and only the few shown have their tracklists fetched; an account without
+  the data for the week's visual gets another that fits, or none; one card swaps per day. The curiosity wording beyond
+  the examples already seen needs the owner's review.
+- **AJ — subpages. Not designed.** What a home card opens. Takes what F and G used to carry that home does not show:
+  totals per day, week, month and year with their rolling versions and lifetime; the top lists per period, with the top
+  10 and *See more*; the four entities ranked by score; the filterable tables (or Y moved up, still open); the country
+  map; the adoption report. Whether the hero and its tiles link to entity pages or to a subpage is decided here
+  (owner, 2026-12-22: unlinked until then).
+- **G2 — the other pages.** Their layouts in the new look, Bootstrap and Bootstrap Icons leaving, the canvas, the
+  Advanced pages, the admin portal and AD1's setup pages. **G2 sets the tone AD2's walkthrough follows**: designed with
+  that walkthrough in mind; AD2 still writes it.
+
+The brainstorm below is the original brief, kept because AJ still draws on it. Settled since: no charting library
+(server-rendered SVG); cover colours come from a background fetch, never during a page render; "winning clearly" is #1
+over the mean of #2 to #5.
 
 **Finn's brainstorm, 2026-12-08** — what to show:
 
@@ -680,12 +698,9 @@ still-open charting-library choice — whether either gate still stands is this 
   the header shows the top 10 with their minutes; its See more goes to a sub-page with the same stats
   over a choice of periods.
 
-**For the plan session to settle:** the charting library (CLAUDE.md: never assume one); how a cover's
-accent colour is obtained (Spotify's image CDN and any outbound fetch — page renders must not depend
-on `fe-pro` reaching the internet, W §2); how "winning clearly" is measured (F's); and whether Y
-moves ahead of them. Whether F and G are one step or two is settled: three, above.
+**Still open, for AJ:** whether Y moves ahead of it.
 
-**Adoption stagger belongs here, not in scoring.** Moved out of B during B's planning. Distinct add-days ÷ tracks per artist — did an artist arrive gradually or as one discography dump? The original analysis found bulk-added artists survive slightly worse: real, but small. The reason it can't go anywhere near H is that it exists to **discover a mechanism** that drives liking and souring — so feeding it into a score would make the score predict itself. As a descriptive report about how listening actually works, it's interesting; as a scoring input, it's circular.
+**Adoption stagger belongs here (AJ), not in scoring.** Moved out of B during B's planning. Distinct add-days ÷ tracks per artist — did an artist arrive gradually or as one discography dump? The original analysis found bulk-added artists survive slightly worse: real, but small. The reason it can't go anywhere near H is that it exists to **discover a mechanism** that drives liking and souring — so feeding it into a score would make the score predict itself. As a descriptive report about how listening actually works, it's interesting; as a scoring input, it's circular.
 
 ## M — Grouping-review fixes + album backfill ✅ DONE
 
