@@ -1,0 +1,273 @@
+/* The design tokens (docs/specs/home-new-look-F.md §3.1) and the site's fonts. Loaded after
+   Bootstrap and before style.css in both shells. Values are the handoff's tokens.json; dark is
+   theme D. Bootstrap is fed through its own custom properties, never out-specified. The light
+   block is also `[data-bs-theme="light"]` so the canvas, which pins itself light inside a dark
+   page, gets light values back. */
+
+@font-face {
+  font-family: "Besley";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/besley-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Besley";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/besley-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Rethink Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("../fonts/rethink-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Rethink Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("../fonts/rethink-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Roboto Serif";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/roboto-serif-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Roboto Serif";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/roboto-serif-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root,
+[data-bs-theme="light"] {
+  --page: #F7F4EF;
+  --card: #FCFAF7;
+  --ink: #1E1A17;
+  --ink-rgb: 30, 26, 23;
+  --muted: #645A51;
+  --nav-muted: #4A413A;
+  --card-border: #E4DDD3;
+  --line: #E4DDD3;
+  --grid: #E9E2D8;
+  --track: #E7DED3;
+  --empty: #EDE7DF;
+  --glass: rgba(252, 250, 247, 0.52);
+  --glass-edge: rgba(30, 26, 23, 0.12);
+  --search-bg: rgba(255, 255, 255, 0.72);
+  --search-ink: #3B332D;
+  --chip-bg: rgba(255, 255, 255, 0.72);
+  --mark: #016E4D;
+  --brand: #007D58;
+  --brand-rgb: 0, 125, 88;
+  --secondary: #2F5D8C;
+  --accent: #E8340F;
+  --accent-text: #BE2A0C;
+  --hero-secondary: #3B332D;
+  --faint-label: #DDD5CA;
+  --gen-new: #007D58;
+  --gen-kept: #6FA4E6;
+  --gen-left: #F0A050;
+  --chart-1: #007D58;
+  --chart-2: #1A74E8;
+  --chart-3: #9F9300;
+  --chart-4: #A3238A;
+  --chart-5: #BE2F0A;
+  --hover-panel: #FCFAF7;
+  --hover-stroke: #E9E2D8;
+  --cover-border: transparent;
+  --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.10);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.14);
+  --menu-bg: #FFFFFF;
+  --menu-border: #E4DDD3;
+  --tabbar-bg: rgba(252, 250, 247, 0.86);
+  --scrolled-bg: rgba(247, 244, 239, 0.72);
+}
+
+[data-bs-theme="dark"] {
+  --page: #262523;
+  --card: #181716;
+  --ink: #F3F0EB;
+  --ink-rgb: 243, 240, 235;
+  --muted: #ABA6A0;
+  --nav-muted: #CFCAC3;
+  --card-border: transparent;
+  --line: #393734;
+  --grid: #393734;
+  --track: rgba(255, 255, 255, 0.14);
+  --empty: rgba(255, 255, 255, 0.08);
+  --glass: rgba(24, 23, 22, 0.55);
+  --glass-edge: rgba(255, 255, 255, 0.12);
+  --search-bg: rgba(12, 11, 10, 0.50);
+  --search-ink: rgb(230, 225, 218);
+  --chip-bg: rgba(12, 11, 10, 0.50);
+  --mark: #3DD6A3;
+  --brand: #22A97A;
+  --brand-rgb: 34, 169, 122;
+  --secondary: #6E9BD6;
+  --accent: #FA3517;
+  --accent-text: #FF6A4D;
+  --hero-secondary: #ABA6A0;
+  --faint-label: #45423E;
+  --gen-new: #22A97A;
+  --chart-1: #22A97A;
+  --chart-2: #3B8DE0;
+  --chart-3: #F5C518;
+  --chart-4: #BD47AE;
+  --chart-5: #E8552A;
+  --hover-panel: #181716;
+  --hover-stroke: #393734;
+  --cover-border: #5F5B56;
+  --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.30);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.40);
+  --menu-bg: #181716;
+  --menu-border: #393734;
+  --tabbar-bg: rgba(24, 23, 22, 0.86);
+  --scrolled-bg: rgba(38, 37, 35, 0.72);
+}
+
+:root {
+  --font-ui: "Rethink Sans", system-ui, sans-serif;
+  --font-display: "Besley", Georgia, serif;
+  --font-numbers: "Roboto Serif", Georgia, serif;
+}
+
+/* -- Bootstrap, fed ----------------------------------------------- */
+
+:root,
+[data-bs-theme="light"],
+[data-bs-theme="dark"] {
+  --bs-body-font-family: var(--font-ui);
+  --bs-body-bg: var(--page);
+  --bs-body-color: var(--ink);
+  --bs-body-color-rgb: var(--ink-rgb);
+  --bs-emphasis-color: var(--ink);
+  --bs-emphasis-color-rgb: var(--ink-rgb);
+  --bs-secondary-color: var(--muted);
+  --bs-tertiary-color: var(--muted);
+  --bs-secondary-bg: var(--empty);
+  --bs-tertiary-bg: var(--card);
+  --bs-border-color: var(--line);
+  --bs-heading-color: var(--ink);
+  --bs-link-color: var(--ink);
+  --bs-link-color-rgb: var(--ink-rgb);
+  --bs-link-hover-color: var(--brand);
+  --bs-link-hover-color-rgb: var(--brand-rgb);
+  --bs-primary: var(--brand);
+  --bs-primary-rgb: var(--brand-rgb);
+  --bs-primary-bg-subtle: rgba(var(--brand-rgb), 0.14);
+  --bs-primary-text-emphasis: var(--brand);
+  --bs-focus-ring-color: rgba(var(--brand-rgb), 0.35);
+}
+
+body {
+  background-color: var(--page);
+}
+
+.card {
+  --bs-card-bg: var(--card);
+  --bs-card-border-color: var(--card-border);
+  --bs-card-border-radius: 14px;
+  --bs-card-inner-border-radius: 13px;
+  --bs-card-cap-bg: transparent;
+  box-shadow: var(--shadow-card);
+}
+
+/* White on emerald in both themes. */
+.btn-primary {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: #007D58;
+  --bs-btn-border-color: #007D58;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #016E4D;
+  --bs-btn-hover-border-color: #016E4D;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #015E42;
+  --bs-btn-active-border-color: #015E42;
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: #007D58;
+  --bs-btn-disabled-border-color: #007D58;
+  --bs-btn-focus-shadow-rgb: var(--brand-rgb);
+}
+
+.btn-outline-secondary {
+  --bs-btn-color: var(--muted);
+  --bs-btn-border-color: var(--line);
+  --bs-btn-hover-color: var(--page);
+  --bs-btn-hover-bg: var(--muted);
+  --bs-btn-hover-border-color: var(--muted);
+  --bs-btn-active-color: var(--page);
+  --bs-btn-active-bg: var(--muted);
+  --bs-btn-active-border-color: var(--muted);
+  --bs-btn-disabled-color: var(--muted);
+  --bs-btn-disabled-border-color: var(--line);
+}
+
+.dropdown-menu,
+.popover {
+  --bs-dropdown-bg: var(--menu-bg);
+  --bs-dropdown-border-color: var(--menu-border);
+  --bs-dropdown-border-radius: 12px;
+  --bs-dropdown-color: var(--ink);
+  --bs-dropdown-link-color: var(--ink);
+  --bs-dropdown-link-hover-color: var(--ink);
+  --bs-dropdown-link-hover-bg: var(--empty);
+  --bs-dropdown-link-active-bg: #007D58;
+  --bs-popover-bg: var(--menu-bg);
+  --bs-popover-border-color: var(--menu-border);
+  --bs-popover-header-bg: transparent;
+  box-shadow: var(--shadow-menu);
+}
+
+.table {
+  --bs-table-bg: transparent;
+}
+
+.form-control,
+.form-select,
+.input-group-text {
+  --bs-body-bg: var(--card);
+}
+
+.form-control:focus,
+.form-select:focus,
+.form-check-input:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 0.25rem rgba(var(--brand-rgb), 0.25);
+}
+
+.form-check-input:checked {
+  background-color: #007D58;
+  border-color: #007D58;
+}
+
+.progress {
+  --bs-progress-bg: var(--track);
+  --bs-progress-bar-bg: #007D58;
+}
+
+.list-group {
+  --bs-list-group-bg: var(--card);
+  --bs-list-group-active-bg: #007D58;
+  --bs-list-group-active-border-color: #007D58;
+}
+
+.alert-secondary {
+  --bs-alert-bg: var(--card);
+  --bs-alert-color: var(--ink);
+  --bs-alert-border-color: var(--line);
+}

@@ -14,7 +14,7 @@
        class="btn btn-sm btn-outline-emphasis">Tenure table <i class="bi bi-arrow-right"></i></a>
   </div>
 
-  {{ generation_confirm_banner(pending_generation, "generations_page") }}
+  {{ generation_confirm_banner(pending_generation, url_for("generations_page")) }}
 
   {# Real links, not Bootstrap's JS tab component: the tier decides what the
      server counts, so each one is a page load at its own URL. The tabs' own

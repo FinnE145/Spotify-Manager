@@ -11,6 +11,14 @@
     });
   });
 
+  // The time zone page: the browser's own zone, unless one was already confirmed
+  // (home-new-look-F.md §7). Without this the default stays selected.
+  const zone = document.querySelector("select[data-detect]");
+  if (zone) {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (Array.from(zone.options).some((o) => o.value === here)) zone.value = here;
+  }
+
   function poll(url, onData, delay) {
     let timer = null;
     const tick = () => {

@@ -410,7 +410,7 @@ def test_confirming_a_new_generation_recomputes(conn, client, monkeypatch):
 
     response = client.post(
         "/generations/confirm",
-        data={"playlist_id": playlist_id, "decision": "yes", "return_to": "generations_page"},
+        data={"playlist_id": playlist_id, "decision": "yes", "next": "/generations"},
     )
 
     assert response.status_code in (302, 303)
@@ -432,7 +432,7 @@ def test_declining_a_new_generation_does_not_recompute(conn, client, monkeypatch
 
     response = client.post(
         "/generations/confirm",
-        data={"playlist_id": playlist_id, "decision": "no", "return_to": "generations_page"},
+        data={"playlist_id": playlist_id, "decision": "no", "next": "/generations"},
     )
 
     assert response.status_code in (302, 303)

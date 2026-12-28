@@ -4,8 +4,12 @@
     the navbar and its two scripts (docs/specs/everyone-settings-AE1.md §8). Paths are
     literal, not url_for, so a test app with no `static` endpoint still renders it.
     A page sets its width in `col` and, if it is not one form, replaces `frame`. -#}
+{# Not `signed_in`: a top-level set here is visible in every page's blocks, and the dev
+   sign-in page has its own `signed_in`, which this one silently replaced (always false for
+   the dev sign-in, so its Sign out button never showed). #}
+{% set shell_navbar = auth_principal is defined and auth_principal and auth_principal.kind == 'user' %}
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if not shell_navbar %} data-theme-system{% endif %}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,19 +18,24 @@
 <script>{% include "auth/theme_init.js" %}</script>
 <link rel="stylesheet" href="/static/css/vendor/bootstrap.min.css">
 <link rel="stylesheet" href="/static/css/vendor/bootstrap-icons.css">
+<link rel="stylesheet" href="/static/css/tokens.css">
 <link rel="stylesheet" href="/static/css/style.css">
-{# Not `signed_in`: a top-level set here is visible in every page's blocks, and the dev
-   sign-in page has its own `signed_in`, which this one silently replaced (always false for
-   the dev sign-in, so its Sign out button never showed). #}
-{% set shell_navbar = auth_principal is defined and auth_principal and auth_principal.kind == 'user' %}
+<link rel="icon" href="/static/img/brand/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/static/img/brand/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/img/brand/apple-touch-icon.png">
 {# The bundle is what dismisses a notice, so every page loads it. #}
 <script defer src="/static/js/vendor/bootstrap.bundle.min.js"></script>
-{% if shell_navbar %}<script src="/static/js/theme.js"></script>{% endif %}
+{% if shell_navbar %}
+<script src="/static/js/format.js"></script>
+<script src="/static/js/theme.js"></script>
+<script src="/static/js/navbar.js"></script>
+<script src="/static/js/notifications.js"></script>
+{% endif %}
 {% block head %}{% endblock %}
 </head>
 <body>
-{% if shell_navbar %}{% set navbar_search = false %}{% include "_navbar.html" %}{% endif %}
-{% include "auth/_notices.html" %}
+{% if shell_navbar %}{% set navbar_search = false %}{% include "_navbar.html" %}
+{% else %}{% include "auth/_notices.html" %}{% endif %}
 <main class="container py-4 py-md-5">
 <div class="row justify-content-center">
 <div class="{% block col %}col-12 col-sm-10 col-md-8 col-lg-6 col-xl-5{% endblock %}">

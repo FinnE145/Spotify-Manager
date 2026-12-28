@@ -640,6 +640,8 @@ evidence of where the ceiling actually sits.
 say why); each is its own `/flow plan` session. The design is the private handoff at `~/symr-handoff` on fe-pro: a
 reference for the look, never code to copy.
 
+**F was implemented 2026-12-23 to 2026-12-24 on `feat/home-new-look-F` and is not yet verified.**
+
 - **F — the look, the navbar and home's fixed cards**, with the data under them: tokens, fonts, logo and icons on every
   page (other pages' layouts unchanged), banners and the bell in the navbar, the hero and 18 cards, the 30-second play
   rule on the site and in v1, a time zone per account.

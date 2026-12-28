@@ -1431,11 +1431,11 @@ def test_the_home_page_offers_an_undeclared_generation(client, corpus, conn):
     builders.make_playlist(conn, "p-v2", name="v2.0.0")
     conn.commit()
 
-    body = client.get("/").get_data(as_text=True)
+    body = client.get("/api/notifications").get_json()["html"]
 
     assert 'data-suggestion="generation"' in body
     assert "v2.0.0" in body
-    assert 'name="return_to" value="index"' in body
+    assert 'name="next" value="/"' in body
 
 
 
@@ -1795,13 +1795,13 @@ def test_the_generations_page_draws_each_playlists_cover(client, conn):
     assert body.count("bi-music-note-beamed") == 1
 
 
-def test_the_advanced_index_the_sidebar_and_the_gear_menu_list_every_advanced_page(
+def test_the_advanced_index_and_sidebar_list_every_advanced_page(
     client, app, advanced_on
 ):
     # source: advanced-mode-AF1.md §2.3 -- _ADVANCED_PAGES is the one list the
-    # index, the sidebar and the gear's hover menu all render from. Emptying it
-    # blanks all three and fails nothing else; here every Advanced endpoint's href
-    # must appear three times, once per surface.
+    # index and the sidebar render from (the hover menu went, home-new-look-F.md
+    # §5.4). Emptying it blanks both and fails nothing else; here every Advanced
+    # endpoint's href must appear twice, once per surface.
     body = client.get("/advanced").get_data(as_text=True)
 
     with app.test_request_context():
@@ -1815,7 +1815,4 @@ def test_the_advanced_index_the_sidebar_and_the_gear_menu_list_every_advanced_pa
             )
         ]
     for href in hrefs:
-        assert body.count(f'href="{href}"') == 3, href
-    # Only the gear's menu: the account menu beside it has dropdown items of its own.
-    gear = body.split('class="nav-dev dropdown"')[1].split("</ul>")[0]
-    assert gear.count('class="dropdown-item') == 6
+        assert body.count(f'href="{href}"') == 2, href

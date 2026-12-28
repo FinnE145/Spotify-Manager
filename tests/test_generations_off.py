@@ -107,12 +107,12 @@ def test_confirming_the_suggestion_adds_it_and_declining_only_mutes_it(client, c
     calls = []
     monkeypatch.setattr(scoring, "recompute", lambda c: calls.append(1))
 
-    client.post("/generations/confirm", data={"playlist_id": "p-next", "decision": "no", "return_to": "generations_page"})
+    client.post("/generations/confirm", data={"playlist_id": "p-next", "decision": "no", "next": "/generations"})
     assert calls == [] and generations.pending_new_generation(conn) is None
 
     conn.execute("UPDATE snapshot SET generation_declined = 0")
     conn.commit()
-    resp = client.post("/generations/confirm", data={"playlist_id": "p-next", "decision": "yes", "return_to": "index"})
+    resp = client.post("/generations/confirm", data={"playlist_id": "p-next", "decision": "yes", "next": "/"})
     assert resp.headers["Location"] == "/" and calls == [1]
     assert conn.execute("SELECT COUNT(*) FROM generation").fetchone()[0] == 2
 
@@ -145,7 +145,7 @@ def test_off_no_strip_no_playlist_view_no_banner(client, conn, lib):
     group = lib["groups"]
     assert "<h2>Generations</h2>" in client.get(f"/version/{group['version']}").get_data(as_text=True)
     assert "Show generation 1" in client.get("/playlist/p-gen").get_data(as_text=True)
-    assert "looks like a new generation" in client.get("/").get_data(as_text=True)
+    assert "looks like a new generation" in client.get("/api/notifications").get_json()["html"]
 
     switch(conn, False)
 
@@ -153,7 +153,7 @@ def test_off_no_strip_no_playlist_view_no_banner(client, conn, lib):
     assert "<h2>Generations</h2>" not in client.get("/artist/ar-none").get_data(as_text=True)
     page = client.get("/playlist/p-gen?generation=1").get_data(as_text=True)
     assert "Show generation" not in page and "Generation 1 on" not in page and "survived into the next" not in page
-    assert "looks like a new generation" not in client.get("/").get_data(as_text=True)
+    assert "looks like a new generation" not in client.get("/api/notifications").get_json()["html"]
 
 
 def test_off_the_artist_page_has_no_strip_either(client, conn):

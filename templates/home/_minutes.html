@@ -1,0 +1,8 @@
+{% from "home/_card.html" import gap %}
+<section class="hcard minutes">
+  <div class="minutes-head">
+    <div class="hlabel">{{ card.label }}{{ gap(card.gap) }}</div>
+    <span class="chip num{% if card.neutral %} neutral{% endif %}">{{ card.chip }}</span>
+  </div>
+  <span class="dnum big">{{ card.number }}</span>
+</section>

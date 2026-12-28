@@ -163,7 +163,7 @@ def test_a_cross_site_form_post_is_refused_and_confirms_nothing(client, confirms
     # post too (JSON: the gate has no error page), and the generation is never confirmed.
     resp = client.post(
         "/generations/confirm",
-        data={"playlist_id": "p1", "decision": "yes", "return_to": "generations_page"},
+        data={"playlist_id": "p1", "decision": "yes", "next": "/generations"},
         headers={"Origin": "https://evil.example"},
     )
 
@@ -176,7 +176,7 @@ def test_a_same_origin_form_post_still_confirms(client, confirms):
     # page must keep working.
     resp = client.post(
         "/generations/confirm",
-        data={"playlist_id": "p1", "decision": "yes", "return_to": "generations_page"},
+        data={"playlist_id": "p1", "decision": "yes", "next": "/generations"},
         headers={"Origin": ORIGIN},
     )
 

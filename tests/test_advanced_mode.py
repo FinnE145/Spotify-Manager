@@ -157,13 +157,14 @@ def test_the_settings_page_shows_the_switch_in_its_current_state(client, conn):
 # -- What the switch shows (§2.2, §2.4) --------------------------------------------
 
 
-def test_the_navbar_icon_exists_only_with_the_switch_on(client, conn):
-    # source: advanced-mode-AF1.md §2.2 -- "The navbar's Advanced icon ... renders only
-    # while it is on". *Replaces the always-present gear.*
-    assert 'class="nav-dev dropdown"' not in client.get("/playlists").get_data(as_text=True)
+def test_the_account_menu_links_advanced_only_with_the_switch_on(client, conn):
+    # source: home-new-look-F.md §5.4 -- "Advanced (while on, one link to /advanced)".
+    # *Replaces the navbar's Advanced icon and its hover menu (AF1 §2.2).*
+    link = 'class="menu-item" href="/advanced"'
+    assert link not in client.get("/playlists").get_data(as_text=True)
     db.set_advanced(conn, True)
     conn.commit()
-    assert 'class="nav-dev dropdown"' in client.get("/playlists").get_data(as_text=True)
+    assert client.get("/playlists").get_data(as_text=True).count(link) == 1
 
 
 def test_the_exclude_toggle_exists_only_with_the_switch_on(client, corpus, conn):  # noqa: F811
@@ -226,28 +227,28 @@ def _hrefs(fragment):
     return re.findall(r'href="([^"]+)"', fragment)
 
 
-def test_the_navbar_and_the_home_cards_come_from_one_list(client, corpus, conn):  # noqa: F811
-    # source: advanced-mode-AF1.md §5 -- "Home's Jump to cards mirror the navbar links
-    # exactly, Home itself excluded"; Generations in both only while on.
+def _links(body, after, before="</ul>"):
+    return _hrefs(body.split(after)[1].split(before)[0])
+
+
+def test_the_navbar_lists_the_pages_in_order(client, corpus, conn):  # noqa: F811
+    # source: home-new-look-F.md §5.1 -- "Home, Playlists, Plays, Grouping, Data Import,
+    # Canvas, Generations", from _NAV_PAGES; the phone's More holds the last three.
     body = client.get("/").get_data(as_text=True)
-    nav = body.split('<ul class="navbar-nav')[1].split("</ul>")[0]
-    cards = body.split('class="quick-links"')[1].split("</section>")[0]
 
-    nav_links = [h for h in _hrefs(nav) if h != "/"]
-    assert nav_links == ["/playlists", "/plays", "/grouping", "/import", "/canvas", "/generations"]
-    assert _hrefs(cards) == nav_links
+    assert _links(body, '<ul class="navbar-nav') == [
+        "/", "/playlists", "/plays", "/grouping", "/import", "/canvas", "/generations"]
+    assert _links(body, 'id="more-menu"', "</div>") == ["/import", "/canvas", "/generations"]
 
 
-def test_generations_leaves_both_lists_when_off(client, corpus, conn):  # noqa: F811
-    # source: advanced-mode-AF1.md §5 -- "Generations appears in both only while on."
+def test_generations_leaves_the_navbar_when_off(client, corpus, conn):  # noqa: F811
+    # source: advanced-mode-AF1.md §5 -- "Generations appears ... only while on."
     import generations
 
     generations.set_settings(conn, on=False)
     conn.commit()
-    body = client.get("/").get_data(as_text=True)
 
-    assert "/generations" not in body.split('class="quick-links"')[1]
-    assert 'href="/generations"' not in body
+    assert 'href="/generations"' not in client.get("/").get_data(as_text=True)
 
 
 # -- Playlists (§3.1, §8) ---------------------------------------------------------
@@ -458,8 +459,13 @@ def test_the_import_page_has_no_reimport_button_and_the_advanced_page_has(client
 # -- Suggestions (§6) -------------------------------------------------------------
 
 
+def _bell(client):
+    """The bell's items (home-new-look-F.md §5.3 moved them off the home page)."""
+    return client.get("/api/notifications").get_json()["html"]
+
+
 def _suggested(client):
-    body = client.get("/").get_data(as_text=True)
+    body = _bell(client)
     return re.findall(r'data-suggestion="(\w+)"', body)
 
 
@@ -489,11 +495,11 @@ def _same_name_artists(conn, ids, name="Twin"):
 
 
 def test_no_suggestions_section_when_there_is_nothing(client, conn):
-    # source: advanced-mode-AF1.md §6 -- "absent when it has nothing to show".
+    # source: home-new-look-F.md §5.3 -- the bell holds the items; with none it says so.
     _settled(client, conn)
-    body = client.get("/").get_data(as_text=True)
+    body = _bell(client)
 
-    assert "Suggestions" not in body and _suggested(client) == []
+    assert "No notifications." in body and _suggested(client) == []
 
 
 def test_the_artists_suggestion_shows_with_its_count_and_link(client, conn):
@@ -503,7 +509,7 @@ def test_the_artists_suggestion_shows_with_its_count_and_link(client, conn):
     _settled(client, conn)
     _same_name_artists(conn, ["ar-1", "ar-2", "ar-3", "ar-4"])
 
-    body = client.get("/").get_data(as_text=True)
+    body = _bell(client)
 
     assert _suggested(client) == ["artists"]
     assert "6 possible duplicate artist pairs to check" in body
@@ -518,7 +524,7 @@ def test_the_aliases_suggestion_counts_uris_awaiting_an_alias(client, conn):
                      (f"spotify:track:r{i}",))
     conn.commit()
 
-    body = client.get("/").get_data(as_text=True)
+    body = _bell(client)
 
     assert "aliases" in _suggested(client)
     assert "2 tracks need a manual alias" in body and 'href="/grouping#aliases"' in body
@@ -532,7 +538,7 @@ def test_the_loader_suggestion_needs_waiting_tracks_and_no_playlist(client, conn
 
     builders.make_play(conn, uri="spotify:track:w1")
     conn.commit()
-    body = client.get("/").get_data(as_text=True)
+    body = _bell(client)
     assert "loader" in _suggested(client)
     assert "1 track can't be looked up without a round-trip playlist" in body
     assert 'href="/settings#round-trip"' in body
@@ -592,21 +598,20 @@ def test_an_unknown_kind_is_a_400_and_stores_nothing(client, conn):
 
 
 def test_the_generation_suggestion_posts_the_confirm_form_back_to_home(client, corpus, conn):  # noqa: F811
-    # source: advanced-mode-AF1.md §6 -- Yes / No are "the existing /generations/confirm
-    # form, returning to /". *Replaces /generations/confirm's return_to set*, which
-    # named dev_snapshot.
+    # source: home-new-look-F.md §5.3 -- "/generations/confirm return[s] to the page
+    # they came from, through gate.safe_next; return_to goes."
     builders.make_playlist(conn, "p-v2", name="v2.0.0", last_changed_at=None)
     conn.commit()
     assert "generation" in _suggested(client)
 
     no = client.post("/generations/confirm",
-                     data={"playlist_id": "p-v2", "decision": "no", "return_to": "index"})
+                     data={"playlist_id": "p-v2", "decision": "no", "next": "/"})
     assert no.status_code == 302 and no.headers["Location"] == "/"
     assert "generation" not in _suggested(client)  # declining the playlist ends the prompt
 
-    # The old name is no longer a destination: it falls back to /generations.
+    # A path off the site is not followed.
     stale = client.post("/generations/confirm",
-                        data={"playlist_id": "p-v2", "decision": "no", "return_to": "dev_snapshot"})
+                        data={"playlist_id": "p-v2", "decision": "no", "next": "//evil.example/x"})
     assert stale.headers["Location"].endswith("/generations")
 
 
@@ -878,7 +883,7 @@ def test_a_suggestion_back_after_a_dismissal_counts_its_whole_set(client, conn):
 
     _same_name_artists(conn, ["ar-3"])  # two new pairs beside the dismissed one
 
-    assert "3 possible duplicate artist pairs to check" in client.get("/").get_data(as_text=True)
+    assert "3 possible duplicate artist pairs to check" in _bell(client)
 
 
 def test_a_run_started_in_the_same_second_the_pull_completed_counts_as_after_it(conn, auto):
@@ -990,7 +995,7 @@ def test_the_artists_section_links_each_sample_track(client, conn):
 
 
 def _artists_row(client):
-    body = client.get("/").get_data(as_text=True)
+    body = _bell(client)
     m = re.search(r'data-suggestion="artists".*?(\d+) possible duplicate', body, re.S)
     return int(m.group(1)) if m else None
 

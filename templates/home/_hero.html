@@ -1,0 +1,45 @@
+{% from "_icons.html" import icon %}
+{% macro cover(picture, round=false) -%}
+{% if picture %}<img class="thumb{% if round %} round{% endif %}" src="{{ picture }}" alt="">{% else %}<span class="thumb none{% if round %} round{% endif %}">{{ icon("list-music", 20) }}</span>{% endif %}
+{%- endmacro %}
+{% macro tile_body(t) %}
+{{ cover(t.picture) }}
+<span class="tile-text"><span class="tile-kind">{{ t.label }}</span><span class="tile-name{% if t.small %} small{% endif %}">{{ t.name }}</span></span>
+<span class="tile-value num">{{ t.value }}</span>
+{% endmacro %}
+<section class="hero">
+  {% if hero.cloud %}
+  <svg class="hero-cloud" width="292" height="264" viewBox="0 0 292 264" role="img" aria-label="Covers of {{ hero.name }}">
+    {% for c in hero.cloud %}
+    <clipPath id="cloud-{{ loop.index }}"><rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.size }}" height="{{ c.size }}" rx="{{ c.rx }}"/></clipPath>
+    <g transform="rotate({{ c.turn }} {{ c.x + c.size / 2 }} {{ c.y + c.size / 2 }})"><image href="{{ c.picture }}" x="{{ c.x }}" y="{{ c.y }}" width="{{ c.size }}" height="{{ c.size }}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cloud-{{ loop.index }})"/></g>
+    {% endfor %}
+  </svg>
+  {% elif hero.cover %}<img class="hero-cover" src="{{ hero.cover }}" alt="">
+  {% else %}<span class="hero-cover none">{{ icon("user", 64) }}</span>{% endif %}
+  <div class="hero-text">
+    <div class="hero-label">{{ hero.label }}</div>
+    <h1 class="hero-name{% if hero.long %} long{% endif %}" data-hero-list="{{ hero.kind }}" tabindex="0">{{ hero.name }}</h1>
+    {% if hero.lead %}<div class="hero-lead">{{ hero.lead }}</div>{% endif %}
+    <div class="hero-numbers"><span class="dnum">{{ hero.minutes }}</span> <span>minutes</span> <span class="dnum second">{{ hero.plays }}</span> <span>{{ hero.plays_word }}</span></div>
+  </div>
+  <aside class="hero-side">
+    <div class="hero-tiles">
+      {% for t in hero.tiles %}
+      <div class="hero-tile tile-{{ t.kind }}" tabindex="0">{{ tile_body(t) }}</div>
+      {% endfor %}
+    </div>
+    {% for kind, list in hero.lists.items() %}
+    <div class="hero-list" data-list="{{ kind }}" hidden>
+      <header><h2>{{ list.title }}</h2><p>{{ list.subtitle }}</p></header>
+      {% for row in list.rows %}
+      <div class="hero-row">
+        {{ cover(row.picture, row.round) }}
+        <span class="row-text"><span class="row-name">{{ row.name }}</span><svg class="bar" width="100%" height="5" aria-hidden="true"><rect width="{{ row.width }}%" height="5" rx="2.5" opacity="{{ row.opacity }}"/></svg></span>
+        <span class="num row-value">{{ row.value }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </aside>
+</section>

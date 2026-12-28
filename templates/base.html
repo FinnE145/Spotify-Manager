@@ -12,17 +12,22 @@
   {# Bootstrap first, style.css second: Symr's own rules win every tie. #}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap-icons.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="icon" href="{{ url_for('static', filename='img/brand/favicon.ico') }}" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="{{ url_for('static', filename='img/brand/favicon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/brand/apple-touch-icon.png') }}">
   <script defer src="{{ url_for('static', filename='js/vendor/bootstrap.bundle.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/format.js') }}"></script>
   <script src="{{ url_for('static', filename='js/generation_confirm.js') }}"></script>
   <script src="{{ url_for('static', filename='js/search.js') }}"></script>
   <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/navbar.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
+  {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% include "_navbar.html" %}
-
-  {% include "auth/_notices.html" %}
 
   {% block content %}{% endblock %}
 </body>

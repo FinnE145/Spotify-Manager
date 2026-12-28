@@ -1,33 +1,49 @@
 {#- Everything a page says to its reader before its own content, in one partial that both
-    shells include so the two cannot drift (docs/specs/everyone-settings-AE2.md §4).
-    Flashes are one-shot and live in the browser's session; the banners are conditions read
-    on every page, since a background job has no browser to flash to. Each carries an icon
-    as well as its colour. Nothing here is inline script: the auth shell's CSP holds. -#}
-{% if scoring_failed %}
-<div class="scoring-banner" role="alert"><i class="bi bi-exclamation-triangle-fill me-1"></i>
+    shells use so the two cannot drift (docs/specs/everyone-settings-AE2.md §4,
+    home-new-look-F.md §5.2). Flashes are one-shot and live in the browser's session; the
+    banners are conditions read on every page, since a background job has no browser to
+    flash to. The navbar puts this in its middle (the first shows, the rest open from its
+    +n button); a page without a navbar draws it above its form. The order is the order
+    that decides which one shows. Each carries an icon as well as its colour, inline here
+    because the auth layer renders this with no templates/ folder. Nothing is inline
+    script or style: the auth shell's CSP holds. -#}
+{%- macro ic(name) -%}
+<svg class="icon icon-{{ name }}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if name == 'triangle-alert' -%}<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>
+{%- elif name == 'check' -%}<path d="M20 6 9 17l-5-5"/>
+{%- else -%}<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>
+{%- endif -%}
+</svg>
+{%- endmacro -%}
+{%- macro flash_notice(category, text) -%}
+<div class="notice alert {{ 'alert-warning' if category == 'problem' else 'alert-secondary' }} alert-dismissible fade show" tabindex="0"
+     role="{{ 'alert' if category == 'problem' else 'status' }}">
+  {{ ic('triangle-alert' if category == 'problem' else 'check') }}<span class="notice-text">{{ text }}</span>
+  <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+</div>
+{%- endmacro -%}
+{%- set flashes = get_flashed_messages(with_categories=True) -%}
+{%- for category, text in flashes if category == 'problem' %}
+{{ flash_notice(category, text) }}
+{%- endfor %}
+{%- if scoring_failed %}
+<div class="notice scoring-banner" role="alert" tabindex="0">{{ ic('triangle-alert') }}<span class="notice-text">
   Background score recompute is failing: {{ scoring_error }} &middot;
   {% if advanced_on %}<a href="{{ url_for('advanced_scoring') }}">Scoring</a>{% endif %}
-</div>
-{% endif %}
-{% if refresh_banner %}
-{% if refresh_banner.kind == 'failed' %}
-<div class="scoring-banner" role="alert"><i class="bi bi-exclamation-triangle-fill me-1"></i>
+</span></div>
+{%- endif %}
+{%- if refresh_banner and refresh_banner.kind == 'failed' %}
+<div class="notice scoring-banner" role="alert" tabindex="0">{{ ic('triangle-alert') }}<span class="notice-text">
   Automatic refresh failed: {{ refresh_banner.reason }}{% if refresh_banner.at %}, {{ refresh_banner.at[:16].replace("T", " ") }} UTC{% endif %} &middot;
   <a href="{{ url_for('playlists_page') }}">Playlists</a>
-</div>
-{% else %}
-<div class="standing-banner" role="status"><i class="bi bi-hourglass-split me-1"></i>
+</span></div>
+{%- endif %}
+{%- for category, text in flashes if category != 'problem' %}
+{{ flash_notice(category, text) }}
+{%- endfor %}
+{%- if refresh_banner and refresh_banner.kind != 'failed' %}
+<div class="notice standing-banner" role="status" tabindex="0">{{ ic('hourglass') }}<span class="notice-text">
   Automatic refresh starts after your first library pull. &middot;
   <a href="{{ url_for('playlists_page') }}">Playlists</a>
-</div>
-{% endif %}
-{% endif %}
-{% for category, text in get_flashed_messages(with_categories=True) %}
-<div class="container-fluid pt-3">
-  <div class="alert {{ 'alert-warning' if category == 'problem' else 'alert-secondary' }} alert-dismissible fade show mb-0"
-       role="{{ 'alert' if category == 'problem' else 'status' }}">
-    <i class="bi {{ 'bi-exclamation-triangle-fill' if category == 'problem' else 'bi-check2' }} me-1"></i>{{ text }}
-    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-  </div>
-</div>
-{% endfor %}
+</span></div>
+{%- endif %}

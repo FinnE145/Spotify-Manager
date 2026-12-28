@@ -21,6 +21,7 @@ import canonical_detect
 import db
 import entities
 import generations
+import home_view
 import history_import
 import jobs
 import play_context
@@ -99,7 +100,9 @@ def create_app():
     # Endpoints that exist to make the Spotify connection, plus the ones that
     # need nothing from it. The v1 Blueprint is exempt from require_spotify only
     # (below): its reads still need scores to be fresh.
-    _NO_SPOTIFY_NEEDED = {"spotify_login", "callback", "static", "health"}
+    _NO_SPOTIFY_NEEDED = {"spotify_login", "callback", "static", "health",
+                          # The bell reads only the library's own files (F §5.3).
+                          "api_notifications", "api_notifications_seen"}
 
     def _spotify_not_needed():
         return (
@@ -362,6 +365,22 @@ def create_app():
     def inject_auth_principal():
         return {"auth_principal": flask_layer.principal()}
 
+    # The account menu's head and the button's letter (home-new-look-F.md §5.4).
+    @app.context_processor
+    def inject_nav_account():
+        who = flask_layer.principal()
+        if who is None or g.get("account_id") is None:
+            return {"nav_account": None}
+        status = spotify_client.app_status(db.get_db())
+        email = None
+        if who.kind == "user":
+            with flask_layer.auth().conn() as auth_conn:
+                account = auth_store.get_account(auth_conn, who.account_id)
+            email = account["email"] if account else None
+        name = status["user_name"] or email or "Dev sign-in"
+        return {"nav_account": {"name": name, "initial": (email or name)[0].upper(),
+                                "connected": status["connected"]}}
+
 
     # -- Error handling -------------------------------------------------
 
@@ -425,9 +444,24 @@ def create_app():
     @app.route("/")
     def index():
         conn = db.get_db()
-        rows = suggestions.for_home(conn, _suggestion_extra())
-        conn.commit()  # a suggestion that came back drops its dismissal (§6)
-        return render_template("home.html", active="home", suggestions=rows)
+        home, palette = home_view.build_page(conn, g.account_id)
+        return render_template("home.html", active="home", home=home, palette=palette)
+
+    @app.route("/api/notifications", endpoint="api_notifications")
+    def api_notifications():
+        """The bell's items and its dot (home-new-look-F.md §5.3), fetched after a page
+        has painted so none waits for them."""
+        conn = db.get_db()
+        rows = suggestions.for_bell(conn, _suggestion_extra())
+        conn.commit()  # a returned item drops its dismissal, an emptied one its seen set
+        return jsonify(dot=suggestions.dot(rows), html=render_template("_bell.html", items=rows))
+
+    @app.route("/api/notifications/seen", methods=["POST"], endpoint="api_notifications_seen")
+    def api_notifications_seen():
+        conn = db.get_db()
+        suggestions.mark_seen(conn, _suggestion_extra())
+        conn.commit()
+        return jsonify(dot="seen")
 
     @app.route("/suggestions/dismiss", methods=["POST"], endpoint="suggestions_dismiss")
     def suggestions_dismiss():
@@ -440,7 +474,7 @@ def create_app():
         except ValueError:
             abort(400, description="Unknown suggestion.")
         conn.commit()
-        return redirect(url_for("index"))
+        return redirect(gate.safe_next(request.form.get("next"), url_for("index")))
 
     @app.route("/canvas")
     def canvas():
@@ -1164,11 +1198,6 @@ def create_app():
     @app.route("/generations/confirm", methods=["POST"], endpoint="generations_confirm")
     def generations_confirm():
         decision = request.form.get("decision")
-        # Closed set rather than trusting an arbitrary path back from the
-        # form, even though it's this app's own hidden field.
-        return_to = {"index": "index", "generations_page": "generations_page"}.get(
-            request.form.get("return_to"), "generations_page"
-        )
         if decision not in ("yes", "no"):
             abort(400, description="playlist_id and a yes/no decision are required")
         if decision == "yes":
@@ -1182,7 +1211,8 @@ def create_app():
                 abort(400, description="playlist_id and a yes/no decision are required")
             generations.decline_generation(conn, playlist_id)
             conn.commit()
-        return redirect(url_for(return_to))
+        # Back to the page it was answered from; only a local path is followed.
+        return redirect(gate.safe_next(request.form.get("next"), url_for("generations_page")))
 
     @app.route("/generations/add", methods=["POST"], endpoint="generations_add")
     def generations_add():
@@ -1403,6 +1433,7 @@ def create_app():
         "advanced_saved": "Advanced options saved.",
         "roundtrip_auto_saved": "Automatic round-trip saved.",
         "remind_saved": "Export reminder saved.",
+        "time_zone_saved": "Time zone saved.",
     }
 
     # Keyed like the messages above, so a flash is never free text from a request.
@@ -1471,6 +1502,8 @@ def create_app():
             roundtrip_auto=roundtrip.auto_enabled(conn),
             remind_choices=suggestions.REMIND_CHOICES,
             remind_months=suggestions.remind_months(conn),
+            time_zone=db.time_zone(conn),
+            time_zones=db.time_zones(),
             fresh=flask_layer.principal().fresh,
         )
 
@@ -1615,6 +1648,16 @@ def create_app():
             abort(400, description="Unknown reminder interval.")
         conn.commit()
         return _settings_redirect("remind_saved")
+
+    @app.route("/settings/time-zone", methods=["POST"], endpoint="settings_time_zone")
+    def settings_time_zone():
+        conn = db.get_db()
+        try:
+            db.set_time_zone(conn, request.form.get("zone", ""))
+        except ValueError:
+            abort(400, description="Unknown time zone.")
+        conn.commit()
+        return _settings_redirect("time_zone_saved")
 
     @app.route("/settings/shared", methods=["POST"], endpoint="settings_shared")
     def settings_shared():

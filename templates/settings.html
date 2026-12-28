@@ -102,6 +102,23 @@
     </div>
   </div>
 
+  <div class="card mb-3" id="time-zone">
+    <div class="card-body">
+      <h2 class="h5">Time zone</h2>
+      <form method="post" action="{{ url_for('settings_time_zone') }}">
+        <div class="mb-3">
+          <label class="form-label visually-hidden" for="zone">Time zone</label>
+          <select id="zone" name="zone" class="form-select w-auto">
+            {% for name in time_zones %}
+            <option value="{{ name }}"{% if name == time_zone %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+
   <div class="card mb-3" id="history">
     <div class="card-body">
       <h2 class="h5">Streaming history{{ help("Spotify's export only covers up to the day it was made, so a newer one fills in what the scrobbler could not see. Symr reminds you on the home page when your newest export is older than this.", "the export reminder") }}</h2>

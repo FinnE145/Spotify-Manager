@@ -16,8 +16,10 @@ migrate_accounts.py and by nothing else.
 """
 
 import os
+import functools
 import re
 import sqlite3
+import zoneinfo
 
 from flask import g
 
@@ -162,6 +164,19 @@ CREATE TABLE IF NOT EXISTS problem_log (
     error_id   INTEGER
 );
 CREATE INDEX IF NOT EXISTS problem_log_account ON problem_log (account_id, id);
+
+-- The colours of a cover image (home-new-look-F.md §6.3), shared because they are a
+-- public image's. Written only by covers.py. `error` set means no palette; with
+-- `retry_after` NULL that is final.
+CREATE TABLE IF NOT EXISTS cover_palette (
+    image_url   TEXT PRIMARY KEY,
+    fetched_at  TEXT NOT NULL,
+    error       TEXT,
+    retry_after TEXT,
+    light_json  TEXT,
+    edge_light  INTEGER NOT NULL DEFAULT 0,
+    edge_dark   INTEGER NOT NULL DEFAULT 0
+);
 
 -- Key/value for the catalog as a whole (accounts-AB2.md §3.2). Named so it can
 -- never collide with an account's own `meta`, which SQLite would resolve first.
@@ -838,7 +853,7 @@ ENFORCE_VISIBILITY = True
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
 ACCOUNT_SCHEMA_VERSION = 3
-CATALOG_SCHEMA_VERSION = 5
+CATALOG_SCHEMA_VERSION = 6
 
 
 class _Visible:
@@ -1044,7 +1059,8 @@ def _migrate_catalog(conn):
     `shared_group_decision.certain`: CREATE IF NOT EXISTS leaves an older table as
     it was, so it is added here, and only when missing, with every existing row
     certain. Version 4 (AF2 §7) adds `contribution_off`, a new table, which the
-    schema script above has already created. Version 5 (AD1 §14) adds `problem_log`, likewise."""
+    schema script above has already created. Version 5 (AD1 §14) adds `problem_log`, likewise,
+    and version 6 (F §6.3) `cover_palette`."""
     have = {row[1] for row in conn.execute("PRAGMA table_info(shared_group_decision)")}
     if "certain" not in have:
         conn.execute("ALTER TABLE shared_group_decision ADD COLUMN certain INTEGER NOT NULL DEFAULT 1")
@@ -1080,6 +1096,32 @@ def init_db():
 
 def table_names(schema):
     return frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", schema))
+
+
+# -- The account's time zone (home-new-look-F.md §7) -----------------------------
+
+TIME_ZONE_KEY = "time_zone"
+DEFAULT_TIME_ZONE = "America/Toronto"
+
+
+@functools.lru_cache(maxsize=1)
+def time_zones():
+    """Every IANA name this box knows, sorted, for the selects and the check."""
+    return tuple(sorted(zoneinfo.available_timezones()))
+
+
+def time_zone(conn):
+    """The account's zone; absent or unknown is the default, so an account that has
+    finished setup changes nothing. The one reader, set_time_zone the one writer."""
+    value = get_meta(conn, TIME_ZONE_KEY)
+    return value if value in time_zones() else DEFAULT_TIME_ZONE
+
+
+def set_time_zone(conn, name):
+    """ValueError for a name that is not a zone. Does not commit."""
+    if name not in time_zones():
+        raise ValueError(name)
+    set_meta(conn, TIME_ZONE_KEY, name)
 
 
 # -- Meta key/value stores ------------------------------------------------

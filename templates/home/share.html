@@ -1,0 +1,6 @@
+{% from "home/_svg.html" import svg %}
+{% from "home/_card.html" import gap %}
+<section class="hcard titled">
+  <header><h2>Top artists' share</h2><p>This week{{ gap(card.gap) }} (outer ring) vs your usual week (inner)</p></header>
+  {{ svg(card.svg, "share") }}
+</section>

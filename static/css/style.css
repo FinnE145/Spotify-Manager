@@ -27,119 +27,533 @@ body.immersive {
   flex-direction: column;
 }
 
-/* -- Navbar ------------------------------------------------------- */
+/* -- Navbar (docs/specs/home-new-look-F.md §5) --------------------- */
 
-/* Bootstrap's .navbar owns the layout, background, border and link colours.
-   What survives is the fixed height the immersive pages' flex column is built
-   around, and the separator before the utility slot. */
+/* A floating bar: no stripe, no hairline. Sticky, and frosted once the page
+   has scrolled (navbar.js adds .scrolled; never on an immersive page). The
+   height is what the immersive pages' flex column and the round-trip's sticky
+   bar are built around. */
 #navbar {
-  height: 45px;
+  --nav-height: 62px;
+  position: sticky;
+  top: 0;
+  z-index: 1030;
   flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  min-height: var(--nav-height);
+  padding: 0 28px;
 }
 
-#navbar .nav-link {
+#navbar.scrolled {
+  background: var(--scrolled-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: var(--shadow-card);
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  height: var(--nav-height);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--nav-height);
+  margin-left: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.brand-mark {
+  display: block;
+  color: var(--mark);
+  transform: translateY(7.8px);
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 24px;
+}
+
+#navbar .tabs {
+  display: flex;
+  flex-direction: row;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
   font-size: 14px;
+  font-weight: 500;
 }
 
-/* Both navbar icons -- one an <a>, one a <button> -- need identical box metrics
-   or they sit at different heights. Measured 2px apart before this: an inline
-   <a> and a block <button> resolve their line boxes differently even at the
-   same font-size. inline-flex makes each an equal-height box that the utility
-   bar's own align-items centers, and it also neutralises Bootstrap Icons'
-   `vertical-align: -.125em`, which does not apply to a flex item. */
-#navbar a.nav-icon,
-#navbar .nav-icon-button {
+.tab {
+  display: block;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  color: var(--nav-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab.active {
+  background: var(--glass);
+  border-color: var(--glass-edge);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Theme D's pill has no edge. */
+[data-bs-theme="dark"] .tab.active {
+  border-color: transparent;
+}
+
+.round-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
-  line-height: 1;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: none;
-  background: none;
-  color: var(--bs-body-color);
+  border: 1px solid var(--glass-edge);
+  border-radius: 17px;
+  background: var(--chip-bg);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-/* The gear is not a .nav-link, so Bootstrap's .active does nothing for it --
-   it needs its own rule or /dev pages lose their navbar indicator entirely. */
-#navbar a.nav-icon.active {
-  color: var(--bs-emphasis-color);
+.bell-dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
 }
 
-/* Bootstrap has no hover dropdown -- it was removed in v4 deliberately, and its
-   JS trigger would swallow the click that has to reach /dev. The menu's whole
-   appearance is still Bootstrap's .dropdown-menu; only the trigger is ours.
-   :focus-within is not optional garnish -- :hover alone leaves the menu
-   unreachable by keyboard. No margin above the menu, or the pointer crosses a
-   dead gap on its way down and the menu closes under it. */
-.nav-dev:hover > .dropdown-menu,
-.nav-dev:focus-within > .dropdown-menu {
+.bell-dot.is-new {
+  background: var(--accent);
+}
+
+/* Seen is a grey ring, not a grey disc. */
+.bell-dot.is-seen {
+  border: 1.5px solid var(--muted);
+}
+
+.search-field {
+  width: 220px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 17px;
+  background: var(--search-bg);
+  color: var(--search-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.search-field::placeholder {
+  color: var(--search-ink);
+}
+
+.search-toggle {
+  display: none;
+}
+
+/* -- Menus --------------------------------------------------------- */
+
+.menu-anchor {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1040;
+  min-width: 220px;
+  max-height: 75vh;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  background: var(--menu-bg);
+  box-shadow: var(--shadow-menu);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+
+.menu-item {
   display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
 }
 
-/* The dev icon is wrapped in .nav-dev for the hover menu, and a block wrapper
-   makes the utility bar centre the *wrapper* rather than the icon -- measured
-   1.6px off the toggle beside it. Making the wrapper a flex box of its own puts
-   the anchor back on the same centre line. */
-.nav-dev {
-  display: flex;
-  align-items: center;
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--empty);
+  color: var(--ink);
 }
 
-/* Same centre-line fix as .nav-dev; the account menu is Bootstrap's own click
-   dropdown, so it needs no hover rules. The dev sign-in's label is plain text. */
-.nav-account {
-  display: flex;
-  align-items: center;
-}
-
-#navbar span.nav-icon {
-  font-size: 0.8rem;
-  color: var(--bs-secondary-color);
-}
-
-.nav-account form {
+.menu form {
   margin: 0;
 }
 
-.nav-dev > .dropdown-menu {
-  top: 100%;
-  right: 0;
-  left: auto;
-  margin-top: 0;
+.menu-head {
+  display: flex;
+  flex-direction: column;
+  padding: 7px 10px 9px;
 }
 
-#navbar .nav-icon-button:hover,
-#navbar a.nav-icon:hover {
-  color: var(--bs-emphasis-color);
+.menu-head span,
+.bell-sub,
+.menu-note {
+  color: var(--muted);
 }
 
-/* The icons fill in on hover. This has to go through the codepoint rather than
-   a .bi- class swap, because the class is set in markup (the dev icon) or by
-   theme.js (the toggle), and CSS cannot change a class from a hover state.
-   \f494 is bi-moon-fill, \f5a1 is bi-sun-fill. */
-#navbar .nav-icon-button:hover .bi-moon::before {
-  content: "\f494";
+.menu-note {
+  margin: 0;
+  padding: 7px 10px;
 }
 
-#navbar .nav-icon-button:hover .bi-sun::before {
-  content: "\f5a1";
+.menu-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
 }
 
-/* \f5c2 is bi-terminal-fill. bi-code-slash was the first choice here and had to
-   be dropped: Bootstrap Icons ships no filled variant of it, so it could not
-   match the other two. */
-#navbar a.nav-icon:hover .bi-terminal::before {
-  content: "\f5c2";
+.theme-control {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--empty);
 }
 
-/* Nav links take the same faint underline on hover as every other link. */
-#navbar .nav-link:hover,
-#navbar .navbar-brand:hover {
-  text-decoration: underline;
-  text-decoration-color: rgba(var(--bs-emphasis-color-rgb), 0.35);
-  text-underline-offset: 0.2em;
+.theme-control button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theme-control button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bell-menu {
+  width: 320px;
+}
+
+.bell-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bell-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.bell-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.bell-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bell-actions form {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+
+.bell-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+}
+
+/* -- The banner slot ------------------------------------------------ */
+
+.banner-slot {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  order: 0;
+}
+
+.topbar-right {
+  order: 1;
+}
+
+#navbar.banner-below .banner-slot {
+  order: 2;
+  flex-basis: 100%;
+  padding-bottom: 8px;
+}
+
+.banner-slot .notice-list {
+  min-width: 0;
+}
+
+.banner-slot .notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.banner-slot .notice:nth-child(n + 2) {
+  display: none;
+}
+
+.banner-slot .notice.alert-dismissible {
+  padding-right: 40px;
+}
+
+.banner-slot .notice .btn-close {
+  padding: 9px 14px;
+  font-size: 9px;
+}
+
+.banner-slot .notice-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.banner-slot .notice:hover .notice-text,
+.banner-slot .notice:focus-within .notice-text,
+.banner-slot .notice:focus .notice-text {
+  overflow: visible;
+  white-space: normal;
+}
+
+/* The +n button opens the rest as a menu under the first. */
+.banner-slot.open .notice-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: 1040;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(560px, 90vw);
+  transform: translateX(-50%);
+  padding: 6px;
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  background: var(--menu-bg);
+  box-shadow: var(--shadow-menu);
+}
+
+.banner-slot.open .notice:nth-child(n + 2) {
+  display: flex;
+}
+
+.banner-slot.open .notice-text {
+  white-space: normal;
+}
+
+.notice-more {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.icon {
+  flex: none;
+}
+
+/* -- The phone's tab bar -------------------------------------------- */
+
+.tabbar {
+  display: none;
+}
+
+/* -- Widths --------------------------------------------------------- */
+
+@media (max-width: 1199.98px) {
+  .banner-slot {
+    order: 2;
+    flex-basis: 100%;
+    padding-bottom: 8px;
+  }
+
+  .search-toggle {
+    display: inline-flex;
+  }
+
+  .nav-search {
+    display: none;
+  }
+
+  #navbar.search-open .nav-search {
+    display: block;
+    position: absolute;
+    top: calc(var(--nav-height) - 8px);
+    right: 28px;
+    z-index: 1040;
+  }
+
+  #navbar.search-open .search-field {
+    background: var(--menu-bg);
+    width: min(360px, calc(100vw - 56px));
+  }
+
+  #navbar .tab {
+    padding: 7px 10px;
+  }
+
+  .topbar-left {
+    gap: 14px;
+  }
+}
+
+@media (max-width: 919.98px) {
+  #navbar {
+    padding: 0 16px;
+  }
+
+  #navbar .tabs {
+    display: none;
+  }
+
+  #navbar.search-open .nav-search {
+    right: 16px;
+  }
+
+  #navbar.search-open .search-field {
+    width: calc(100vw - 32px);
+  }
+
+  .round-button {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
+
+  body:not(.immersive) {
+    padding-bottom: 84px;
+  }
+
+  body:not(.immersive) .tabbar {
+    position: fixed;
+    right: 10px;
+    bottom: 12px;
+    left: 10px;
+    z-index: 1030;
+    display: flex;
+    align-items: center;
+    height: 60px;
+    padding: 0 4px;
+    border: 1px solid var(--glass-edge);
+    border-radius: 22px;
+    background: var(--tabbar-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    backdrop-filter: blur(18px) saturate(1.3);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  }
+
+  .tabbar-item,
+  .tabbar-more {
+    flex: 1;
+  }
+
+  .tabbar-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .tabbar-item.active {
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .tabbar-item.active .icon {
+    color: #007D58;
+    stroke-width: 2.2;
+  }
+
+  .more-menu {
+    top: auto;
+    bottom: calc(100% + 16px);
+  }
 }
 
 /* -- Ordinary content pages -------------------------------------- */
@@ -197,9 +611,8 @@ body.immersive {
   font-size: 13px;
 }
 
-/* docs/specs/async-recompute-N.md §7.1: sits between the navbar and
-   {% block content %} in base.html, outside .page, so it needs its own rule
-   rather than .page .error -- same color, own placement. */
+/* The notices of a page with no navbar, above its form
+   (async-recompute-N.md §7.1, home-new-look-F.md §5.2). */
 .scoring-banner {
   padding: 6px 16px;
   color: var(--bs-danger-text-emphasis);
@@ -213,6 +626,10 @@ body.immersive {
   color: var(--bs-info-text-emphasis);
   background: var(--bs-info-bg-subtle);
   font-size: 13px;
+}
+
+body > .notice.alert {
+  margin: 12px 12px 0;
 }
 
 /* Bootstrap's .table is 1rem; Symr's pages are dense data listings and read
@@ -361,12 +778,12 @@ body.immersive {
   margin-bottom: 0;
 }
 
-/* The round-trip's sticky action bar (ui-framework-W.md §9.9). `top: 0` is the
-   right anchor because the navbar scrolls away rather than being fixed. The
+/* The round-trip's sticky action bar (ui-framework-W.md §9.9). `top` is the
+   sticky navbar's height, so the bar stops under it. The
    background is opaque on purpose -- the page scrolls underneath it. */
 .action-bar {
   position: sticky;
-  top: 0;
+  top: 62px;
   z-index: 5;
   background: var(--bs-body-bg);
   border-bottom: 1px solid var(--bs-border-color);
@@ -616,179 +1033,6 @@ img.cover {
 
 .artist-pair [data-artist-pair-status] {
   margin-left: 8px;
-}
-
-/* The canvas is light-mode only (ui-framework-W.md §9.22): its surfaces are
-   pinned light hex below, and canvas.html scopes it data-bs-theme="light" so
-   every Bootstrap variable inside resolves to the light set too. That
-   attribute redefines the variables without applying them, so the text colour
-   is set here -- without it the card names inherited dark mode's light body
-   colour onto a white card, which is what broke. Same flex-column shape as
-   #review-app so #main can still fill the viewport.
-
-   The font metrics are the pre-Bootstrap body's, pinned here so the reboot's
-   line-height: 1.5 never reaches the workspace: labels and notes size
-   themselves from their text and are snapped to the grid, and the canvas's
-   type was tuned by hand against `normal`. Only x/y are ever stored, so this
-   is about what the drafting surface looks like, not saved data. (W verify) */
-#canvas-app {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  color: var(--bs-body-color);
-  font-family: system-ui, sans-serif;
-  font-size: 16px;
-  line-height: normal;
-}
-
-#toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--bs-border-color);
-  background: var(--bs-tertiary-bg);
-  font-size: 13px;
-}
-
-/* A narrow window wraps the toolbar by item, never mid-label. */
-#toolbar .btn,
-#toolbar label,
-#toolbar .form-check-label {
-  white-space: nowrap;
-}
-
-/* form-range is width:100% by design; on a toolbar it needs a size. */
-#toolbar .form-range {
-  width: 110px;
-}
-
-#toolbar #cutoff-input {
-  width: 5.5em;
-}
-
-#main {
-  display: flex;
-  flex: 1; /* fills the viewport below the navbar + toolbar (immersive column) */
-  min-height: 0;
-}
-
-#tray {
-  width: 126px; /* 180 * 0.7, matching the card size reduction */
-  flex: none;
-  overflow-y: auto;
-  border-right: 1px solid #ccc;
-  padding: 8px;
-  background: #fafafa;
-}
-
-#viewport {
-  position: relative;
-  flex: 1;
-  overflow: hidden;
-  background-color: #eee;
-  /* Dotted snap grid. background-size/position are set in JS to track pan/zoom. */
-  background-image: radial-gradient(circle, #c2c2c2 1.1px, transparent 1.4px);
-  background-size: 17.5px 17.5px;
-  cursor: default;
-}
-
-#viewport.panning {
-  cursor: grab;
-}
-
-#world {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
-}
-
-.canvas-card {
-  position: absolute;
-  border: 1px solid #999;
-  border-radius: 6px;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.15);
-  overflow: hidden;
-  cursor: grab;
-  user-select: none;
-}
-
-.canvas-card.tray-card {
-  position: static;
-  margin: 0 auto 10px;
-}
-
-.canvas-card img {
-  width: 100%;
-  aspect-ratio: 1 / 1; /* square cover, matching Spotify's square art */
-  object-fit: cover;
-  display: block;
-  pointer-events: none;
-}
-
-.canvas-card .name {
-  padding: 2px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: center;
-  pointer-events: none;
-}
-
-.canvas-card .note {
-  padding: 1px 6px;
-  font-size: 11px;
-  line-height: 1.2;
-  text-align: left; /* notes read left-aligned, unlike the centered name */
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: #333;
-}
-
-.canvas-card .note:focus {
-  outline: none;
-  background: #fffef2;
-}
-
-.canvas-card.selected {
-  outline: 3px solid #3b82f6;
-}
-
-.radius-circle {
-  position: absolute;
-  border-radius: 50%;
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.35);
-  pointer-events: none;
-}
-
-.label {
-  position: absolute;
-  display: flex;
-  align-items: center; /* vertically center text within the grid-sized box */
-  justify-content: center; /* and horizontally */
-  text-align: center;
-  font-weight: 600;
-  background: rgba(255, 235, 150, 0.85);
-  border: 1px solid #d8b800;
-  border-radius: 4px;
-  cursor: grab;
-  white-space: pre-wrap;
-}
-
-.label.selected {
-  outline: 3px solid #3b82f6;
-}
-
-#marquee {
-  position: absolute;
-  border: 1px dashed #3b82f6;
-  background: rgba(59, 130, 246, 0.08);
-  pointer-events: none;
 }
 
 /* -- Canonical review queue ---------------------------------------- */

@@ -1,73 +1,108 @@
-{# The site's navbar. base.html includes it, and so does auth/base.html for a signed-in
-   account (docs/specs/everyone-settings-AE1.md §8), whose pages answer under a strict
-   CSP: nothing here may be inline script or style, or load from off the site. The search
-   box is left out where `navbar_search` is false, since its dropdown draws Spotify cover
-   images, which that CSP's img-src does not allow. #}
-  <nav id="navbar" class="navbar navbar-expand bg-body-tertiary border-bottom py-0">
-    <div class="container-fluid">
-      <div class="d-flex align-items-center gap-3">
-        <a class="navbar-brand mb-0 fs-6 fw-bold" href="{{ url_for('index') }}">Symr</a>
-        <ul class="navbar-nav flex-row gap-3">
-          <li class="nav-item"><a class="nav-link p-0 {{ 'active' if active == 'home' }}" href="{{ url_for('index') }}">Home</a></li>
-          {# The same list the home page's cards render from (app.py's _NAV_PAGES), so the two cannot drift. #}
-          {% for endpoint, label in nav_pages %}
-          <li class="nav-item"><a class="nav-link p-0 {{ 'active' if active == endpoint }}" href="{{ url_for(endpoint) }}">{{ label }}</a></li>
-          {% endfor %}
-        </ul>
-      </div>
-      <div class="nav-utility d-flex align-items-center gap-3">
-        {% if navbar_search is not defined or navbar_search %}
-        <form method="get" action="{{ url_for('search_page') }}" class="nav-search" id="nav-search-form">
-          {# On /search this box IS the page's search box -- search.html has none of its own,
-             so the navbar one carries the current query. Keyed on the endpoint, not on `q`
-             simply being defined: /grouping passes its own unrelated `q`. #}
-          <div class="input-group input-group-sm">
-            <input type="text" class="form-control" name="q" placeholder="Search" aria-label="Search"
-                   id="nav-search-input" autocomplete="off"
-                   value="{{ q if request.endpoint == 'search_page' else '' }}">
-            <button class="btn btn-outline-secondary" type="submit" aria-label="Search">&rarr;</button>
+{# The site's navbar (docs/specs/home-new-look-F.md §5). base.html includes it, and so does
+   auth/base.html for a signed-in account, whose pages answer under a strict CSP: nothing
+   here may be inline script or style, or load from off the site. The search box is left out
+   where `navbar_search` is false, since its dropdown draws Spotify cover images, which that
+   CSP's img-src does not allow. #}
+{% from "_icons.html" import icon, mark %}
+{% set current = active | default('') %}
+<nav id="navbar" class="topbar" aria-label="Site">
+  <div class="topbar-left">
+    <a class="brand" href="{{ url_for('index') }}">{{ mark(30) }}<span class="wordmark">symr</span></a>
+    <ul class="navbar-nav tabs">
+      <li><a class="tab {{ 'active' if current == 'home' }}" {% if current == 'home' %}aria-current="page"{% endif %} href="{{ url_for('index') }}">Home</a></li>
+      {% for endpoint, label in nav_pages %}
+      <li><a class="tab {{ 'active' if current == endpoint }}" {% if current == endpoint %}aria-current="page"{% endif %} href="{{ url_for(endpoint) }}">{{ label }}</a></li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div class="banner-slot" id="banner-slot">
+    <div class="notice-list" id="notice-list">{% include "auth/_notices.html" %}</div>
+    <button type="button" class="notice-more" id="notice-more" aria-expanded="false" hidden></button>
+  </div>
+
+  <div class="topbar-right">
+    {% if navbar_search is not defined or navbar_search %}
+    <button type="button" class="round-button search-toggle" id="search-toggle" aria-expanded="false"
+            aria-controls="nav-search-form" aria-label="Search">{{ icon('search', 19) }}</button>
+    <form method="get" action="{{ url_for('search_page') }}" class="nav-search" id="nav-search-form">
+      {# On /search this box IS the page's search box -- search.html has none of its own,
+         so the navbar one carries the current query. Keyed on the endpoint, not on `q`
+         simply being defined: /grouping passes its own unrelated `q`. #}
+      <input type="text" class="search-field" name="q" placeholder="Search" aria-label="Search"
+             id="nav-search-input" autocomplete="off"
+             value="{{ q if request.endpoint == 'search_page' else '' }}">
+      <button class="visually-hidden" type="submit">Search</button>
+      <div id="nav-search-dropdown" class="search-dropdown" hidden></div>
+    </form>
+    {% endif %}
+
+    {% if auth_principal %}
+    <div class="menu-anchor nav-bell">
+      <button type="button" class="round-button" id="bell-button" data-menu="bell-menu"
+              aria-expanded="false" aria-controls="bell-menu" aria-label="Notifications">
+        {{ icon('bell', 16) }}<span class="bell-dot" id="bell-dot" hidden></span>
+      </button>
+      <div class="menu bell-menu" id="bell-menu" hidden><p class="menu-note">Loading</p></div>
+    </div>
+
+    <div class="menu-anchor nav-account">
+      <button type="button" class="round-button account-button" data-menu="account-menu"
+              aria-expanded="false" aria-controls="account-menu" aria-label="Account">
+        {%- if nav_account and nav_account.initial %}{{ nav_account.initial }}{% else %}{{ icon('user', 16) }}{% endif -%}
+      </button>
+      <div class="menu account-menu" id="account-menu" hidden>
+        {% if nav_account %}
+        <div class="menu-head">
+          <strong>{{ nav_account.name }}</strong>
+          <span>{% if nav_account.connected %}Spotify connected{% else %}Spotify not connected{% endif %}</span>
+        </div>
+        {% endif %}
+        {% if auth_principal.kind == 'user' %}
+        <a class="menu-item" href="/account">Account</a>
+        <a class="menu-item" href="{{ url_for('settings') }}">Settings</a>
+        {% endif %}
+        {% if advanced_on %}<a class="menu-item" href="{{ url_for('advanced_index') }}">Advanced</a>{% endif %}
+        {% if auth_principal.kind == 'user' %}
+        {% if auth_principal.is_admin %}<a class="menu-item" href="{{ url_for('admin_index') }}">Admin</a>{% endif %}
+        {% else %}
+        {# The dev sign-in (dev checkout only) has no account page; its own page is where
+           it signs out. #}
+        <a class="menu-item" href="{{ url_for('admin_index') }}">admin</a>
+        <a class="menu-item" href="/dev-login">dev</a>
+        {% endif %}
+        <div class="menu-theme">
+          <span id="theme-label">Theme</span>
+          <div class="theme-control" id="theme-toggle" role="group" aria-labelledby="theme-label">
+            <button type="button" data-theme-choice="dark">Dark</button>
+            <button type="button" data-theme-choice="light">Light</button>
+            <button type="button" data-theme-choice="auto">Auto</button>
           </div>
-          <div id="nav-search-dropdown" class="search-dropdown" hidden></div>
-        </form>
-        {% endif %}
-        <button type="button" id="theme-toggle" class="nav-icon nav-icon-button"
-                aria-label="Toggle light and dark"><i id="theme-icon" class="bi bi-moon"></i></button>
-        {% if auth_principal %}
-        {# Click-to-open on purpose (unlike the hover gear beside it). The dev sign-in
-           (dev checkout only) has no account page, so it gets a plain label. #}
-        <div class="nav-account dropdown">
-          {% if auth_principal.kind == 'user' %}
-          <button type="button" class="nav-icon nav-icon-button" data-bs-toggle="dropdown"
-                  aria-expanded="false" aria-label="Account"><i class="bi bi-person-circle"></i></button>
-          <ul class="dropdown-menu dropdown-menu-end">
-            <li><a class="dropdown-item" href="/account">Account</a></li>
-            {% if auth_principal.is_admin %}<li><a class="dropdown-item" href="{{ url_for('admin_index') }}">Admin</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('settings') }}">Settings</a></li>
-            <li><form method="post" action="/account/sign-ins/{{ auth_principal.sign_in_id }}/revoke">
-              <button type="submit" class="dropdown-item">Sign out</button></form></li>
-          </ul>
-          {% else %}
-          {# A link to the dev sign-in's own page, which is where it signs out. #}
-          <a class="nav-icon" href="{{ url_for('admin_index') }}">admin</a>
-          <a class="nav-icon" href="/dev-login" title="Dev sign-in">dev</a>
-          {% endif %}
         </div>
-        {% endif %}
-        {# Only while Advanced options are on (advanced-mode-AF1.md §2.2). Click still goes to
-           /advanced; hover reveals the pages. Bootstrap's own dropdown JS cannot do this --
-           data-bs-toggle intercepts the click, which is exactly the click that must reach
-           /advanced. See style.css. #}
-        {% if advanced_on %}
-        <div class="nav-dev dropdown">
-          <a href="{{ url_for('advanced_index') }}" class="nav-icon {{ 'active' if active and active.startswith('advanced') }}"
-             title="Advanced" aria-label="Advanced"><i class="bi bi-terminal"></i></a>
-          <ul class="dropdown-menu dropdown-menu-end">
-            {% for endpoint, name, blurb in advanced_pages %}
-            <li><a class="dropdown-item {{ 'active' if active == endpoint }}" href="{{ url_for(endpoint) }}">{{ name }}</a></li>
-            {% endfor %}
-          </ul>
-        </div>
+        {% if auth_principal.kind == 'user' %}
+        <form method="post" action="/account/sign-ins/{{ auth_principal.sign_in_id }}/revoke">
+          <button type="submit" class="menu-item">Sign out</button></form>
         {% endif %}
       </div>
     </div>
-  </nav>
+    {% endif %}
+  </div>
+</nav>
+
+{# The phone's tab bar (§5.1). Hidden above the phone breakpoint and on immersive pages. #}
+<nav class="tabbar" aria-label="Pages">
+  {% set phone_tabs = [('index', 'home', 'Home', 'house'), ('playlists_page', 'playlists_page', 'Playlists', 'list-music'),
+                       ('plays_page', 'plays_page', 'Plays', 'history'), ('grouping_page', 'grouping_page', 'Grouping', 'layers')] %}
+  {% for endpoint, key, label, glyph in phone_tabs %}
+  <a class="tabbar-item {{ 'active' if current == key }}" {% if current == key %}aria-current="page"{% endif %} href="{{ url_for(endpoint) }}">{{ icon(glyph, 21) }}<span>{{ label }}</span></a>
+  {% endfor %}
+  <div class="menu-anchor tabbar-more">
+    <button type="button" class="tabbar-item {{ 'active' if current in ('import_page', 'canvas', 'generations_page') }}"
+            data-menu="more-menu" aria-expanded="false" aria-controls="more-menu">{{ icon('ellipsis', 21) }}<span>More</span></button>
+    <div class="menu more-menu" id="more-menu" hidden>
+      {% for endpoint, label in nav_pages if endpoint in ('import_page', 'canvas', 'generations_page') %}
+      <a class="menu-item" href="{{ url_for(endpoint) }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+</nav>

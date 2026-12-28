@@ -28,6 +28,18 @@ and data; **this spec wins over both**, and says so where it differs.
 - Its `home_cache` table, account-side: not built, an in-process cache is enough (§9.3).
 - Its catch-all heuristic: not used. Symr already asks for the playlist at setup.
 
+**Where the implementation departed** (2026-12-24):
+- §11: the two minute cards (2, 3) have no hover (the owner, at the hover check), though the handoff proposed one.
+- §10/§11: no card links anywhere, the hero included.
+- Hovers (the owner, at the check): a bar chart lights up only the bar, a year-wheel day changes colour without
+  thickening, and a list row's shade is rounded and runs 8 px past its content each side.
+- The canvas's rules moved from `style.css` to `static/css/canvas.css` (the owner's request).
+- Card 24 needs at least twelve months of plays.
+- Card 20 needs an import or 365 covered days, so that scrobbles alone don't make everything "new".
+- The account menu's name is the Spotify display name, else the email.
+- `scrobbling` "failing" is the last three polls having errored.
+- A signed-out page follows the system through `data-theme-system`.
+
 ---
 
 ## 1. What this step is
@@ -150,6 +162,7 @@ and `lift` of `dark`, the ring test of `cover_border`), without the board tools 
 an image in, values out, no database, no network, imports nothing project-level. It must reproduce the handoff's
 palettes: its 175 vectors are run once against `~/symr-handoff` at Implement and the result written here; the suite
 gets generated images instead, since the test covers are not ours to publish.
+**Run 2026-12-23: all 175 vectors match.**
 
 ### 6.2 The fetcher
 `covers.py`, the only module that downloads an image. A coalescing worker, like `scoring`'s and not a job (it never

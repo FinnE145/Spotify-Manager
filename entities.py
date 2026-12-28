@@ -39,8 +39,8 @@ _MONTH_DAYS = 30
 
 
 def play_stats(conn, track_ids):
-    """{"total", "month", "week", "data_through"} over every play resolving
-    to any of track_ids, through played_uri_track so relinked uris count.
+    """{"total", "month", "week", "data_through"} over every counted play (30 seconds
+    or more; `data_through` reads every row) resolving to any of track_ids, through played_uri_track so relinked uris count.
     Windows are past 7/30 days relative to now; when data_through predates a
     window's start that window is None (the play_stats macro renders "—"),
     so a stale export reads differently from a genuine zero. total is never
@@ -61,9 +61,9 @@ def play_stats(conn, track_ids):
                SUM(CASE WHEN p.ts >= ? THEN 1 ELSE 0 END) AS week
         FROM play p
         JOIN played_uri_track x ON x.uri = p.spotify_track_uri
-        WHERE x.track_id IN ({placeholders})
+        WHERE x.track_id IN ({placeholders}) AND p.ms_played >= ?
         """,
-        [month_start, week_start, *track_ids],
+        [month_start, week_start, *track_ids, play_context.MIN_COUNTED_MS],
     ).fetchone()
 
     month = row["month"] or 0

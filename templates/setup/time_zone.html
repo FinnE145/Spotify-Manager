@@ -1,0 +1,15 @@
+{% extends "setup/base.html" %}
+{% from "setup/_macros.html" import form, nav %}
+{% block heading %}Is this timezone right?{% endblock %}
+{% block body %}
+<p>Click confirm or edit it below. Changeable anytime in settings.</p>
+{% call form(step) %}
+<label class="form-label visually-hidden" for="zone">Time zone</label>
+<select id="zone" name="zone" class="form-select"{% if not saved %} data-detect{% endif %}>
+  {% for name in zones %}
+  <option value="{{ name }}"{% if name == zone %} selected{% endif %}>{{ name }}</option>
+  {% endfor %}
+</select>
+{% endcall %}
+{{ nav(step, can_back, "Confirm") }}
+{% endblock %}

@@ -2,6 +2,7 @@
 
 {% block title %}Symr | Org Canvas{% endblock %}
 {% block body_class %}immersive{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/canvas.css') }}">{% endblock %}
 
 {% block content %}
   {# data-bs-theme="light" is Bootstrap's own scoping: every colour variable

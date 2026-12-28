@@ -546,7 +546,9 @@ def test_min_played_ms_excludes_short_plays_from_every_context_count(client, con
     ctx_play(conn, "t1", PLAYLIST, days_ago(2), ms_played=200_000)
     seed_context(conn, PLAYLIST)
 
-    assert listing(client)["items"][0]["plays"]["total"] == 2
+    # home-new-look-F.md §8: from 30,000 ms unless the request says otherwise.
+    assert listing(client)["items"][0]["plays"]["total"] == 1
+    assert listing(client, "?min_played_ms=0")["items"][0]["plays"]["total"] == 2
     assert listing(client, "?min_played_ms=30000")["items"][0]["plays"]["total"] == 1
     lists = get(client, "/api/v1/playlists?min_played_ms=30000")["items"]
     assert lists[0]["metrics"]["context_plays"]["total"] == 1

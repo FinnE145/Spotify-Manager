@@ -1,0 +1,6 @@
+{% from "home/_svg.html" import svg %}
+{% from "home/_card.html" import gap %}
+<section class="hcard titled">
+  <header><h2>Relative listening</h2><p>Past 7 days{{ gap(card.gap) }}, overall change normalized</p></header>
+  {{ svg(card.svg, "relative") }}
+</section>

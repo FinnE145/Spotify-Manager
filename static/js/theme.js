@@ -1,38 +1,46 @@
-// docs/specs/ui-framework-W.md §4: the light/dark toggle.
+// The Dark / Light / Auto control in the account menu
+// (docs/specs/home-new-look-F.md §4).
 //
-// The *initial* value is not set here -- it is set by an inline script in
-// base.html's <head>, and that placement is load-bearing. An external file,
-// even one loaded synchronously, leaves a window in which the document paints
-// light before a stored dark choice lands, and the flash happens on every
-// page load. This file owns only the click, which has no such constraint.
+// The *initial* value is not set here -- it is set by an inline script in the
+// page's <head>, and that placement is load-bearing. An external file, even one
+// loaded synchronously, leaves a window in which the document paints light
+// before a stored dark choice lands. This file owns the control and follows a
+// system change while on Auto.
 //
-// Three states, two stored values: "light" and "dark" are explicit choices,
-// and the *absence* of the key means follow the system. That is why the
-// toggle writes a value but the inline script falls back to a media query
-// rather than to a default string.
+// Three states, two stored values: "light" and "dark" are explicit choices, and
+// the *absence* of the key means Auto, which follows the system.
 document.addEventListener("DOMContentLoaded", () => {
-  const btn = document.getElementById("theme-toggle");
-  const icon = document.getElementById("theme-icon");
-  if (!btn || !icon) return;
+  const control = document.getElementById("theme-toggle");
+  if (!control) return;
   const root = document.documentElement;
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
 
-  const render = () => {
-    const dark = root.getAttribute("data-bs-theme") === "dark";
-    // The button shows the theme it switches *to*, not the one in force.
-    icon.className = dark ? "bi bi-sun" : "bi bi-moon";
-    btn.title = dark ? "Switch to light" : "Switch to dark";
+  // localStorage throws outright in some privacy modes.
+  const stored = () => {
+    try { return localStorage.getItem("symr_theme"); } catch (e) { return null; }
+  };
+  let choice = stored() || "auto";
+
+  const apply = () => {
+    const dark = choice === "auto" ? system.matches : choice === "dark";
+    root.setAttribute("data-bs-theme", dark ? "dark" : "light");
+    control.querySelectorAll("[data-theme-choice]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.themeChoice === choice));
+    });
   };
 
-  btn.addEventListener("click", () => {
-    const next = root.getAttribute("data-bs-theme") === "dark" ? "light" : "dark";
-    root.setAttribute("data-bs-theme", next);
-    // localStorage throws outright in some privacy modes; a failed *write*
-    // must still leave the page on the theme the click asked for.
+  control.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-theme-choice]");
+    if (!button) return;
+    choice = button.dataset.themeChoice;
+    // A failed *write* must still leave the page on the theme the click asked for.
     try {
-      localStorage.setItem("symr_theme", next);
-    } catch (e) {}
-    render();
+      if (choice === "auto") localStorage.removeItem("symr_theme");
+      else localStorage.setItem("symr_theme", choice);
+    } catch (err) {}
+    apply();
   });
 
-  render();
+  system.addEventListener("change", () => { if (choice === "auto") apply(); });
+  apply();
 });

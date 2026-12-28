@@ -1,0 +1,7 @@
+{% from "home/_svg.html" import svg %}
+{% from "home/_card.html" import gap %}
+<section class="hcard caption-card clock">
+  <div class="caption">{{ card.wide.caption }}{{ gap(card.wide.gap) }}</div>
+  <div class="v-wide">{{ svg(card.wide.svg, "clock-w") }}</div>
+  <div class="v-narrow">{{ svg(card.narrow.svg, "clock-n") }}</div>
+</section>

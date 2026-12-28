@@ -41,7 +41,7 @@ ESTIMATE_MINUTES = 15
 #: the playlist pages (20 to 22) open as soon as the pull has listed the playlists, and the
 #: wait comes last, skipped when there is nothing left to wait for.
 STEPS = (
-    "how_long", "have_export", "upload", "request_new", "request_export", "app_1", "app_2",
+    "how_long", "time_zone", "have_export", "upload", "request_new", "request_export", "app_1", "app_2",
     "app_3", "app_credentials", "connect", "likes", "tired", "no_generations", "restore",
     "others", "advanced", "scrobbler", "loader", "generations", "catch_all", "to_listen",
     "wait", "done",
@@ -100,6 +100,7 @@ PROBLEMS = {
     "pick_one": "Choose an answer.",
     "pick_some": "Choose at least one.",
     "no_back": "There is no page before this one.",
+    "bad_zone": "Choose a time zone from the list.",
     "client_id": "The client ID is letters and digits only.",
     "client_secret": "Enter the client secret.",
     "no_app": "Save the app's client ID and secret first.",
@@ -222,7 +223,7 @@ def only_just_play(likes):
 def path(conn):
     """The pages this account goes through, in order, from its answers so far."""
     have = answer(conn, "have_export")
-    pages = ["how_long", "have_export"]
+    pages = ["how_long", "time_zone", "have_export"]
     pages += ["upload", "request_new"] if have == "yes" else ["request_export"]
     pages += ["app_1", "app_2", "app_3", "app_credentials", "connect", "likes"]
     likes = answer(conn, "likes")
@@ -500,7 +501,11 @@ def page_data(conn, step):
         # into this page once they are in.
         data.update(list_wait=True, wait=wait_state(conn))
         return data
-    if step == "have_export":
+    if step == "time_zone":
+        # A zone already confirmed stays chosen; otherwise the page takes the browser's.
+        data.update(zone=db.time_zone(conn), zones=db.time_zones(),
+                    saved=db.get_meta(conn, db.TIME_ZONE_KEY) is not None)
+    elif step == "have_export":
         data["have_export"] = answer(conn, "have_export")
     elif step == "upload":
         data["history"] = history_state(conn)
@@ -798,6 +803,14 @@ def _pick_playlist(step, question, key):
     return handler
 
 
+def _time_zone(conn, form, fresh):
+    try:
+        db.set_time_zone(conn, form.get("zone", ""))
+    except ValueError:
+        return Outcome(problem="bad_zone")
+    return _go(conn, "time_zone")
+
+
 def _done(conn, form, fresh):
     db.set_meta(conn, DONE_KEY, "1")
     set_step(conn, "done")
@@ -806,6 +819,7 @@ def _done(conn, form, fresh):
 
 _HANDLERS = {
     "how_long": _plain_continue("how_long"),
+    "time_zone": _time_zone,
     "have_export": _have_export,
     "upload": _plain_continue("upload"),
     "request_new": _request_new,

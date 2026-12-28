@@ -1,0 +1,11 @@
+{% from "home/_svg.html" import svg %}
+<section class="hcard ranks">
+  <div class="v-wide">
+    <div class="ranks-head"><div class="hlabel">{{ card.wide.title }}</div><span class="mins">mins</span></div>
+    {{ svg(card.wide.svg, slot ~ "-w") }}
+  </div>
+  <div class="v-narrow">
+    <div class="ranks-head"><div class="hlabel">{{ card.narrow.title }}</div><span class="mins">mins</span></div>
+    {{ svg(card.narrow.svg, slot ~ "-n") }}
+  </div>
+</section>

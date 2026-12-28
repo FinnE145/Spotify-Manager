@@ -1,0 +1,33 @@
+{#- Draws home_view's marks. Every name is escaped by Jinja; nothing here takes markup.
+    Colours are classes (home.css), so no template carries a style attribute. -#}
+{% macro shape(m, id) -%}
+{%- set extra %}{% if m.tip %} data-tip="{{ m.tip }}"{% endif %}{% if m.passive %} pointer-events="none"{% endif %}{% if m.o is defined %} opacity="{{ m.o }}"{% endif %}{% endset -%}
+{%- if m.t == 'rect' -%}
+<rect x="{{ m.x }}" y="{{ m.y }}" width="{{ m.w }}" height="{{ m.h }}"{% if m.rx %} rx="{{ m.rx }}"{% endif %} class="{{ m.c }}"{{ extra }}/>
+{%- elif m.t == 'circle' -%}
+<circle cx="{{ m.x }}" cy="{{ m.y }}" r="{{ m.r }}" class="{{ m.c }}"{{ extra }}/>
+{%- elif m.t == 'line' -%}
+<line x1="{{ m.x1 }}" y1="{{ m.y1 }}" x2="{{ m.x2 }}" y2="{{ m.y2 }}" class="{{ m.c }}" stroke-width="{{ m.width }}"{% if m.dash %} stroke-dasharray="{{ m.dash }}"{% endif %}{% if m.cap %} stroke-linecap="{{ m.cap }}"{% endif %}{{ extra }}/>
+{%- elif m.t == 'path' -%}
+{% if m.c == 'summer' %}<defs><radialGradient id="{{ id }}-sum" gradientUnits="userSpaceOnUse" cx="194" cy="142" r="122"><stop offset="0.53" class="stop-accent" stop-opacity="0.18"/><stop offset="1" class="stop-accent" stop-opacity="0"/></radialGradient></defs>{% endif %}<path d="{{ m.d }}" class="{{ m.c }}"{% if m.c == 'summer' %} fill="url(#{{ id }}-sum)"{% endif %}{% if m.width %} stroke-width="{{ m.width }}"{% endif %}{% if m.dash %} stroke-dasharray="{{ m.dash }}"{% endif %}{% if m.cap %} stroke-linecap="{{ m.cap }}" stroke-linejoin="round"{% endif %}{{ extra }}/>
+{%- elif m.t == 'text' -%}
+<text x="{{ m.x }}" y="{{ m.y }}" font-size="{{ m.size }}" text-anchor="{{ m.anchor }}" font-weight="{{ m.weight }}" class="{{ m.c }}{% if m.num %} num{% endif %}"{{ extra }}>{{ m.s }}</text>
+{%- elif m.t == 'image' -%}
+<clipPath id="{{ id }}"><rect x="{{ m.x }}" y="{{ m.y }}" width="{{ m.w }}" height="{{ m.h }}" rx="{{ m.rx }}"/></clipPath>
+<image href="{{ m.href }}" x="{{ m.x }}" y="{{ m.y }}" width="{{ m.w }}" height="{{ m.h }}" preserveAspectRatio="xMidYMid slice" clip-path="url(#{{ id }})"{{ extra }}/>
+{%- elif m.t == 'icon' -%}
+<g transform="translate({{ m.x }},{{ m.y }}) scale({{ m.s }})" class="gap-icon" data-tip="{{ m.tip }}"><rect width="24" height="24" class="hit"/><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></g>
+{%- elif m.t == 'clip' -%}
+<clipPath id="{{ id }}"><rect x="{{ m.x }}" y="{{ m.y }}" width="{{ m.w }}" height="{{ m.h }}" rx="{{ m.rx }}"/></clipPath>
+<g clip-path="url(#{{ id }})" pointer-events="none">{% for item in m["items"] %}{{ shape(item, id ~ '-' ~ loop.index) }}{% endfor %}</g>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro svg(spec, id) -%}
+{%- set pad = spec.pad|default(0) -%}
+<svg class="chart" width="{{ spec.w + pad }}" height="{{ spec.h }}" viewBox="{{ -pad }} 0 {{ spec.w + pad }} {{ spec.h }}" tabindex="0" role="img" aria-label="{{ spec.summary }}">
+  {%- for m in spec.marks %}
+  {{- shape(m, id ~ '-' ~ loop.index) }}
+  {%- endfor %}
+</svg>
+{%- endmacro %}

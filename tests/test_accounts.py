@@ -122,6 +122,7 @@ def test_the_static_files_the_sign_in_pages_load_are_public(anon_client):
     assert hrefs == [
         "/static/css/vendor/bootstrap.min.css",
         "/static/css/vendor/bootstrap-icons.css",
+        "/static/css/tokens.css",
         "/static/css/style.css",
     ]
     for href in hrefs:
@@ -572,8 +573,8 @@ def test_the_account_menu_signs_out_the_current_sign_in(client, conn):
 
 def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
     # source: accounts-AB1.md §4.6 -- "With the dev sign-in (dev checkout only) the
-    # icon shows a plain dev label instead, since /account refuses it."; owner at AE1
-    # verify, 2026-12-11 -- the label links to the dev sign-in page, where it signs out
+    # icon shows a plain dev label instead, since /account refuses it."; home-new-look-F.md
+    # §5.4 -- "The dev sign-in keeps its admin and dev links" in the account menu
     from conftest import _browser
 
     dev = _browser(app)
@@ -582,7 +583,7 @@ def test_the_dev_sign_in_gets_a_label_and_no_account_menu(app):
 
     page = dev.get("/playlists").get_data(as_text=True)
 
-    assert '<a class="nav-icon" href="/dev-login" title="Dev sign-in">dev</a>' in page
+    assert '<a class="menu-item" href="/dev-login">dev</a>' in page
     assert 'href="/account"' not in page
     assert "/revoke" not in page
 

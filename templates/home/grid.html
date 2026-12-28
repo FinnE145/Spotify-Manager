@@ -1,0 +1,16 @@
+{% from "home/_svg.html" import svg %}
+<section class="hcard album-grid">
+  <div class="hlabel">Top album each day · last 4 weeks</div>
+  {{ svg(card.svg, "grid") }}
+  <div class="grid-footer">
+    {% for f in card.footer %}
+    <div class="grid-item">
+      {% if f.picture %}<img src="{{ f.picture }}" alt="">{% endif %}
+      <div>
+        <div class="name">{{ f.name }}</div>
+        <div class="num sub">{{ f.line }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>

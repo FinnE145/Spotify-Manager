@@ -159,3 +159,10 @@ Each note goes under a dated heading saying where it came from (the step and pha
 - **A multi-page flow that waits on a background job should ask whatever needs only the job's first output while
   the rest runs.** AD1's playlist questions needed the list of playlists, written in the pull's first seconds, not
   the contents. Proposed home: `phases/plan.md`, beside the one-decision-per-page advice.
+
+## 2026-12-24 — found while implementing Symr's F
+
+- **An implement session that writes UI needs a browser it can screenshot with.** On fe-pro `agent` has none
+  (Playwright's Chromium lacks system libraries, which need root), so a font that did not apply, a global class name
+  colliding with another page's, and a gradient that drew solid black were all found by the owner. Proposed home:
+  `modules/fe-pro/` (install the libraries once) and `phases/implement.md` (look before handing over).

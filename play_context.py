@@ -21,6 +21,11 @@ import snapshot
 # for the two to be the same play. Both sources stamp the *stop* time (R §1.3)
 # but how closely they agree for one play has never been measured -- which is
 # why every import records how many contexts it could not place.
+#: A play counts from 30 seconds (home-new-look-F.md §8). Every count of an entity's
+#: plays uses it, on the site and in v1; the play log, the timeline, minute totals and
+#: scoring do not. It lives here because this is the lowest module that needs it.
+MIN_COUNTED_MS = 30000
+
 CARRY_TOLERANCE_SECONDS = 10
 
 # §4.2: a backlog of unknown contexts drains over successive polls rather than
@@ -217,14 +222,11 @@ def _window_sql(lo, hi):
 def uri_stats(conn, month_start, week_start, lo=None, hi=None, min_played_ms=None):
     """{context_uri: {total, month, week, window, last}} over every play that
     has a context. `min_played_ms` filters every count, as it does for the
-    entity `plays` metric; `window` is 0 when no range was given (the caller
+    entity `plays` metric (MIN_COUNTED_MS when None); `window` is 0 when no range was given (the caller
     decides whether that renders as None). `last` is the newest play's ts."""
     win_sql, win_params = _window_sql(lo, hi)
-    where = "context_uri IS NOT NULL"
-    where_params = []
-    if min_played_ms is not None:
-        where += " AND ms_played >= ?"
-        where_params.append(min_played_ms)
+    where = "context_uri IS NOT NULL AND ms_played >= ?"
+    where_params = [MIN_COUNTED_MS if min_played_ms is None else min_played_ms]
     rows = conn.execute(
         "SELECT context_uri, COUNT(*) AS total, SUM(ts >= ?) AS month, SUM(ts >= ?) AS week, "
         f"SUM({win_sql}) AS win, MAX(ts) AS last FROM play WHERE {where} GROUP BY context_uri",
@@ -282,9 +284,9 @@ def track_contexts(conn, track_id):
         for r in conn.execute(
             "SELECT p.context_uri, COUNT(*), MAX(p.ts) FROM play p "
             "JOIN played_uri_track x ON x.uri = p.spotify_track_uri "
-            "WHERE x.track_id = ? AND p.context_uri IS NOT NULL "
+            "WHERE x.track_id = ? AND p.context_uri IS NOT NULL AND p.ms_played >= ? "
             "GROUP BY p.context_uri ORDER BY MAX(p.ts) DESC, p.context_uri",
-            (track_id,),
+            (track_id, MIN_COUNTED_MS),
         )
     ]
 

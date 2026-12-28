@@ -1,0 +1,6 @@
+{#- The card shells. A gap on a card with no time axis is a triangle after its window. -#}
+{% from "_icons.html" import icon %}
+
+{% macro gap(text) -%}
+{% if text %}<span class="gap-mark" tabindex="0" data-tip="{{ text }}" aria-label="Missing data">{{ icon("triangle-alert", 13) }}</span>{% endif %}
+{%- endmacro %}

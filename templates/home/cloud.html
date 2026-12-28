@@ -1,0 +1,6 @@
+{% from "home/_svg.html" import svg %}
+{% from "home/_card.html" import gap %}
+<section class="hcard caption-card">
+  <div class="caption">{{ card.window }}{{ gap(card.gap) }} · {{ card.caption }}</div>
+  {{ svg(card.svg, "cloud") }}
+</section>

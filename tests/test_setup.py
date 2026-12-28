@@ -65,7 +65,7 @@ def _connected(conn):
 
 
 def _flashes(client, path="/setup"):
-    found = re.findall(r'alert-dismissible[^>]*role="(?:alert|status)">\s*<i[^>]*></i>(.*?)<button',
+    found = re.findall(r'alert-dismissible[^>]*role="(?:alert|status)">\s*<svg.*?</svg><span class="notice-text">(.*?)</span>\s*<button',
                        client.get(path).get_data(as_text=True), re.S)
     return [html.unescape(text).strip() for text in found]
 
@@ -167,6 +167,7 @@ def test_every_page_renders_at_its_step_with_back_where_the_spec_gives_it(mid, c
 
 _HEADINGS = {
     "how_long": "Setup takes about 15 minutes",
+    "time_zone": "Is this timezone right?",
     "have_export": "Do you have your streaming history export?",
     "upload": "Upload your export",
     "request_new": "Request a new export now",
@@ -227,8 +228,8 @@ def test_a_page_not_reached_shows_the_current_one_and_a_post_to_it_changes_nothi
 def test_continue_moves_on_and_back_returns(mid, conn):
     # source: onboarding-AD1 §1 -- "Each page has Back and Continue"
     assert _post(mid, "how_long").status_code == 302
-    assert _step(conn) == "have_export"
-    _post(mid, "have_export", action="back")
+    assert _step(conn) == "time_zone"
+    _post(mid, "time_zone", action="back")
     assert _step(conn) == "how_long"
 
 
@@ -245,6 +246,7 @@ def test_back_is_refused_where_the_spec_gives_none(mid, conn, step):
 def test_progress_is_kept_and_a_returning_person_lands_where_they_left(mid, conn):
     # source: onboarding-AD1 §1 -- "a person who leaves comes back to the page they left"
     _post(mid, "how_long")
+    _post(mid, "time_zone", zone="America/Toronto")
     _post(mid, "have_export", choice="no")
     assert _step(conn) == "request_export"
     assert "Request your streaming history" in mid.get("/setup").get_data(as_text=True)
@@ -959,18 +961,18 @@ def test_the_reasons_come_in_the_specs_order(conn):
 def test_a_dismissed_age_reminder_returns_only_after_a_new_import(conn):
     # source: onboarding-AD1 §13.1 -- "a dismissed age reminder comes back once per new import"
     _import(conn, "2026-01-01T00:00:00Z")
-    assert [r["kind"] for r in suggestions.for_home(conn) if r["kind"] == "history"] == ["history"]
+    assert [r["kind"] for r in suggestions.for_bell(conn) if r["kind"] == "history"] == ["history"]
     suggestions.dismiss(conn, "history")
     conn.commit()
-    assert [r for r in suggestions.for_home(conn) if r["kind"] == "history"] == []
+    assert [r for r in suggestions.for_bell(conn) if r["kind"] == "history"] == []
     _import(conn, "2026-01-05T00:00:00Z")
-    row = [r for r in suggestions.for_home(conn) if r["kind"] == "history"]
+    row = [r for r in suggestions.for_bell(conn) if r["kind"] == "history"]
     assert [(r["reason"], r["range_end"]) for r in row] == [("age", "2026-01-05T00:00:00Z")]
 
 
 def test_the_history_card_has_two_buttons_the_second_at_the_setting(client, conn):
     # source: onboarding-AD1 §13.1 -- "the queue's two-button shape: the primary goes to /import, the secondary to /settings at the re-request setting"
-    body = client.get("/").get_data(as_text=True)
+    body = client.get("/api/notifications").get_json()["html"]
     card = re.search(r'data-suggestion="history".*?</li>', body, re.S).group(0)
     assert 'href="/import"' in card and 'href="/settings#history"' in card
     assert "No streaming history imported yet." in card
@@ -979,7 +981,7 @@ def test_the_history_card_has_two_buttons_the_second_at_the_setting(client, conn
 def test_the_history_card_names_each_reason_in_words(client, conn):
     # source: onboarding-AD1 §13.1 -- "naming the reason that applies ... Gives the dates"
     def card():
-        body = client.get("/").get_data(as_text=True)
+        body = client.get("/api/notifications").get_json()["html"]
         return re.search(r'data-suggestion="history".*?</li>', body, re.S).group(0)
 
     _import(conn, "2026-01-01T00:00:00Z")
@@ -992,7 +994,7 @@ def test_the_history_card_names_each_reason_in_words(client, conn):
 def test_the_second_factor_card_shows_only_without_an_authenticator_and_a_passkey(app, client):
     # source: onboarding-AD1 §13.2 -- "shown while the account has no authenticator app and no passkey"
     def shown():
-        return 'data-suggestion="second_factor"' in client.get("/").get_data(as_text=True)
+        return 'data-suggestion="second_factor"' in client.get("/api/notifications").get_json()["html"]
 
     path = app.extensions["auth"].settings.db_path
     assert shown() is True
@@ -1011,7 +1013,7 @@ def test_the_second_factor_card_shows_only_without_an_authenticator_and_a_passke
 def test_dismissing_the_second_factor_card_is_permanent(app, client, conn):
     # source: onboarding-AD1 §13.2 -- "Its one member never changes, so a dismissal is permanent"
     client.post("/suggestions/dismiss", data={"kind": "second_factor"})
-    assert 'data-suggestion="second_factor"' not in client.get("/").get_data(as_text=True)
+    assert 'data-suggestion="second_factor"' not in client.get("/api/notifications").get_json()["html"]
     assert json.loads(db.get_meta(conn, "suggestion_dismissed:second_factor")) == ["none"]
 
 
@@ -1377,7 +1379,7 @@ def test_a_new_account_with_no_spotify_app_can_load_setup(mid, conn, monkeypatch
     assert page.status_code == 200 and "Setup takes about" in page.get_data(as_text=True)
     assert mid.get("/setup/status").get_json()["step"] == "how_long"
     assert mid.post("/setup/how_long").headers["Location"] == "/setup"
-    assert _step(conn) == "have_export"
+    assert _step(conn) == "time_zone"
 
 
 def test_i_dont_have_one_wins_over_a_playlist_left_ticked(mid, conn):
@@ -1409,7 +1411,7 @@ def test_the_quiz_and_the_playlist_pages_come_after_the_connection_and_the_wait_
     setup.record_answer(conn, "tired", ["delete"])
     generations.set_settings(conn, on=True)
     assert setup.path(conn) == [
-        "how_long", "have_export", "request_export", "app_1", "app_2", "app_3", "app_credentials",
+        "how_long", "time_zone", "have_export", "request_export", "app_1", "app_2", "app_3", "app_credentials",
         "connect", "likes", "tired", "restore", "others", "advanced", "scrobbler", "loader",
         "generations", "catch_all", "to_listen", "wait", "done"]
 
@@ -1603,3 +1605,28 @@ def test_a_reopened_account_starts_page_20_from_its_own_generations(mid, conn):
     _post(mid, "generations", pattern_choice="v#.#.#", playlist=[ids["v1.0.0"], ids["Chill"]])
     conn.rollback()
     assert {r["playlist_id"] for r in conn.execute("SELECT playlist_id FROM generation")} == {ids["v1.0.0"], ids["Chill"]}
+
+
+def test_the_time_zone_page_follows_how_long_and_saves_the_choice(mid, conn):
+    # source: home-new-look-F.md §7 -- "Setup gains a page, time_zone, straight after how_long"
+    _at(conn, "time_zone")
+    assert setup.back_step(conn, "time_zone") == "how_long"
+    _post(mid, "time_zone", zone="Europe/Paris")
+    assert db.time_zone(conn) == "Europe/Paris" and _step(conn) == "have_export"
+
+
+def test_the_time_zone_page_refuses_a_zone_it_does_not_know(mid, conn):
+    # source: home-new-look-F.md §7 -- "An unknown zone is refused"
+    _at(conn, "time_zone")
+    _post(mid, "time_zone", zone="Mars/Olympus")
+    assert _step(conn) == "time_zone" and db.get_meta(conn, "time_zone") is None
+    assert _flashes(mid)
+
+
+def test_settings_saves_a_time_zone_and_refuses_an_unknown_one(client, conn):
+    # source: home-new-look-F.md §7 -- "/settings gets the same select in a card of its own"
+    assert client.post("/settings/time-zone", data={"zone": "Europe/Paris"}).status_code == 302
+    page = client.get("/settings").get_data(as_text=True)
+    assert re.search(r'<option[^>]*value="Europe/Paris"[^>]*selected', page)
+    assert client.post("/settings/time-zone", data={"zone": "Mars/Olympus"}).status_code == 400
+    assert db.time_zone(conn) == "Europe/Paris"

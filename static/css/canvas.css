@@ -1,0 +1,176 @@
+/* The org canvas's own elements, apart from style.css because the canvas is unlike the
+   rest of the site and its short class names (.label above all) caught other pages.
+   Loaded by canvas.html alone, after style.css. */
+
+/* The canvas is light-mode only (ui-framework-W.md §9.22): its surfaces are
+   pinned light hex below, and canvas.html scopes it data-bs-theme="light" so
+   every Bootstrap variable inside resolves to the light set too. That
+   attribute redefines the variables without applying them, so the text colour
+   is set here -- without it the card names inherited dark mode's light body
+   colour onto a white card, which is what broke. Same flex-column shape as
+   #review-app so #main can still fill the viewport.
+
+   The font metrics are the pre-Bootstrap body's, pinned here so the reboot's
+   line-height: 1.5 never reaches the workspace: labels and notes size
+   themselves from their text and are snapped to the grid, and the canvas's
+   type was tuned by hand against `normal`. Only x/y are ever stored, so this
+   is about what the drafting surface looks like, not saved data. (W verify) */
+#canvas-app {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  color: var(--bs-body-color);
+  font-family: system-ui, sans-serif;
+  font-size: 16px;
+  line-height: normal;
+}
+
+#toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+  font-size: 13px;
+}
+
+/* A narrow window wraps the toolbar by item, never mid-label. */
+#toolbar .btn,
+#toolbar label,
+#toolbar .form-check-label {
+  white-space: nowrap;
+}
+
+/* form-range is width:100% by design; on a toolbar it needs a size. */
+#toolbar .form-range {
+  width: 110px;
+}
+
+#toolbar #cutoff-input {
+  width: 5.5em;
+}
+
+#main {
+  display: flex;
+  flex: 1; /* fills the viewport below the navbar + toolbar (immersive column) */
+  min-height: 0;
+}
+
+#tray {
+  width: 126px; /* 180 * 0.7, matching the card size reduction */
+  flex: none;
+  overflow-y: auto;
+  border-right: 1px solid #ccc;
+  padding: 8px;
+  background: #fafafa;
+}
+
+#viewport {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background-color: #eee;
+  /* Dotted snap grid. background-size/position are set in JS to track pan/zoom. */
+  background-image: radial-gradient(circle, #c2c2c2 1.1px, transparent 1.4px);
+  background-size: 17.5px 17.5px;
+  cursor: default;
+}
+
+#viewport.panning {
+  cursor: grab;
+}
+
+#world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.canvas-card {
+  position: absolute;
+  border: 1px solid #999;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+}
+
+.canvas-card.tray-card {
+  position: static;
+  margin: 0 auto 10px;
+}
+
+.canvas-card img {
+  width: 100%;
+  aspect-ratio: 1 / 1; /* square cover, matching Spotify's square art */
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.canvas-card .name {
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+}
+
+.canvas-card .note {
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: left; /* notes read left-aligned, unlike the centered name */
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #333;
+}
+
+.canvas-card .note:focus {
+  outline: none;
+  background: #fffef2;
+}
+
+.canvas-card.selected {
+  outline: 3px solid #3b82f6;
+}
+
+.radius-circle {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  pointer-events: none;
+}
+
+.label {
+  position: absolute;
+  display: flex;
+  align-items: center; /* vertically center text within the grid-sized box */
+  justify-content: center; /* and horizontally */
+  text-align: center;
+  font-weight: 600;
+  background: rgba(255, 235, 150, 0.85);
+  border: 1px solid #d8b800;
+  border-radius: 4px;
+  cursor: grab;
+  white-space: pre-wrap;
+}
+
+.label.selected {
+  outline: 3px solid #3b82f6;
+}
+
+#marquee {
+  position: absolute;
+  border: 1px dashed #3b82f6;
+  background: rgba(59, 130, 246, 0.08);
+  pointer-events: none;
+}

@@ -108,10 +108,12 @@ def parse_args(declared, inapplicable=()):
 
 WINDOW = [
     P("tz", "str", f"IANA time zone for calendar boundaries (day starts, buckets); never changes a "
-      f"returned timestamp.", default=resources.DEFAULT_TZ),
+      f"returned timestamp. Default: the account's time zone.", default=None),
     P("from", "str", "Start of the play window: a bare date (00:00 in tz) or an ISO-8601 datetime with an offset."),
     P("to", "str", "End of the play window: a bare date (that whole day, in tz) or a datetime with an offset (exclusive)."),
-    P("min_played_ms", "int", "Exclude plays shorter than this from everything this response counts.", minimum=0),
+    P("min_played_ms", "int", "Exclude plays shorter than this from everything this response counts. "
+      "Without it, an entity's play counts use 30000 (a play counts from 30 seconds), while /plays and the "
+      "timeline list and count every row.", minimum=0),
 ]
 PAGING = [
     P("page", "int", "1-based page.", default=1, minimum=1),
@@ -157,7 +159,8 @@ def route(rule, params=(), methods=("GET",)):
 
 
 def _window(a):
-    return resources.make_window(a["tz"], a["from"], a["to"], a["min_played_ms"])
+    tz = a["tz"] or db.time_zone(db.get_db())
+    return resources.make_window(tz, a["from"], a["to"], a["min_played_ms"])
 
 
 def _not_found(what):
@@ -272,7 +275,7 @@ def index():
             })
     return jsonify({
         "version": "v1",
-        "defaults": {"tz": resources.DEFAULT_TZ, "per_page": resources.DEFAULT_PER_PAGE,
+        "defaults": {"tz": db.time_zone(db.get_db()), "per_page": resources.DEFAULT_PER_PAGE,
                      "max_per_page": resources.MAX_PER_PAGE},
         "shapes": {t: inspect.cleandoc(doc) for t, doc in resources.SHAPE_DOCS.items()},
         "authentication": AUTHENTICATION,
@@ -334,7 +337,7 @@ def search():
 _LIST_DOC = """{label} list: filtered, sorted and paginated.
 
 Returns `{{items, total, page, per_page}}`. Each item is the {type} summary plus a
-`metrics` object: `plays` ({{total, past_30d, past_7d, window, data_through}} --
+`metrics` object: `plays` (counted from 30 seconds unless `min_played_ms` says otherwise; {{total, past_30d, past_7d, window, data_through}} --
 the rolling windows are null when the play data ends before they start, and
 `window` is the count inside from/to, null when neither is given){extra_metrics}.
 Name filters (`q`, `q_contains`, `q_full`, at most one) compare normalized names:
@@ -535,7 +538,8 @@ def _play_entity(a):
     P("sort", "enum", "`-ts` newest first, `ts` oldest first.", default="-ts", choices=("ts", "-ts")),
     *WINDOW, *PAGING])
 def plays():
-    """Individual plays, newest first (`sort=ts` reverses).
+    """Individual plays, newest first (`sort=ts` reverses). Every row, whatever its length,
+    unless `min_played_ms` is given.
 
     List envelope. Each play: `{id, ts, ms_played, source, track, spotify_track_uri,
     context, reported, reason_start, reason_end, shuffle, skipped, platform, conn_country,

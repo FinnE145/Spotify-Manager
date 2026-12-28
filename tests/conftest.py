@@ -255,7 +255,9 @@ import api_log  # noqa: E402
 import app as app_module  # noqa: E402
 import backfill  # noqa: E402
 import builders  # noqa: E402
-import canonical_autogroup  # noqa: E402
+import canonical_autogroup
+import covers
+import home_view  # noqa: E402
 import db  # noqa: E402
 import decisions  # noqa: E402
 import entities  # noqa: E402
@@ -383,6 +385,9 @@ def _reset_module_state():
     # The home suggestions' cached work list, keyed on a data_version the wiped
     # file no longer has (advanced-mode-AF1.md §6).
     suggestions.reset_cache()
+    # The home page's cached data, and the cover worker's queue.
+    home_view.reset_cache()
+    covers.reset_state()
 
     visibility.reset()
     spotify_client.reset_key()
@@ -555,6 +560,15 @@ def recompute_calls(monkeypatch):
     # so there is nothing about a call worth recording but that it happened.
     monkeypatch.setattr(scoring, "request_recompute", lambda: calls.append(True))
     return calls
+
+
+@pytest.fixture(autouse=True)
+def cover_requests(monkeypatch):
+    """Records the cover urls asked for instead of starting the fetch worker, for the
+    same reason as recompute_calls: a page load must not leave a thread behind."""
+    asked = []
+    monkeypatch.setattr(covers, "request", lambda urls: asked.extend(urls))
+    return asked
 
 
 # The real ones, for the tests of the workers themselves.

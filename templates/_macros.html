@@ -24,13 +24,13 @@
    the home page's suggestion posts the same form. return_to is a closed set
    ("index" or "generations_page") that the confirm route maps back to a real
    endpoint -- never a raw path trusted from form data. #}
-{% macro generation_confirm_banner(pending, return_to) -%}
+{% macro generation_confirm_banner(pending, next_path) -%}
 {%- if pending %}
 <div class="generation-confirm">
   <p><code>{{ pending.name }}</code> looks like a new generation. Add it?</p>
   <form id="generation-confirm-form" method="post" action="{{ url_for('generations_confirm') }}" class="inline-form">
     <input type="hidden" name="playlist_id" value="{{ pending.playlist_id }}">
-    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <input type="hidden" name="next" value="{{ next_path }}">
     <button type="submit" name="decision" value="yes" class="btn btn-primary btn-sm">Yes</button>
     <button type="submit" name="decision" value="no" class="btn btn-outline-secondary btn-sm">No</button>
   </form>

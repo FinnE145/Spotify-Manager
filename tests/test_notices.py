@@ -48,9 +48,9 @@ def test_a_problem_carries_its_icon_and_a_message_does_not(client):
     # source: everyone-settings-AE2.md §4.1 -- "A problem carries an icon as well as its colour"
     problem = _follow(client, client.post("/settings/generations", data={"generations": "1", "pattern": ""}))
     assert "The pattern must be 1 to" in problem
-    assert re.search(r'alert-warning[^>]*role="alert">\s*<i class="bi bi-exclamation-triangle-fill', problem)
+    assert re.search(r'alert-warning[^>]*role="alert">\s*<svg class="icon icon-triangle-alert"', problem)
     info = _follow(client, client.post("/settings/scrobbler", data={"enabled": "1"}))
-    assert "alert-warning" not in info and "bi-check2" in info
+    assert "alert-warning" not in info and "icon-check" in info
 
 
 def test_a_message_dismisses_without_any_inline_script(client):
@@ -95,7 +95,7 @@ def test_the_loader_create_status_shows_only_as_a_number_in_the_http_range(clien
 
     monkeypatch.setattr(roundtrip, "create_loader", refuse)
     page = _follow(client, client.post("/settings/playlist/create"))
-    alerts = re.findall(r'role="alert">\s*<i[^>]*></i>(.*?)<button', page, re.S)
+    alerts = re.findall(r'role="alert">\s*<svg.*?</svg><span class="notice-text">(.*?)</span>\s*<button', page, re.S)
     assert [a.strip() for a in alerts] == ["Spotify did not create the playlist." + shown]
 
 
@@ -130,7 +130,7 @@ def test_a_security_email_that_did_not_go_is_said_beside_the_saved_message(clien
     monkeypatch.setattr(app_module.auth_accounts, "notify", no_mail)
     page = _follow(client, client.post("/settings/spotify-app/remove"))
     assert "Spotify app removed." in page
-    assert re.search(r'role="alert">\s*<i class="bi bi-exclamation-triangle-fill[^>]*></i>Couldn&#39;t send the security email.', page)
+    assert re.search(r'role="alert">\s*<svg class="icon icon-triangle-alert".*?</svg><span class="notice-text">Couldn&#39;t send the security email.', page, re.S)
 
 
 def test_a_sent_security_email_says_nothing_about_mail(client):

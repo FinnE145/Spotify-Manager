@@ -1,8 +1,10 @@
-"""The home page's suggestions queue (docs/specs/advanced-mode-AF1.md §6): things
-that want this account's attention, gathered from the pages that own them.
+"""The navbar bell's items (docs/specs/advanced-mode-AF1.md §6, moved off the home page
+by home-new-look-F.md §5.3): things that want this account's attention, gathered from the
+pages that own them.
 
-`for_home(conn)` returns the rows to render and `dismiss(conn, kind)` stores what
-was dismissed. **Dismissing hides a suggestion until something new arrives**: each
+`for_bell(conn)` returns the rows to render, `dot(rows)` says what the bell shows,
+`mark_seen(conn)` records what was on screen when it was opened and `dismiss(conn, kind)`
+stores what was dismissed. **Dismissing hides a suggestion until something new arrives**: each
 kind has a set of identities (the candidate pairs, the uris, the playlist id), a
 dismissal stores the set as the *server* computes it at that moment -- never what the
 browser says -- and a dismissed suggestion comes back once its current set has a
@@ -12,9 +14,11 @@ dismissed again or its set empties (owner's call at AF1's verify): coming back
 deletes the stored dismissal, or acting on the new member alone would hide it
 again while older ones are still waiting.
 
-Reads `generations`, `artists` and `roundtrip` and the import and scrobble logs (the Streaming history card, `history_reason`); writes only its own `meta` keys
-(`suggestion_dismissed:<kind>`), and `for_home` deletes one only when its kind
-comes back, so a home page load takes a write lock at most once per return. Nothing imports it but app.py. Later kinds (an
+Reads `generations`, `artists` and `roundtrip` and the import and scrobble logs (the
+Streaming history card, `history_reason`, and `scrobbling`); writes only its own `meta`
+keys (`suggestion_dismissed:<kind>` and `bell_seen:<kind>`). `for_bell` deletes a
+dismissal only when its kind comes back, and a seen set only when its kind empties, so a
+bell fetch takes a write lock at most once per change. Nothing imports it but app.py. Later kinds (an
 out-of-date versioned playlist name, a catch-all playlist missing tracks, ...) are
 added here by the features that bring them.
 """
@@ -27,13 +31,15 @@ import api_log
 import artists
 import db
 import generations
+import listening
 import roundtrip
 import scoring
 
 KEY_PREFIX = "suggestion_dismissed:"
+SEEN_PREFIX = "bell_seen:"
 
 # The closed set of kinds, in the order they are shown.
-KINDS = ("generation", "artists", "aliases", "loader", "history", "second_factor")
+KINDS = ("scrobbling", "generation", "artists", "aliases", "loader", "history", "second_factor")
 
 # How old the newest export may get before the history card says so, in months
 # (docs/specs/onboarding-AD1.md §13.3). `meta.history_remind_months`; absent or unknown is
@@ -141,6 +147,9 @@ def _members(conn, kind, extra=None):
     """The identities (a set of strings) that make up `kind` right now. Empty means
     there is nothing to suggest. `extra` carries what only the auth layer knows
     (`no_second_factor`), which the caller works out."""
+    if kind == "scrobbling":
+        states, good = listening.poller_stop(conn)
+        return {f"{state}:{good['id'] if good else 0}" for state in states}
     if kind == "generation":
         pending = generations.pending_new_generation(conn)
         return {pending["playlist_id"]} if pending else set()
@@ -165,8 +174,8 @@ def _members(conn, kind, extra=None):
     raise ValueError(kind)
 
 
-def _stored(conn, kind):
-    raw = db.get_meta(conn, KEY_PREFIX + kind)
+def _stored(conn, key):
+    raw = db.get_meta(conn, key)
     try:
         value = json.loads(raw) if raw else []
     except ValueError:
@@ -174,27 +183,60 @@ def _stored(conn, kind):
     return set(value) if isinstance(value, list) else set()
 
 
-def for_home(conn, extra=None):
-    """The rows to render, in KINDS order: `{"kind", "count"}`, plus `playlist_id`
+def _shown(conn, kind, extra):
+    """`kind`'s members and whether they are on the bell: not while a dismissal covers
+    every one of them."""
+    members = _members(conn, kind, extra)
+    stored = _stored(conn, KEY_PREFIX + kind)
+    return members, bool(members - stored), stored
+
+
+def for_bell(conn, extra=None):
+    """The rows to render, in KINDS order: `{"kind", "count", "new"}`, plus `playlist_id`
     and `name` for a generation. Absent kinds are simply not in the list. Deletes the
-    dismissal of a kind that has come back; the caller commits."""
+    dismissal of a kind that has come back and the seen set of one that has emptied; the
+    caller commits."""
     rows = []
     for kind in KINDS:
-        members = _members(conn, kind, extra)
-        stored = _stored(conn, kind)
-        if not members - stored:
+        members, shown, stored = _shown(conn, kind, extra)
+        if not members:
+            if db.get_meta(conn, SEEN_PREFIX + kind) is not None:
+                conn.execute("DELETE FROM meta WHERE key = ?", (SEEN_PREFIX + kind,))
+        if not shown:
             continue
         if stored:
             conn.execute("DELETE FROM meta WHERE key = ?", (KEY_PREFIX + kind,))
-        row = {"kind": kind, "count": len(members)}
+        row = {"kind": kind, "count": len(members),
+               "new": bool(members - _stored(conn, SEEN_PREFIX + kind))}
         if kind == "generation":
             pending = generations.pending_new_generation(conn)
             row["playlist_id"], row["name"] = pending["playlist_id"], pending["name"]
         elif kind == "history":
             row["reason"], _, details = history_reason(conn)
             row.update(details)
+        elif kind == "scrobbling":
+            states, good = listening.poller_stop(conn)
+            row["states"] = states
+            row["last_good"] = good["started_at"] if good else None
         rows.append(row)
     return rows
+
+
+def dot(rows):
+    """`new` while any item holds something not yet seen, `seen` once the bell has been
+    opened, `none` when nothing is left."""
+    if not rows:
+        return "none"
+    return "new" if any(row["new"] for row in rows) else "seen"
+
+
+def mark_seen(conn, extra=None):
+    """Stores, for every kind on the bell, the identities as the server computes them
+    now -- never anything the request sent. Does not commit."""
+    for kind in KINDS:
+        members, shown, _ = _shown(conn, kind, extra)
+        if shown:
+            db.set_meta(conn, SEEN_PREFIX + kind, json.dumps(sorted(members)))
 
 
 def dismiss(conn, kind, extra=None):

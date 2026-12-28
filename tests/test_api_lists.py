@@ -14,6 +14,7 @@ import pytest
 
 import canonical
 import entities
+import db
 import resources
 from api_lib import build, drop_strays
 from builders import (
@@ -127,16 +128,17 @@ def test_every_entitys_url_is_the_page_that_shows_it(client, conn):
         assert client.get(url).status_code == 200, url
 
 
-def test_the_default_tz_is_toronto_at_both_layers(conn):
-    # source: api-Z1.md §5.3 -- "tz: default America/Toronto (a module constant
-    # DEFAULT_TZ in resources.py)". The route declares the default for the index
-    # and the builder falls back to it; both have to say the same thing.
-    import api
+def test_the_default_tz_is_the_accounts(client, conn):
+    # source: home-new-look-F.md §7 -- the zone is "Used by home and as the default of
+    # v1's tz"; absent is America/Toronto (§7). *Replaces the constant (api-Z1.md §5.3).*
+    def zone_of_a_timeline():
+        return client.get("/api/v1/plays/timeline").get_json()["tz"]
 
-    declared = next(p for p in api.WINDOW if p.name == "tz")
-
-    assert resources.make_window().tz_name == "America/Toronto"
-    assert declared.default == resources.DEFAULT_TZ == "America/Toronto"
+    assert zone_of_a_timeline() == "America/Toronto"
+    db.set_time_zone(conn, "Asia/Tokyo")
+    conn.commit()
+    assert zone_of_a_timeline() == "Asia/Tokyo"
+    assert client.get("/api/v1/").get_json()["defaults"]["tz"] == "Asia/Tokyo"
 
 
 def test_query_time_scores_are_null_when_no_version_is_scored(client, conn):
@@ -288,8 +290,9 @@ def test_an_unknown_tz_is_a_400(client, conn):
 
 def test_min_played_ms_changes_everything_the_response_counts(client, conn):
     # source: api-Z1.md §5.3 / Tests 11 -- "min_played_ms changes the plays
-    # metrics, the window, the plays listing and the timeline buckets, and
-    # without it every row counts."
+    # metrics, the window, the plays listing and the timeline buckets"; and
+    # home-new-look-F.md §8 -- without it an entity counts from 30,000 ms while
+    # the timeline counts every row, and min_played_ms=0 counts every row.
     build(conn)
     for ms in (1_000, 100_000, 200_000):
         make_play(conn, "t-aard", ts="2025-03-05T15:00:00Z", ms_played=ms)
@@ -301,7 +304,10 @@ def test_min_played_ms_changes_everything_the_response_counts(client, conn):
     timeline = get(client, "/api/v1/plays/timeline?bucket=month&min_played_ms=50000")
     timeline_all = get(client, "/api/v1/plays/timeline?bucket=month")
 
-    assert (plain["total"], plain["window"]) == (3, 3)
+    every = get(client, "/api/v1/tracks/t-aard?from=2025-03-01&min_played_ms=0")["plays"]
+
+    assert (plain["total"], plain["window"]) == (2, 2)
+    assert (every["total"], every["window"]) == (3, 3)
     assert (cut["total"], cut["window"]) == (2, 2)
     assert listed["total"] == 2 and metric["total"] == 2
     assert sum(b["plays"] for b in timeline["buckets"]) == 2

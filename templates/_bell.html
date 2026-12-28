@@ -1,0 +1,61 @@
+{# The bell's items (docs/specs/home-new-look-F.md §5.3), one per kind of
+   suggestions.KINDS. Rendered for /api/notifications; notifications.js fills each
+   `next` with the page it is on. #}
+{% from "_macros.html" import datetime_span %}
+{% from "_icons.html" import icon %}
+{% if not items %}
+<p class="menu-note">No notifications.</p>
+{% else %}
+<ul class="bell-list">
+  {% for s in items %}
+  <li class="bell-item" data-suggestion="{{ s.kind }}">
+    <div class="bell-text">
+      {% if s.kind == 'scrobbling' %}
+        {% for state in s.states %}
+        <span>{% if state == 'paused' %}Scrobbling is paused.{% else %}Scrobbling is failing.{% endif %}</span>
+        {% endfor %}
+        <span class="bell-sub">{% if s.last_good %}Last good poll {{ datetime_span(s.last_good) }}{% else %}No good poll yet{% endif %}</span>
+      {% elif s.kind == 'generation' %}<span><code>{{ s.name }}</code> looks like a new generation. Add it?</span>
+      {% elif s.kind == 'artists' %}<span>{{ "{:,}".format(s.count) }} possible duplicate artist pair{{ "" if s.count == 1 else "s" }} to check</span>
+      {% elif s.kind == 'aliases' %}<span>{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} need{{ "s" if s.count == 1 }} a manual alias</span>
+      {% elif s.kind == 'loader' %}<span>{{ "{:,}".format(s.count) }} track{{ "" if s.count == 1 else "s" }} can't be looked up without a round-trip playlist</span>
+      {% elif s.kind == 'history' %}
+        <span>{% if s.reason == 'none' %}No streaming history imported yet.
+        {% elif s.reason == 'gap' %}Plays may be missing{% if s.oldest_played %} between your export's end ({{ datetime_span(s.range_end) }}) and the scrobbler's first read ({{ datetime_span(s.oldest_played) }}){% elif s.poll_at %}: the scrobbler missed some around {{ datetime_span(s.poll_at) }}{% endif %}.
+        {% else %}Your streaming history export ends {{ datetime_span(s.range_end) }}. Request a newer one.
+        {% endif %}</span>
+      {% elif s.kind == 'second_factor' %}<span>Add an authenticator app or a passkey to your account.</span>
+      {% endif %}
+    </div>
+    <div class="bell-actions">
+      {% if s.kind == 'generation' %}
+      <form method="post" action="{{ url_for('generations_confirm') }}">
+        <input type="hidden" name="playlist_id" value="{{ s.playlist_id }}">
+        <input type="hidden" name="next" value="/">
+        <button type="submit" name="decision" value="yes" class="btn btn-primary btn-sm">Yes</button>
+        <button type="submit" name="decision" value="no" class="btn btn-outline-secondary btn-sm">No</button>
+      </form>
+      {% elif s.kind == 'scrobbling' and advanced_on %}
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('advanced_import') }}" aria-label="Go to the scrobbler">{{ icon('arrow-right', 18) }}</a>
+      {% elif s.kind == 'artists' %}
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('grouping_page') }}#artists" aria-label="Go to artists">{{ icon('arrow-right', 18) }}</a>
+      {% elif s.kind == 'aliases' %}
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('grouping_page') }}#aliases" aria-label="Go to track aliases">{{ icon('arrow-right', 18) }}</a>
+      {% elif s.kind == 'loader' %}
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('settings') }}#round-trip" aria-label="Go to the round-trip playlist setting">{{ icon('arrow-right', 18) }}</a>
+      {% elif s.kind == 'history' %}
+      <a class="btn btn-primary btn-sm" href="{{ url_for('import_page') }}">Import</a>
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('settings') }}#history" aria-label="Go to the export reminder setting">{{ icon('settings', 18) }}</a>
+      {% elif s.kind == 'second_factor' %}
+      <a class="btn btn-outline-secondary btn-sm" href="/account" aria-label="Go to your account">{{ icon('arrow-right', 18) }}</a>
+      {% endif %}
+      <form method="post" action="{{ url_for('suggestions_dismiss') }}">
+        <input type="hidden" name="kind" value="{{ s.kind }}">
+        <input type="hidden" name="next" value="/">
+        <button type="submit" class="btn-close" aria-label="Dismiss"></button>
+      </form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

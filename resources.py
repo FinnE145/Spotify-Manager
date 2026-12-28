@@ -251,9 +251,8 @@ class _Metrics:
             cols += f", SUM({' AND '.join(conds)}) AS win"
         else:
             cols += ", 0 AS win"
-        where, wparams = "1=1", []
-        if w.min_played_ms is not None:
-            where, wparams = "p.ms_played >= ?", [w.min_played_ms]
+        where, wparams = "p.ms_played >= ?", [
+            play_context.MIN_COUNTED_MS if w.min_played_ms is None else w.min_played_ms]
         if track_ids is not None:
             clause, cparams = _in("x.track_id", track_ids)
             where += f" AND {clause}"
