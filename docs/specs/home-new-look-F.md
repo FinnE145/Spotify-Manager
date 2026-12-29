@@ -39,6 +39,31 @@ and data; **this spec wins over both**, and says so where it differs.
 - The account menu's name is the Spotify display name, else the email.
 - `scrobbling` "failing" is the last three polls having errored.
 - A signed-out page follows the system through `data-theme-system`.
+- The notices draw their three icons themselves rather than from `templates/_icons.html`: they live with the auth
+  layer's templates, whose own tests render them with no `templates/` folder.
+
+**Found and settled at Verify** (2026-12-28; the owner had every one fixed):
+- Today, between midnight and its first poll, is not missing data (§9.4).
+- The weekly card needs this week covered, as well as 70% of its window.
+- The clock card starts at the first data, not the first of its month, and its gap dates carry their year.
+- A day axis marks only days a gap covers whole.
+- `/api/v1/contexts`' `last_track` is chosen from the plays its `last_played_at` counts.
+- Widths (owner's screenshots, 2026-12-29): the hero is as wide as the cards under it at every layout (1,744, 1,304,
+  864, then up to 480 px). It takes the phone's sizes below 1,340 px, keeps its
+  tiles on the right until one across (below 920 px), and stacks the cover over the name below 504 px, both centred.
+  One across, the column and the tab bar stop growing at 480 px and a tablet gets margins.
+- Below 504 px, where the hero stacks, the bell, the account menu and More are full-width sheets over a dimmed page:
+  the first two under the top bar, More up from the bottom behind the tabs. A tap outside closes them. Above it they
+  float as before. Search is a floating bar below 1,200 px, with its results in a card under it, as wide as the bar;
+  that card has the menus' look at every width.
+- The current tab keeps its pill only over a blurred cover; on a flat page it is underlined. There, in light mode, the
+  round buttons and the search also get a white fill, a darker edge and a small shadow. Both go by `.home-blur` being on
+  the page, so a later page with a blurred top gets home's look by having one.
+- The light tab bar is plain glass with the menus' edge, set off by one soft shadow: not a tint, a lit rim or a darker outline. The lockup is 4 px higher from 920 px up.
+- Fonts are preloaded, kept by the browser for a year (a changed font needs a new file name) and fall back to an Arial
+  resized to match, since the text visibly changed size on every load.
+- `history` (the Plays tab) and `triangle-alert` (a card's missing-data mark) were not in `_icons.html`, and Jinja
+  drew an empty icon. A test compares every name used with the ones there.
 
 ---
 
@@ -237,8 +262,9 @@ In process, per account (one process, Q §6.5). Key: the local hour, the time zo
 the newest import, the generation list, the shared grouping version and the scoring run. **Not `data_version`**: the
 request log writes to the account's file constantly and would empty it. A grouping or alias edit of the account's own
 ends in a scoring run, which is what misses it. Palettes are read outside the cache, so one that lands shows on the
-next load. Budget on a copy of the real library: under
-150 ms warm, under 2 s for the first load after a restart; measured at Verify and written here.
+next load. The hour is the zone's own, with its offset: a half-hour zone's midnight falls inside a UTC hour. Budget:
+under 150 ms warm, under 2 s for the first load after a restart. Measured at Verify on the dev checkout's library
+(2026-12-28): 1.1 to 1.7 s first, 0.085 s warm, about 440 KB of HTML.
 
 ### 9.4 Coverage
 As `handoff/05-home/partial-states.md`. Covered time is the union of successful imports' ranges and the stretch the
@@ -246,6 +272,11 @@ scrobbler read, less each `gap_warning`. A gap is 24 hours or more. A card shows
 gap is marked by a triangle whose hover gives the dates; missing data is never drawn as zero, and a quiet stretch is
 real zeros. The hero always shows, reaching back past a gap when it has under 4 current days, 30-day lists under 17.
 *Through [date]* appears only from the poller's state.
+
+Coverage ends at the last poll, up to 100 minutes ago. So today with no data yet counts as missing only once the
+stretch since the last data is itself a gap (24 hours). On a day axis (the year wheel, the rank lines, new against
+familiar) the mark covers only the days a gap covers whole, since a part-covered day is drawn from the data it has; a
+card with no time axis lists every gap by its first and last date.
 
 ## 10. Home's layout
 
@@ -273,7 +304,7 @@ Desktop is drawn at 1,800 px with 424 px columns; the count of columns is the mo
 
 Order: hero; 2, 3 over 4, then 5, 6; then 7, 8, 9, 10; the rank pair; then 13, 15, 16, 72 / 20, 24, 17. That is two
 full rows at 4 across. At 3 across, 7 and 10 move below the rank pair and 17 is hidden, which fills three rows. At 2
-across they stay on top. On a phone every card shows in order, the column scaled evenly to the width.
+across they stay on top. One across, every card shows in order, the column scaled evenly to the width up to 480 px.
 
 **A card that cannot show** gives its place to the third curiosity (the biggest day ever); after that a last row may
 be short. G replaces this with rotation. The wide and narrow variants of 4, 11, 12 and 24 are both rendered and CSS
@@ -326,7 +357,7 @@ repo should start with.
 - **Advanced:** `/advanced`, library, grouping, its review and cross-artist queues, import, round-trip, scoring,
   stats.
 - **Admin:** accounts, one account, invites, auto-group, exceptions, errors, log.
-- **Account:** `/account`, its keys page, each credential step, the confirm-it's-you page, `/privacy`.
+- **Account:** `/account`, its keys page, each credential step, the confirm-it's-you page.
 - **Signed out:** sign-in, the code page, the four sign-up slides, forgotten password.
 - **Setup:** every page, the time zone one included.
 - **Other:** a 404, a 500, each banner, the bell in its three states, all of it at tablet and phone width.

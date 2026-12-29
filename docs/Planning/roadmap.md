@@ -212,7 +212,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AF1 (Advanced options — the everyday dev tools become real pages, the rest behind a per-account switch) ✅
   ──► AF2 (the admin portal — catalog-wide controls) ✅
   ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap) ✅
-  ──► F (the new look, the navbar, home's fixed cards and the data under them)
+  ──► F (the new look, the navbar, home's fixed cards and the data under them) ✅
   ──► G (home's rotating cards, spotlights, curiosities and daily layout)
   ──► AJ (subpages — what each home card opens, period totals, rankings, the country map)
   ──► G2 (the other pages' layouts, and leaving Bootstrap — setting the tone AD2's walkthrough follows)
@@ -232,14 +232,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1, AF2 and AD1 have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1, AF2, AD1 and F have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
 (with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10; AE1 verified and merged
-2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local); AD1 verified and merged 2026-12-14 (local). Their
+2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local); AD1 verified and merged 2026-12-14 (local); F verified and merged 2026-12-29. Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -636,11 +636,16 @@ evidence of where the ceiling actually sits.
 
 ## F / G / AJ / G2 — the new look, home, the stats subpages, and the UI clean-up
 
-**F is specced → `docs/specs/home-new-look-F.md`. G, AJ and G2 are not.** Redrawn 2026-12-22 (the ordering notes above
+**F ✅ DONE → `docs/specs/home-new-look-F.md`. G, AJ and G2 are not specced.** Redrawn 2026-12-22 (the ordering notes above
 say why); each is its own `/flow plan` session. The design is the private handoff at `~/symr-handoff` on fe-pro: a
 reference for the look, never code to copy.
 
-**F was implemented 2026-12-23 to 2026-12-24 on `feat/home-new-look-F` and is not yet verified.**
+F's spec is authoritative for what shipped: its "Where the implementation departed" list, then "Found and settled at
+Verify". Verified and merged 2026-12-29 on `feat/home-new-look-F`. **Took:** implement 2026-12-23 to 2026-12-24
+(committed 12-28; its hours were not recorded) against ~3h–5h estimated; verify from 2026-12-28 19:40 UTC to the merge
+on 12-29 at about 17:25 UTC, on and off with the owner away between, against ~2h–3h. Most of verify's second day was
+the owner's look-over in rounds of screenshots, chiefly phone and tablet widths. Page load over a long connection was
+found slow (nothing compressed, about 17 files re-checked per page) and left to a fix of its own.
 
 - **F — the look, the navbar and home's fixed cards**, with the data under them: tokens, fonts, logo and icons on every
   page (other pages' layouts unchanged), banners and the bell in the navbar, the hero and 18 cards, the 30-second play
@@ -656,10 +661,14 @@ reference for the look, never code to copy.
   totals per day, week, month and year with their rolling versions and lifetime; the top lists per period, with the top
   10 and *See more*; the four entities ranked by score; the filterable tables (or Y moved up, still open); the country
   map; the adoption report. Whether the hero and its tiles link to entity pages or to a subpage is decided here
-  (owner, 2026-12-22: unlinked until then).
+  (owner, 2026-12-22: unlinked until then). A subpage about one clear entity with a cover gets home's blurred top
+  (owner, 2026-12-29; see G2).
 - **G2 — the other pages.** Their layouts in the new look, Bootstrap and Bootstrap Icons leaving, the canvas, the
   Advanced pages, the admin portal and AD1's setup pages. **G2 sets the tone AD2's walkthrough follows**: designed with
-  that walkthrough in mind; AD2 still writes it.
+  that walkthrough in mind; AD2 still writes it. **Carry home's look over** (owner, 2026-12-29): a page with a clear
+  primary entity that has a cover (album, artist, song, playlist) gets the blurred cover at its top, with the colours
+  taken from it; the navbar follows by itself once the page has a `.home-blur`. The spotlights' ridgelines (G) could be
+  used on these pages too: an idea to try, not decided.
 
 The brainstorm below is the original brief, kept because AJ still draws on it. Settled since: no charting library
 (server-rendered SVG); cover colours come from a background fetch, never during a page render; "winning clearly" is #1
