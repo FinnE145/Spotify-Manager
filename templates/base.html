@@ -9,6 +9,10 @@
      leaves a flash of light on every load for anyone who chose dark. The
      absence of symr_theme means "follow the system"; see static/js/theme.js. #}
   <script>{% include "auth/theme_init.js" %}</script>
+  {# Asked for now rather than once the stylesheets name them, or the text is drawn in a
+     fallback first. crossorigin is required, or the browser fetches each one twice. #}
+  <link rel="preload" href="{{ url_for('static', filename='fonts/rethink-sans-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ url_for('static', filename='fonts/besley-600-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
   {# Bootstrap first, style.css second: Symr's own rules win every tie. #}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap-icons.css') }}">

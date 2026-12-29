@@ -37,10 +37,30 @@ def _gap_days(lib, lo, hi):
     return [(clock.day(a), clock.day(b - 1)) for a, b in lib.gaps(lo, hi)]
 
 
+def _missing_days(lib, lo, now):
+    """[(first, last)] local dates each gap covers whole: what a day axis marks. A partly
+    covered day is drawn from the data it has, so a mark over it would sit on its bar."""
+    clock, out = lib.clock, []
+    for a, b in lib.gaps(lo, now):
+        first, last = clock.day(a), clock.day(b - 1)
+        if a > clock.midnight(first):
+            first += timedelta(days=1)
+        # Today is whole once the gap reaches now.
+        if b < now and b < clock.midnight(last + timedelta(days=1)):
+            last -= timedelta(days=1)
+        if first <= last:
+            out.append((first, last))
+    return out
+
+
 def _day_covered(lib, day, now):
+    """Whether a day up to today has data. Coverage ends at the last poll, so between
+    midnight and the day's first poll today has none yet: that is only missing once the
+    stretch since the last data is long enough to be a gap."""
     lo, hi = lib.clock.midnight(day), lib.clock.midnight(day + timedelta(days=1))
-    hi = min(hi, now)
-    return hi > lo and lib.covered_seconds(lo, hi) > 0
+    if lib.covered_seconds(lo, min(hi, now)) > 0:
+        return True
+    return hi > now and any(b > now - listening.GAP_SECONDS for _, b in lib.covered)
 
 
 def _first_date(lib, intervals):
@@ -345,7 +365,7 @@ def build_year_wheel(lib, now):
         ms = daily.get(day, 0)
         days.append({"day": day, "minutes": ms / 60000 if ms or _day_covered(lib, day, now) else None})
     return {"days": days, "today": today, "total": sum(d["minutes"] or 0 for d in days),
-            "gaps": _gap_days(lib, lo, now)}
+            "gaps": _missing_days(lib, lo, now)}
 
 
 # -- 8: plays per song in the current generation ------------------------------------------
@@ -391,13 +411,14 @@ def _artist_lines(lib):
 
 def build_weekly(lib, now):
     lo = now - 17 * 7 * DAY
-    if not _shows(lib, lo, now):
+    # The card is about this week, so without this week's data there is nothing to say.
+    if not _shows(lib, lo, now) or not _shows(lib, now - 7 * DAY, now):
         return None
     weeks = []
     for i in range(16, -1, -1):
         end = now - i * 7 * DAY
         start = end - 7 * DAY
-        drawn = i == 0 or _shows(lib, start, end)
+        drawn = _shows(lib, start, end)
         weeks.append({"start": lib.clock.day(start), "end": lib.clock.day(end - 1),
                       "minutes": lib.ms_between(start, end) / 60000 if drawn else None})
     earlier = [w["minutes"] for w in weeks[:-1] if w["minutes"] is not None]
@@ -497,7 +518,7 @@ def build_ranks(lib, now, kind):
         return item
 
     return {"kind": kind, "first": first, "top": [entry(k) for k in final],
-            "others": [entry(k) for k in others], "gaps": _gap_days(lib, lo, now)}
+            "others": [entry(k) for k in others], "gaps": _missing_days(lib, lo, now)}
 
 
 # -- 13: listening sessions -----------------------------------------------------------------
@@ -670,7 +691,7 @@ def build_new_familiar(lib, conn, now):
         b = sum(1 for s in songs if first[s] >= lo and clock.day(first[s]) < day)
         days.append({"day": day, "first": a, "found": b, "known": len(songs) - a - b,
                      "covered": _day_covered(lib, day, now)})
-    return {"days": days, "new": sum(d["first"] for d in days), "gaps": _gap_days(lib, lo, now)}
+    return {"days": days, "new": sum(d["first"] for d in days), "gaps": _missing_days(lib, lo, now)}
 
 
 # -- 24: the clock over the years --------------------------------------------------------------
@@ -703,4 +724,6 @@ def build_clock(lib, now):
             out.append({"month": m, "hours": None})
             continue
         out.append({"month": m, "hours": [totals.get((m, h), 0) / max(covered, 1) for h in HOUR_ORDER]})
-    return {"months": out, "gaps": _gap_days(lib, clock.midnight(first), now)}
+    # From the first data, not the first of its month: what came before is no gap.
+    since = min([lib.plays[0].start] + [a for a, _ in lib.covered[:1]])
+    return {"months": out, "gaps": _gap_days(lib, max(since, clock.midnight(first)), now)}

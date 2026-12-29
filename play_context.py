@@ -17,15 +17,15 @@ from spotipy.exceptions import SpotifyException
 import jobs
 import snapshot
 
-# §3: how far apart (seconds) a scrobble's stop time and the export's may be
-# for the two to be the same play. Both sources stamp the *stop* time (R §1.3)
-# but how closely they agree for one play has never been measured -- which is
-# why every import records how many contexts it could not place.
 #: A play counts from 30 seconds (home-new-look-F.md §8). Every count of an entity's
 #: plays uses it, on the site and in v1; the play log, the timeline, minute totals and
 #: scoring do not. It lives here because this is the lowest module that needs it.
 MIN_COUNTED_MS = 30000
 
+# §3: how far apart (seconds) a scrobble's stop time and the export's may be
+# for the two to be the same play. Both sources stamp the *stop* time (R §1.3)
+# but how closely they agree for one play has never been measured -- which is
+# why every import records how many contexts it could not place.
 CARRY_TOLERANCE_SECONDS = 10
 
 # §4.2: a backlog of unknown contexts drains over successive polls rather than

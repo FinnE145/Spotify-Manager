@@ -16,6 +16,8 @@
 <title>{% block title %}{% endblock %} - Symr</title>
 {# The same script, from the same file, as templates/base.html; the CSP admits it by hash. #}
 <script>{% include "auth/theme_init.js" %}</script>
+<link rel="preload" href="/static/fonts/rethink-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+{% if shell_navbar %}<link rel="preload" href="/static/fonts/besley-600-latin.woff2" as="font" type="font/woff2" crossorigin>{% endif %}
 <link rel="stylesheet" href="/static/css/vendor/bootstrap.min.css">
 <link rel="stylesheet" href="/static/css/vendor/bootstrap-icons.css">
 <link rel="stylesheet" href="/static/css/tokens.css">

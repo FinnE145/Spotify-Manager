@@ -4,6 +4,7 @@ markup (docs/specs/home-new-look-F.md §3, §6.4, §9.3, §15)."""
 import pathlib
 import re
 
+import freezegun
 import pytest
 
 import conftest
@@ -11,7 +12,8 @@ import cover_colours
 import covers
 import db
 import home_view
-from builders import days_ago, make_artist, make_play, make_track
+import listening
+from builders import days_ago, make_artist, make_generation, make_play, make_track
 from home_fixtures import NOW, at, cover_all, play, track
 
 A = conftest.TEST_ACCOUNT_ID
@@ -44,8 +46,27 @@ def test_the_cache_hits_after_a_request_is_logged(conn, builds):
     assert len(builds) == 1
 
 
-@pytest.mark.parametrize("change", ["play", "hour", "grouping", "generations", "zone"])
-def test_the_cache_misses_when_its_key_moves(conn, builds, change):
+def test_the_cache_turns_with_the_local_hour(conn, builds):
+    # source: home-new-look-F.md §9.3 -- "Key: the local hour". Kolkata is UTC+5:30, so its midnight
+    # is 18:30 UTC, in the middle of a UTC hour
+    midnight = listening.parse(at(6, 14, 18, 30))
+    pages = [home_view.cached_data(conn, A, t, "Asia/Kolkata") for t in (midnight - 600, midnight + 600)]
+    assert len(builds) == 2
+    assert [p["today"].day for p in pages] == [14, 15]
+
+
+def test_the_cache_tells_apart_the_hour_the_clocks_repeat(conn, builds, monkeypatch):
+    # source: characterization. freezegun's datetime drops `fold`, which is all that differs here
+    monkeypatch.setattr(home_view, "datetime", freezegun.api.real_datetime)
+    first = listening.parse(at(11, 1, 5, 30))            # 1:30 am in Toronto, then again an hour later
+    for t in (first, first + 3600):
+        home_view.cached_data(conn, A, t, "America/Toronto")
+    assert len(builds) == 2
+
+
+@pytest.mark.parametrize("change", ["play", "hour", "grouping", "generations", "zone", "generation",
+                                    "import", "scores"])
+def test_the_cache_misses_when_its_key_moves(conn, builds, change, monkeypatch):
     # source: home-new-look-F.md §15 -- "The cache misses when a play is added, the hour turns or a
     # grouping changes"
     load(conn)
@@ -57,6 +78,12 @@ def test_the_cache_misses_when_its_key_moves(conn, builds, change):
     if change == "generations":
         db.set_meta(conn, "generations_enabled", "0")
         conn.commit()
+    if change == "generation":
+        make_generation(conn, 1, "one")
+    if change == "import":
+        cover_all(conn)
+    if change == "scores":
+        monkeypatch.setattr(home_view.scoring, "recompute_status", lambda: {"finished_at": "later"})
     if change == "zone":
         home_view.cached_data(conn, A, NOW, "Europe/Paris")
     else:
@@ -146,7 +173,7 @@ def test_a_hostile_name_renders_as_text_everywhere_on_the_page(client, conn):
 
 def test_a_hostile_playlist_name_renders_as_text_in_the_bell(client, conn):
     # source: home-new-look-F.md §15 -- "renders as text in ... the bell"
-    from builders import make_generation, make_playlist
+    from builders import make_playlist
     make_generation(conn, 1, "one")
     make_playlist(conn, "new", name=f"v2.0.0 {HOSTILE}")
     db.set_meta(conn, "generation_pattern", "v*")
@@ -179,3 +206,154 @@ def test_the_navbar_under_the_account_policy_has_nothing_inline(client):
     assert 'id="nav-search-form"' not in nav
     policy = response.headers["Content-Security-Policy"]
     assert "i.scdn.co" not in policy and "'unsafe-inline'" not in policy
+
+
+@pytest.mark.parametrize("name, shown", [("Some Name", "Some Name"), (None, None)])
+def test_the_account_menu_is_headed_by_the_spotify_name_else_the_email(client, conn, spotify_app, name, shown):
+    # source: home-new-look-F.md §5.4, implementation departures -- "the Spotify display name, else the
+    # email"; the button's letter is the email's
+    conn.execute("UPDATE spotify_app SET spotify_user_name = ?", (name,))
+    conn.commit()
+    page = client.get("/privacy-does-not-exist").get_data(as_text=True)
+    head = re.search(r"<strong>([^<]*)</strong>\s*<span>Spotify", page).group(1)
+    assert head == (shown or "owner@example.test")
+    letter = re.search(r'data-menu="account-menu".*?>\s*(\w)\s*<', page, re.S).group(1)
+    assert letter == "O"
+
+
+def test_nothing_the_phone_bar_draws_keeps_its_light_colour_in_the_dark():
+    # source: home-new-look-F.md §4 -- "every colour is a CSS custom property with a value per theme"
+    css = (ROOT / "static/css/style.css").read_text()
+    rules = re.findall(r"\.tabbar[^{}]*\{([^}]*)\}", css)
+    assert len(rules) >= 5
+    assert not [r for r in rules if re.search(r"#[0-9A-Fa-f]{3,6}\b|rgba?\(", r)]
+
+
+def test_the_tile_that_opened_a_top_five_can_keep_its_focus():
+    # source: owner, F's verify -- a hidden tile loses focus, which closed the list it had opened
+    css = (ROOT / "static/css/home.css").read_text()
+    rule = re.search(r"\.hero\.listing \.hero-tiles \{([^}]*)\}", css).group(1)
+    assert "opacity: 0" in rule and "visibility" not in rule and "display" not in rule
+
+
+def test_every_icon_a_template_asks_for_is_drawn():
+    # source: owner, F's verify -- the Plays tab had no icon: Jinja renders an unknown name as nothing
+    known = set(re.findall(r"^  '([a-z-]+)': '<", (ROOT / "templates/_icons.html").read_text(), re.M))
+    used = set()
+    for template in (ROOT / "templates").rglob("*.html"):
+        text = template.read_text()
+        used |= set(re.findall(r"""\bicon\(\s*['"]([a-z-]+)['"]""", text))
+    navbar = (ROOT / "templates/_navbar.html").read_text()
+    used |= set(re.findall(r"""\('\w+', '\w+', '\w+', '([a-z-]+)'\)""", navbar))
+    assert {"history", "triangle-alert", "house", "bell"} <= used
+    assert used - known == set()
+
+
+def test_every_tab_of_the_phone_bar_has_a_drawn_icon(client):
+    # source: home-new-look-F.md §5.1 -- "Home, Playlists, Plays, Grouping, More"
+    page = client.get("/").get_data(as_text=True)
+    bar = page[page.index('<nav class="tabbar"'):]
+    icons = re.findall(r'<svg class="icon"[^>]*>(.*?)</svg>', bar[:bar.index("</nav>")], re.S)
+    assert len(icons) == 5 and all("<" in drawn for drawn in icons)
+
+
+def test_the_hero_is_as_wide_as_the_cards_at_every_layout():
+    # source: owner, F's verify -- the hero ran past the cards; --home-width is the grid's own width
+    css = (ROOT / "static/css/home.css").read_text()
+    assert "width: min(var(--home-width), 100% - 24px)" in re.search(r"\n\.hero \{([^}]*)\}", css).group(1)
+    widths = [int(w) for w in re.findall(r"--home-width: (\d+)px", css)]
+    columns = [int(c) for c in re.findall(r"grid-template-columns: repeat\((\d), 204px\)", css)]
+    assert columns == [8, 6, 4]
+    assert widths[:3] == [c * 204 + (c - 1) * 16 for c in columns]
+    # One across the column is 424 px scaled up, but never to a tablet's whole width.
+    assert len(widths) == 4 and 424 < widths[3] <= 540
+
+
+def test_the_hero_tiles_stay_beside_the_name_until_one_across():
+    # source: owner, F's verify -- "still space for the hero cards to be on the right ... they should move down later"
+    css = (ROOT / "static/css/home.css").read_text()
+    two, one = (css[css.index(f"@media (max-width: {w}px)"):].split("\n}\n")[0] for w in ("1339.98", "919.98"))
+    assert "wrap" not in two and ".hero-side" not in two and ".hero-tiles" not in two
+    assert ".hero { flex-wrap: wrap; }" in one and ".hero-side { width: 100%; }" in one
+
+
+def test_the_stacked_hero_is_centred_and_starts_where_the_column_stops_being_full():
+    # source: owner, F's verify -- "when the hero moves to the stacked cover and name, center them"
+    css = (ROOT / "static/css/home.css").read_text()
+    full = int(re.findall(r"--home-width: (\d+)px", css)[-1])
+    stacked = css[css.index(f"@media (max-width: {full + 23}.98px)"):].split("\n}\n")[0]
+    rules = dict(re.findall(r"\n  (\.[^{]+) \{([^}]*)\}", stacked))
+    assert "flex-direction: column" in rules[".hero"] and "align-items: center" in rules[".hero"]
+    assert "text-align: center" in rules[".hero-text"] and "align-items: center" in rules[".hero-text"]
+    assert "align-self: center" in rules[".hero .hero-name"]
+    assert "justify-content: center" in rules[".hero-numbers"]
+    assert f"max-width: {full}px;\n    height: 60px" in (ROOT / "static/css/style.css").read_text()
+
+
+@pytest.mark.parametrize("path, fonts", [
+    ("/", {"rethink-sans-latin", "besley-600-latin", "roboto-serif-600-latin"}),
+    ("/account", {"rethink-sans-latin", "besley-600-latin"}),
+])
+def test_a_page_asks_for_its_fonts_early_and_keeps_them(client, path, fonts):
+    # source: owner, F's verify -- "the fonts seem to start large and then get a bit smaller as the pages load"
+    page = client.get(path).get_data(as_text=True)
+    asked = re.findall(r'<link rel="preload" href="(/static/fonts/([^"]+)\.woff2)" as="font" type="font/woff2" crossorigin>', page)
+    assert {name for _, name in asked} == fonts and len(asked) == len(fonts)
+    assert page.index('rel="preload"') < page.index('rel="stylesheet"')
+    for url, _ in asked:
+        kept = client.get(url)
+        assert kept.status_code == 200 and kept.cache_control.max_age == 31536000 and not kept.cache_control.no_cache
+    # Only fonts: a deploy changes a stylesheet under the same name.
+    assert client.get("/static/css/style.css").cache_control.no_cache
+
+
+def _rules(css):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return {re.sub(r"\s+", " ", k.strip()): v for k, v in re.findall(r"([^{}]+)\{([^{}]*)\}", css)}
+
+
+def _at(css, width):
+    """The rules inside one max-width block."""
+    return _rules(css.split(f"@media (max-width: {width}px) {{")[1].split("\n}\n")[0])
+
+
+def test_the_menus_are_sheets_only_where_the_hero_stacks():
+    # source: owner, F's verify -- "920 is too wide. when the hero unstacks, switch to the old hovers"
+    css = (ROOT / "static/css/style.css").read_text()
+    assert "@media (max-width: 503.98px)" in (ROOT / "static/css/home.css").read_text()
+    sheets, tablet = _at(css, "503.98"), _at(css, "919.98")
+    assert "left: 0" in sheets[".menu"] and "right: 0" in sheets[".menu"] and "width: auto" in sheets[".menu"]
+    # The bars are what the sheets are placed from, so nothing between may be.
+    assert "position: static" in sheets[".menu-anchor"]
+    assert "100vw" in sheets[".more-menu"] and "position: fixed" in sheets[".menu-scrim"]
+    assert not {".menu", ".menu-anchor", ".menu-scrim"} & set(tablet) and css.count(".menu-scrim {") == 1
+    assert "100% + 16px" in tablet[".more-menu"]
+
+
+def test_the_search_floats_inside_the_page_with_its_results_as_a_menu_card():
+    # source: owner, F's verify -- "a floating search bar with results appearing in a floating card just below",
+    # "update the current search bar card for wider screens to match the other menu popups"
+    css = (ROOT / "static/css/style.css").read_text()
+    small, phone = _at(css, "1199.98"), _at(css, "503.98")
+    # By the bar's id: the card's own rule is later in the file.
+    # The field fills its box, and the box is held by both edges: a wider field ran off the page.
+    assert "width: 100%" in small["#navbar.search-open .search-field"] and "width: 100%" in small["#navbar .search-dropdown"]
+    assert "left: 16px" in phone["#navbar.search-open .nav-search"]
+    base = _rules(css.split("@media")[0])
+    card = re.search(r"\n\.search-dropdown \{([^}]*)\}", css).group(1)
+    for look in ("padding", "border", "border-radius", "background", "box-shadow"):
+        said = re.compile(rf"\n  {look}: ([^;]+);")
+        assert said.search(card).group(1) == said.search(base[".menu"]).group(1), look
+
+
+def test_a_flat_page_underlines_its_tab_and_sets_its_buttons_off(client):
+    # source: owner, F's verify -- "a menu underline rather than pill ... on pages that dont have the blurred background"
+    rules = _rules((ROOT / "static/css/style.css").read_text())
+    flat = "body:not(:has(.home-blur))"
+    assert "background: none" in rules[f"{flat} .tab.active"]
+    assert "var(--brand)" in rules[f"{flat} .tab.active::after"]
+    named = set(re.findall(r"var\((--flat-[a-z-]+)\)", rules[flat]))
+    tokens = (ROOT / "static/css/tokens.css").read_text()
+    # Each with a value in both themes (§3).
+    assert len(named) == 3 and all(tokens.count(f"  {name}: ") == 2 for name in named)
+    assert "home-blur" not in client.get("/playlists").get_data(as_text=True)

@@ -75,6 +75,8 @@ body.immersive {
   gap: 6px;
   color: var(--ink);
   text-decoration: none;
+  /* Up to the middle of the tabs' text: the baseline above leaves it 4px low. */
+  transform: translateY(-4px);
 }
 
 .brand-mark {
@@ -101,8 +103,10 @@ body.immersive {
 }
 
 .tab {
+  --tab-pad: 14px;
+  position: relative;
   display: block;
-  padding: 7px 14px;
+  padding: 7px var(--tab-pad);
   border: 1px solid transparent;
   border-radius: 18px;
   color: var(--nav-muted);
@@ -121,6 +125,31 @@ body.immersive {
   font-weight: 600;
 }
 
+/* The pill is for the blurred cover; on a flat page the current tab is underlined. */
+body:not(:has(.home-blur)) .tab.active {
+  border-color: transparent;
+  background: none;
+}
+
+body:not(:has(.home-blur)) .tab.active::after {
+  content: "";
+  position: absolute;
+  right: var(--tab-pad);
+  bottom: 2px;
+  left: var(--tab-pad);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--brand);
+}
+
+/* Nor is there anything behind the round buttons and the search to set them off. */
+body:not(:has(.home-blur)) {
+  --chip-bg: var(--flat-chip-bg);
+  --search-bg: var(--flat-chip-bg);
+  --chip-edge: var(--flat-chip-edge);
+  --chip-shadow: var(--flat-chip-shadow);
+}
+
 /* Theme D's pill has no edge. */
 [data-bs-theme="dark"] .tab.active {
   border-color: transparent;
@@ -134,9 +163,10 @@ body.immersive {
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 1px solid var(--glass-edge);
+  border: 1px solid var(--chip-edge);
   border-radius: 17px;
   background: var(--chip-bg);
+  box-shadow: var(--chip-shadow);
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
@@ -165,9 +195,10 @@ body.immersive {
   width: 220px;
   height: 34px;
   padding: 0 14px;
-  border: 1px solid var(--glass-edge);
+  border: 1px solid var(--chip-edge);
   border-radius: 17px;
   background: var(--search-bg);
+  box-shadow: var(--chip-shadow);
   color: var(--search-ink);
   font: inherit;
   font-size: 13px;
@@ -454,18 +485,24 @@ body.immersive {
   #navbar.search-open .nav-search {
     display: block;
     position: absolute;
-    top: calc(var(--nav-height) - 8px);
+    top: calc(var(--nav-height) + 2px);
     right: 28px;
     z-index: 1040;
+    width: 360px;
   }
 
   #navbar.search-open .search-field {
     background: var(--menu-bg);
-    width: min(360px, calc(100vw - 56px));
+    width: 100%;
+    box-shadow: var(--shadow-menu);
+  }
+
+  #navbar .search-dropdown {
+    width: 100%;
   }
 
   #navbar .tab {
-    padding: 7px 10px;
+    --tab-pad: 10px;
   }
 
   .topbar-left {
@@ -482,12 +519,19 @@ body.immersive {
     display: none;
   }
 
+  .brand {
+    transform: none;
+  }
+
   #navbar.search-open .nav-search {
     right: 16px;
   }
 
+  /* 16px: a phone or tablet zooms the page in on a smaller field. */
   #navbar.search-open .search-field {
-    width: calc(100vw - 32px);
+    height: 44px;
+    border-radius: 22px;
+    font-size: 16px;
   }
 
   .round-button {
@@ -508,14 +552,16 @@ body.immersive {
     z-index: 1030;
     display: flex;
     align-items: center;
+    max-width: 480px;
     height: 60px;
+    margin: 0 auto;
     padding: 0 4px;
-    border: 1px solid var(--glass-edge);
+    border: 1px solid var(--tabbar-edge);
     border-radius: 22px;
     background: var(--tabbar-bg);
-    -webkit-backdrop-filter: blur(18px) saturate(1.3);
-    backdrop-filter: blur(18px) saturate(1.3);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+    -webkit-backdrop-filter: var(--tabbar-blur);
+    backdrop-filter: var(--tabbar-blur);
+    box-shadow: var(--tabbar-shadow);
   }
 
   .tabbar-item,
@@ -532,7 +578,7 @@ body.immersive {
     padding: 0;
     border: 0;
     background: none;
-    color: var(--muted);
+    color: var(--tabbar-ink);
     font: inherit;
     font-size: 10.5px;
     font-weight: 500;
@@ -546,13 +592,89 @@ body.immersive {
   }
 
   .tabbar-item.active .icon {
-    color: #007D58;
+    color: var(--brand);
     stroke-width: 2.2;
   }
 
   .more-menu {
     top: auto;
     bottom: calc(100% + 16px);
+  }
+}
+
+/* A phone: where home's hero stacks (home.css). The menus are sheets here, edge to edge: under
+   the top bar, or up from the bottom for More. Placed from the bars and not `fixed`, since a
+   bar's backdrop-filter makes it what `fixed` is measured from. */
+@media (max-width: 503.98px) {
+  .menu-anchor {
+    position: static;
+  }
+
+  .menu {
+    top: var(--nav-height);
+    right: 0;
+    left: 0;
+    width: auto;
+    max-height: calc(100vh - 62px - 84px);
+    overscroll-behavior: contain;
+    padding: 8px 16px 16px;
+    border: 0;
+    border-radius: 0 0 18px 18px;
+    font-size: 16px;
+  }
+
+  /* The bar joins its sheet. */
+  #navbar.sheet-open {
+    background: var(--menu-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .menu-item,
+  .menu-head,
+  .menu-note,
+  .menu-theme,
+  .bell-item {
+    padding: 11px 10px;
+  }
+
+  .theme-control button {
+    padding: 8px 14px;
+    font-size: 14px;
+  }
+
+  .bell-actions .btn {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  /* Down to the screen's edge, behind the tabs, which stay in use as its last row. */
+  .more-menu {
+    top: auto;
+    right: auto;
+    bottom: -13px;
+    left: calc(50% - 50vw);
+    z-index: -1;
+    width: 100vw;
+    padding: 16px 16px 84px;
+    border-radius: 18px 18px 0 0;
+  }
+
+  /* Dims the page and takes the tap that closes a sheet, so it cannot land on a link. The
+     cursor is what makes iOS send a click for a plain div. */
+  .menu-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 1029;
+    background: rgba(0, 0, 0, 0.4);
+    touch-action: none;
+    cursor: pointer;
+  }
+
+  #navbar.search-open .nav-search {
+    left: 16px;
+    width: auto;
   }
 }
 
@@ -1622,19 +1744,22 @@ td.gen-cell.filled {
   position: absolute;
   top: 100%;
   right: 0;
-  margin-top: 6px;
+  margin-top: 8px;
   width: 360px;
   max-height: 60vh;
   overflow-y: auto;
-  background: var(--bs-body-bg);
-  border: 1px solid var(--bs-border-color);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  padding: 6px;
+  background: var(--menu-bg);
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-menu);
   z-index: 10;
 }
 
 .search-dropdown .table {
-  font-size: 12px;
+  --bs-table-bg: transparent;
+  margin: 0;
+  font-size: 13px;
 }
 
 /* Fed as --bs-table-bg, not set as `background`: Bootstrap declares a

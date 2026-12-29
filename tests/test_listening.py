@@ -161,3 +161,32 @@ def test_the_poller_is_stopped_when_paused_or_three_polls_failed(conn):
     assert (states, good["started_at"]) == (["failing"], at(6, 1))
     db.set_meta(conn, "scrobble_enabled", "0")
     assert listening.poller_stop(conn)[0] == ["paused", "failing"]
+
+
+def test_a_song_is_named_by_its_most_played_track_counting_thirty_second_plays(conn):
+    # source: home-new-look-F.md §8 -- "A play counts from 30 seconds"
+    from builders import make_group
+    track(conn, "a")
+    track(conn, "b")
+    make_group(conn, ["a", "b"])
+    for hour in (1, 2, 3):
+        play(conn, "a", at(6, 1, hour), minutes=0.25)
+    play(conn, "b", at(6, 1, 4))
+    lib = library(conn)
+    assert lib.song_track(lib.plays[0].song) == "b"
+
+
+def test_an_artist_credited_under_two_ids_is_credited_once(conn):
+    # source: home-new-look-F.md §9.2 -- "Every credited artist gets a play's full minutes", once
+    track(conn, "a", ["x", "x2"])
+    conn.execute("INSERT INTO artist_alias (artist_id, canonical_artist_id) VALUES ('x2', 'x')")
+    play(conn, "a", at(6, 1))
+    assert library(conn).plays[0].artists == ("x",)
+
+
+def test_a_rate_limited_poll_covers_nothing(conn):
+    # source: home-new-look-F.md §9.4 -- covered time is what "the scrobbler read"
+    conn.execute("INSERT INTO scrobble_poll (started_at, oldest_played) VALUES (?, ?)", (at(6, 2), at(6, 1)))
+    conn.execute("INSERT INTO scrobble_poll (started_at, retry_after) VALUES (?, 60)", (at(6, 9),))
+    p = listening.parse
+    assert listening.coverage(conn) == [(p(at(6, 1)), p(at(6, 2)))]

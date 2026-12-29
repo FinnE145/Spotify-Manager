@@ -133,11 +133,13 @@
 
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); });
 
-  // Phone: the column is scaled evenly to the width.
+  // One across: the column is scaled evenly to the width, up to the stylesheet's --home-width.
   const grid = main.querySelector(".home-grid");
   const phone = window.matchMedia("(max-width: 919.98px)");
   const scale = () => {
-    grid.style.zoom = phone.matches ? String((document.documentElement.clientWidth - 24) / 424) : "";
+    const most = parseFloat(getComputedStyle(main).getPropertyValue("--home-width"));
+    const width = Math.min(most, document.documentElement.clientWidth - 24);
+    grid.style.zoom = phone.matches ? String(width / 424) : "";
   };
   window.addEventListener("resize", () => { hide(); scale(); });
   scale();

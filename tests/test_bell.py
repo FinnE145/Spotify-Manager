@@ -158,3 +158,19 @@ def test_a_page_with_no_navbar_still_shows_its_notices(anon_client):
     page = anon_client.get("/login").get_data(as_text=True)
     assert 'id="navbar"' not in page and "SIGNED OUT WORDS" in page
 
+
+def test_a_dismissed_item_is_not_marked_as_seen(client, conn):
+    # source: home-new-look-F.md §5.3 -- seen is what "the bell held when it was opened"
+    client.post("/suggestions/dismiss", data={"kind": "history"})
+    client.post("/api/notifications/seen")
+    assert db.get_meta(conn, "bell_seen:history") is None
+    assert db.get_meta(conn, "bell_seen:second_factor") is not None
+
+
+def test_the_bell_answers_with_no_spotify_connection(client, monkeypatch):
+    # source: home-new-look-F.md §5.3 -- it reads only the library's own files
+    import app as app_module
+    monkeypatch.setattr(app_module, "get_spotify_client", lambda account_id=None: None)
+    assert client.get("/api/snapshot/status").status_code == 503
+    assert client.get("/api/notifications").status_code == 200
+    assert client.post("/api/notifications/seen").status_code == 200

@@ -668,10 +668,14 @@ def test_an_item_carries_its_plays_shape_and_the_newest_track_played_from_it(cli
     uri = "spotify:playlist:p"
     ctx_play(conn, "t-new", uri, days_ago(1))
     ctx_play(conn, "t-old", uri, days_ago(8))
+    # Under thirty seconds (F §8): neither the last played nor the last track.
+    ctx_play(conn, "t-short", uri, days_ago(0), ms_played=29_999)
     seed_context(conn, uri)
 
     (item,) = listing(client)["items"]
+    (every,) = listing(client, "?min_played_ms=0")["items"]
 
+    assert every["last_track"]["id"] == "t-short"
     assert item["last_track"]["id"] == "t-new"
     assert item["last_played_at"] == days_ago(1)
     assert item["plays"]["total"] == 2

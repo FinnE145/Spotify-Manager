@@ -4,6 +4,7 @@
 {% block body_class %}home{% endblock %}
 
 {% block head %}
+<link rel="preload" href="{{ url_for('static', filename='fonts/roboto-serif-600-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
 {#- The one style block home has: the colours of the hero's cover, each value checked
     against #RRGGBB by home_view.palette_css before it is written (§6.4). #}

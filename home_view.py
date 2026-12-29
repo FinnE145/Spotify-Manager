@@ -15,6 +15,7 @@ import math
 import re
 import threading
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import cover_colours
 import covers
@@ -82,7 +83,10 @@ def month_year(d):
     return f"{d:%b} {d.year}"
 
 
-def date_range(a, b):
+def date_range(a, b, years=False):
+    """`years` adds the year when both dates share one; a range across two always has it."""
+    if years and a.year == b.year:
+        return f"{date_range(a, b)}, {b.year}"
     if a == b:
         return date_short(a)
     if (a.year, a.month) == (b.year, b.month):
@@ -182,9 +186,9 @@ def triangle(x, y, gap_first, gap_last, size=14):
             "tip": tip("No data", date_range(gap_first, gap_last))}
 
 
-def gap_tip(gaps):
+def gap_tip(gaps, years=False):
     """The subtitle triangle's hover, for a card with no time axis."""
-    return tip("No data", *[date_range(a, b) for a, b in gaps]) if gaps else None
+    return tip("No data", *[date_range(a, b, years) for a, b in gaps]) if gaps else None
 
 
 def gap_axis(x0, x1, base, gap_first, gap_last):
@@ -890,7 +894,7 @@ def view_clock(data, tall):
                 marks.append(rect(x0 - 8, y, 6, span * size, "f-brand", 3, o=0.22))
         marks += [text(x0 + h * size, 11, label, 10) for h, label in _HOUR_MARKS]
     return {"caption": "Average listening minutes at each hour of the day, by month",
-            "gap": gap_tip(data["gaps"]),
+            "gap": gap_tip(data["gaps"], years=True),
             "svg": {"w": width, "h": height, "marks": marks,
                     "summary": "Average minutes a day at each hour, by month since "
                                f"{month_year(months[0]['month'])}."}}
@@ -939,7 +943,9 @@ def _cache_key(conn, now, zone):
     generation = tuple(tuple(r) for r in conn.execute(
         "SELECT ordinal, playlist_id FROM generation ORDER BY ordinal"))
     status = scoring.recompute_status()
-    return (datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d %H"), zone,
+    # The local hour: a half-hour zone's midnight is not on a UTC hour. The offset tells
+    # apart the hour that repeats when the clocks go back.
+    return (datetime.fromtimestamp(now, ZoneInfo(zone)).strftime("%Y-%m-%d %H %z"), zone,
             tuple(plays), imported, generation, db.get_meta(conn, "generations_enabled"),
             db.shared_version(conn), status.get("finished_at") if status else None)
 

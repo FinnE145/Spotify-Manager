@@ -11,14 +11,16 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 [data-bs-theme="dark"] .home-blur img { filter: blur(80px) saturate(1.1); opacity: 0.70; }
 [data-bs-theme="dark"] .home-blur .scrim { background: linear-gradient(180deg, rgba(38, 37, 35, 0.50) 0%, rgba(38, 37, 35, 0.70) 18%, rgba(38, 37, 35, 0.84) 36%, rgba(38, 37, 35, 0.94) 60%, rgb(38, 37, 35) 100%); }
 
-.home-main { max-width: 1800px; margin: 0 auto; padding: 0 0 48px; color: var(--ink); }
+/* --home-width is how wide the cards are together at this layout. The hero takes it too, so
+   the two always line up, and home.js reads it to scale the phone's column. */
+.home-main { --home-width: 1744px; padding: 0 0 48px; color: var(--ink); }
 .home-main a { color: inherit; text-decoration: none; }
 .home-main .dnum { font-family: var(--font-numbers); font-weight: 600; font-variant-numeric: tabular-nums; }
 .home-main h1, .home-main h2, .home-main p { margin: 0; }
 
 /* -- the hero ------------------------------------------------------------------- */
 
-.hero { display: flex; gap: 32px; padding: 30px 28px; align-items: flex-end; min-height: 324px; }
+.hero { display: flex; width: min(var(--home-width), 100% - 24px); margin: 0 auto; gap: 32px; padding: 30px 0; align-items: flex-end; min-height: 324px; }
 .hero-cover { width: 264px; height: 264px; flex: none; border-radius: 12px; object-fit: cover; box-shadow: 0 24px 48px rgba(0, 0, 0, 0.38); }
 .hero-cover.none { display: flex; align-items: center; justify-content: center; background: var(--track); color: var(--muted); }
 .hero-cover.none .icon { width: 64px; height: 64px; }
@@ -42,7 +44,8 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .tile-name { font-size: 16px; line-height: 1.2; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
 .tile-name.small { font-size: 13px; }
 .tile-value { font-size: 13px; color: var(--muted); white-space: nowrap; }
-.hero.listing .hero-tiles { visibility: hidden; }
+/* Not visibility: that takes focus from the tile that opened the list, which closes it. */
+.hero.listing .hero-tiles { opacity: 0; pointer-events: none; }
 .hero-list { position: absolute; top: 0; left: 0; width: 100%; z-index: 20; padding: 14px 16px; border-radius: 18px; background: var(--glass); backdrop-filter: blur(24px); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: 11px; }
 .hero-list[hidden] { display: none; }
 .hero-list h2 { font-size: 16px; font-weight: 600; }
@@ -84,6 +87,7 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .v-narrow { display: none; }
 
 @media (max-width: 1779.98px) {
+  .home-main { --home-width: 1304px; }
   .home-grid { grid-template-columns: repeat(6, 204px); }
   .slot-strips { order: 35; }
   .slot-artist_ranks, .slot-song_ranks { grid-column: span 3; }
@@ -93,6 +97,7 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 }
 
 @media (max-width: 1339.98px) {
+  .home-main { --home-width: 864px; }
   .home-grid { grid-template-columns: repeat(4, 204px); }
   .slot-strips { order: 25; }
   .slot-wheel { order: 60; }
@@ -101,22 +106,7 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
   .slot-top_song { display: block; }
   .ranks .v-wide { display: none; }
   .ranks .v-narrow { display: block; }
-  .hero { flex-wrap: wrap; }
-  .hero-cover { width: 260px; height: 260px; }
-  .hero-side { width: 100%; }
-  .hero-tiles { flex-direction: row; }
-  .hero-tile { flex: 1; min-width: 0; }
-  .hero-list { width: 290px; }
-}
-
-/* Phone: every card in order, in one column that home.js scales to the width. */
-@media (max-width: 919.98px) {
-  .home-grid { grid-template-columns: 424px; }
-  .slot, .slot-strips, .slot-clock, .slot-artist_ranks, .slot-song_ranks { grid-column: span 1; grid-row: auto; }
-  .slot-strips { order: 25; }
-  .v-wide, .ranks .v-wide { display: none; }
-  .v-narrow, .ranks .v-narrow { display: block; }
-  .hero { gap: 18px; padding: 12px 16px 16px; min-height: 0; align-items: flex-end; }
+  .hero { gap: 18px; padding: 12px 0 16px; min-height: 0; }
   .hero-cover { width: 164px; height: 164px; }
   .hero-cloud { width: 164px; height: 148px; }
   .hero-text { flex: 1 1 140px; gap: 6px; padding-bottom: 2px; }
@@ -126,8 +116,29 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
   .hero-lead { font-size: 15px; line-height: 1.35; }
   .hero-numbers { gap: 10px; margin-top: 0; }
   .hero-numbers .dnum { font-size: 36px; }
-  .hero-tiles { flex-direction: column; }
-  .hero-list { width: 100%; }
+}
+
+/* One across: every card in order, in a column home.js scales to the width, up to
+   --home-width. A tablet gets margins past that, not bigger cards. */
+@media (max-width: 919.98px) {
+  .home-main { --home-width: 480px; }
+  .home-grid { grid-template-columns: 424px; }
+  .slot, .slot-strips, .slot-clock, .slot-artist_ranks, .slot-song_ranks { grid-column: span 1; grid-row: auto; }
+  .slot-strips { order: 25; }
+  .v-wide, .ranks .v-wide { display: none; }
+  .v-narrow, .ranks .v-narrow { display: block; }
+  .hero { flex-wrap: wrap; }
+  .hero-side { width: 100%; }
+}
+
+/* Narrower than the full column: no room for a name beside the cover. */
+@media (max-width: 503.98px) {
+  .hero { flex-direction: column; flex-wrap: nowrap; align-items: center; }
+  .hero-cover { width: 200px; height: 200px; }
+  .hero-cloud { width: 200px; height: 181px; }
+  .hero-text { flex: none; width: 100%; align-items: center; text-align: center; }
+  .hero .hero-name { align-self: center; }
+  .hero-numbers { justify-content: center; }
 }
 
 /* -- the cards ------------------------------------------------------------------ */

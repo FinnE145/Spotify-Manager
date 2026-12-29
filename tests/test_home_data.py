@@ -554,3 +554,212 @@ def test_under_twelve_months_there_is_no_clock(conn):
     track(conn, "a")
     play(conn, "a", at(8, 1, 5, year=2025))
     assert home_data.build_clock(library(conn), NOW) is None
+
+
+# -- today before its first poll, and part-covered days (owner, F's verify) ------------------
+
+
+def _early(conn, last_poll, now):
+    """Covered from 2024 to `last_poll`, one play yesterday, read at `now`."""
+    cover(conn, at(1, 1, year=2024), last_poll)
+    track(conn, "a")
+    play(conn, "a", at(6, 14, 10), minutes=30)
+    return library(conn), listening.parse(now)
+
+
+def test_today_is_not_missing_before_its_first_poll(conn):
+    # source: owner, F's verify -- after midnight every day card said today had no data until the
+    # poller's first read of the day
+    lib, now = _early(conn, at(6, 14, 23, 30), at(6, 15, 0, 50))
+    assert [r["covered"] for r in home_data.build_strips(lib, now)["rows"]] == [True] * 7
+    cells = {c["day"]: c["state"] for c in home_data.build_album_grid(lib, now)["cells"]}
+    assert (cells[TODAY], cells[date(2026, 6, 14)]) == ("quiet", "album")
+    assert home_data.build_ranks(lib, now, "artist")["top"][0]["ranks"][-2:] == [1, 1]
+    assert home_data.build_year_wheel(lib, now)["days"][-1]["minutes"] == 0
+
+
+def test_today_is_missing_once_the_poller_has_been_silent_for_a_day(conn):
+    # source: home-new-look-F.md §9.4 -- "A gap is 24 hours or more"
+    lib, now = _early(conn, at(6, 14, 11), at(6, 15, 11, 30))
+    rows = home_data.build_strips(lib, now)["rows"]
+    assert [r["covered"] for r in rows[:2]] == [False, True]
+    assert home_data.build_ranks(lib, now, "artist")["top"][0]["ranks"][-2:] == [1, None]
+    assert home_data.build_ranks(lib, now, "artist")["gaps"] == [(TODAY, TODAY)]
+
+
+def test_a_past_day_with_no_data_is_missing_however_recent(conn):
+    # source: home-new-look-F.md §9.4 -- "missing data is never drawn as zero"
+    lib, now = _early(conn, at(6, 13, 23), at(6, 15, 0, 30))
+    assert [r["covered"] for r in home_data.build_strips(lib, now)["rows"]][:3] == [False, False, True]
+
+
+@pytest.mark.parametrize("start, end, marked", [
+    (at(6, 5, 11), at(6, 6, 13), []),                                                  # 26 h, no whole day
+    (at(6, 5, 11), at(6, 7, 13), [(date(2026, 6, 6), date(2026, 6, 6))]),
+    (at(6, 5), at(6, 7), [(date(2026, 6, 5), date(2026, 6, 6))])])
+def test_a_day_axis_marks_only_the_days_a_gap_covers_whole(conn, start, end, marked):
+    # source: owner, F's verify -- the mark sat over the bars of part-covered days
+    cover(conn, at(1, 1, year=2024), start)
+    cover(conn, end, at(6, 15, 12))
+    track(conn, "a")
+    play(conn, "a", at(6, 1), minutes=5)
+    lib = library(conn)
+    for data in (home_data.build_ranks(lib, NOW, "artist"), home_data.build_year_wheel(lib, NOW),
+                 home_data.build_new_familiar(lib, conn, NOW)):
+        assert data["gaps"] == marked
+    # A card with no axis still says its total is short.
+    assert len(home_data.build_minutes_year(lib, NOW)["gaps"]) == 1
+
+
+@pytest.mark.parametrize("hours, shows", [(4.8 * 24, False), (5 * 24, True)])
+def test_the_weekly_card_needs_this_week(conn, hours, shows):
+    # source: owner, F's verify -- an uncovered week read "0m this week"
+    end = datetime.fromtimestamp(NOW - 7 * 86400 + hours * 3600, timezone.utc)
+    cover(conn, at(1, 1, year=2024), end.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert (home_data.build_weekly(library(conn), NOW) is not None) is shows
+
+
+def test_the_clock_has_no_gap_before_the_first_data(conn):
+    # source: owner, F's verify -- "No data, Feb 1 to 11" named the days before the account's history
+    cover(conn, at(2, 12, year=2025), at(6, 15, 12))
+    track(conn, "a")
+    play(conn, "a", at(2, 12, 5, year=2025))
+    data = home_data.build_clock(library(conn), NOW)
+    assert data["months"][0]["month"] == date(2025, 2, 1) and data["gaps"] == []
+
+
+# -- limits and tie-breaks ---------------------------------------------------------------------
+
+
+def test_the_hero_uses_the_window_as_it_is_at_exactly_four_current_days(conn):
+    # source: home-new-look-F.md §9.4 -- "when it has under 4 current days"
+    cover(conn, at(5, 1), at(6, 8))
+    cover(conn, at(6, 11, 12), at(6, 15, 12))
+    play(conn, track(conn, "a"), at(6, 12))
+    assert hero(conn)["backfilled"] is False
+
+
+def test_the_cover_cloud_is_five_different_albums(conn):
+    # source: home-new-look-F.md §10 -- "a cover cloud for an artist with no photo"
+    cover_all(conn)
+    _plays(conn, [(f"t{i}", ["X"], f"L{i}", 20 - i) for i in range(7)] + [("y", ["Y"], "LY", 1)])
+    conn.execute("UPDATE album SET name = 'album l0' WHERE album_id = 'L1'")     # a second edition
+    assert [c["name"] for c in hero(conn)["cloud"]] == [f"Album L{i}" for i in (0, 2, 3, 4, 5)]
+
+
+def test_the_pages_colours_come_from_the_album_even_with_a_photo(conn):
+    # source: home-new-look-F.md §6.4 -- "home's colours" are the top item's album's
+    cover_all(conn)
+    _plays(conn, [("a", ["X"], "AX", 9)])
+    conn.execute("UPDATE artist SET image_url = 'https://i.scdn.co/image/face' WHERE artist_id = 'X'")
+    assert hero(conn)["palette_cover"] == "https://i.scdn.co/image/AX"
+
+
+def test_the_grid_needs_ten_minutes_and_its_footer_goes_by_plays(conn):
+    # source: characterization
+    cover_all(conn)
+    track(conn, "a", album="A")
+    track(conn, "b", album="B")
+    play(conn, "a", at(6, 8, 10), minutes=10)
+    play(conn, "a", at(6, 9, 10), minutes=9.9)
+    play(conn, "a", at(6, 10, 10), minutes=10)
+    for i in range(4):
+        play(conn, "b", at(6, 11, 10 + i), minutes=5)
+    data = home_data.build_album_grid(library(conn), NOW)
+    states = {c["day"].day: c["state"] for c in data["cells"] if c["day"].month == 6}
+    assert (states[8], states[9]) == ("album", "quiet")
+    assert [(f["id"], f["days"], f["plays"]) for f in data["footer"]] == [("B", 1, 4), ("A", 2, 3)]
+
+
+def test_the_generation_lists_fourteen_songs(conn):
+    # source: characterization
+    _generation(conn)
+    for i in range(15):
+        play(conn, track(conn, f"s{i:02d}"), at(6, 6, 1, i))
+    assert len(home_data.build_generation(library(conn), conn, NOW)["songs"]) == 14
+
+
+@pytest.mark.parametrize("last_day, listed", [(30, ["old"]), (29, [])])
+def test_an_outsider_needs_fourteen_days_in_the_top_five(conn, last_day, listed):
+    # source: characterization
+    cover_all(conn)
+    play(conn, track(conn, "old", ["old"]), at(5, 17, 5), minutes=5)     # in the top 5 from May 17
+    for i in range(5):
+        # The fifth of these pushes it out the day after `last_day`.
+        when = at(5, 18, 5) if i < 4 else listening.parse(at(5, last_day, 5)) + 86400
+        if i == 4:
+            when = datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        play(conn, track(conn, f"n{i}", [f"n{i}"]), when, minutes=50)
+    data = home_data.build_ranks(library(conn), NOW, "artist")
+    assert [e["id"] for e in data["others"]] == listed
+
+
+def test_a_missing_day_has_no_rank(conn):
+    # source: home-new-look-F.md §9.4 -- "missing data is never drawn as zero"
+    cover(conn, at(5, 1), at(6, 1))
+    cover(conn, at(6, 3), at(6, 15, 12))
+    play(conn, track(conn, "a"), at(5, 30), minutes=5)
+    ranks = home_data.build_ranks(library(conn), NOW, "artist")["top"][0]["ranks"]
+    assert ranks[14:18] == [1, None, None, 1]           # May 31 to June 3
+
+
+def test_a_session_ends_with_its_latest_play_not_its_last(conn):
+    # source: characterization -- two devices can overlap
+    cover_all(conn)
+    track(conn, "a")
+    play(conn, "a", at(6, 1, 11), minutes=60)           # 10:00 to 11:00
+    play(conn, "a", at(6, 1, 10, 20), minutes=10)       # inside it
+    play(conn, "a", at(6, 1, 11, 20), minutes=5)        # 15 minutes after the long one
+    assert len(home_data.build_sessions(library(conn), NOW)["sessions"]) == 1
+
+
+@pytest.mark.parametrize("day, shows", [(14, False), (15, True)])
+def test_relative_listening_needs_a_week_of_usual(conn, day, shows):
+    # source: characterization -- the usual starts at May 1 at the earliest here
+    cover_all(conn)
+    play(conn, track(conn, "a"), at(5, 2, 10))
+    now = listening.parse(at(5, day, 12))
+    assert (home_data.build_relative(library(conn), now) is not None) is shows
+
+
+def test_a_tier_rounds_its_artists_up_and_the_usual_reaches_twelve_weeks_back(conn):
+    # source: home-new-look-F.md §10 -- card 16
+    cover_all(conn)
+    for i in range(21):
+        play(conn, track(conn, f"t{i:02d}", [f"n{i:02d}"]), at(6, 10, 1, i), minutes=1)
+    week = 7 * 86400
+    for n, back in ((2, 13), (1, 14)):      # inside the oldest usual week, and just before it
+        stamp = datetime.fromtimestamp(NOW - back * week + 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for i in range(n):
+            play(conn, f"t{i:02d}", stamp, minutes=1)
+    data = home_data.build_share(library(conn), NOW)
+    assert data["artists"] == [2, 1, 3, 5, 10]
+    assert data["usual"] == pytest.approx([0.5, 0, 0, 0, 0.5])     # of two artists, one is every tier's
+
+
+def test_rising_lists_eight_from_a_score_of_fifty_and_counts_thirty_second_plays(conn, monkeypatch):
+    # source: characterization; home-new-look-F.md §8 for the plays
+    songs = [make_group(conn, [track(conn, f"t{i}")])["song"] for i in range(9)]
+    monkeypatch.setattr(scoring, "song_scores", lambda c, ids: {
+        s: {"all_time": 50, "recent": 60 + i} for i, s in enumerate(songs)})
+    play(conn, "t8", at(6, 1))
+    play(conn, "t8", at(6, 2), minutes=0.25)
+    found = home_data.build_rising(library(conn), conn, NOW)["songs"]
+    assert [s["id"] for s in found] == [f"t{i}" for i in range(8, 0, -1)]
+    assert (found[0]["plays_90"], found[0]["plays"]) == (1, 1)
+
+
+def test_new_against_familiar_wants_a_full_year_of_scrobbles(conn):
+    # source: home-new-look-F.md, implementation departures -- "an import or 365 covered days"
+    conn.execute("INSERT INTO scrobble_poll (started_at, oldest_played) VALUES (?, ?)",
+                 (at(6, 15, 12), at(6, 20, year=2025)))
+    assert home_data.build_new_familiar(library(conn), conn, NOW) is None
+
+
+def test_a_songs_first_play_is_its_first_of_thirty_seconds(conn):
+    # source: home-new-look-F.md §8 -- "A play counts from 30 seconds"
+    cover_all(conn)
+    track(conn, "a")
+    play(conn, "a", at(1, 1), minutes=0.25)
+    play(conn, "a", at(6, 3))
+    assert home_data.build_new_familiar(library(conn), conn, NOW)["new"] == 1

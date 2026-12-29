@@ -865,7 +865,9 @@ def contexts_list(conn, kind, sort, window, page, per_page):
     for uri in page_uris:
         row = conn.execute(
             "SELECT x.track_id FROM play p JOIN played_uri_track x ON x.uri = p.spotify_track_uri "
-            "WHERE p.context_uri = ? ORDER BY p.ts DESC, p.id DESC LIMIT 1", (uri,),
+            # The same plays `last_played_at` counts, or the two name different ones.
+            "WHERE p.context_uri = ? AND p.ms_played >= ? ORDER BY p.ts DESC, p.id DESC LIMIT 1",
+            (uri, play_context.MIN_COUNTED_MS if window.min_played_ms is None else window.min_played_ms),
         ).fetchone()
         if row:
             last_track[uri] = row[0]

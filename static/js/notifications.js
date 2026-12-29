@@ -28,6 +28,13 @@ document.addEventListener("DOMContentLoaded", () => {
     menu.appendChild(note);
   };
 
+  const markSeen = () => {
+    if (state !== "new") return;
+    fetch("/api/notifications/seen", { method: "POST" })
+      .then((r) => { if (r.ok) show("seen"); })
+      .catch(() => {});
+  };
+
   fetch("/api/notifications")
     .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then((data) => {
@@ -38,13 +45,10 @@ document.addEventListener("DOMContentLoaded", () => {
         input.value = location.pathname + location.search;
       });
       if (window.applyRelativeTimes) window.applyRelativeTimes(menu);
+      // Opened before this arrived: the rows are being looked at now.
+      if (!menu.hidden) markSeen();
     })
     .catch(failed);
 
-  menu.addEventListener("menu:open", () => {
-    if (state !== "new") return;
-    fetch("/api/notifications/seen", { method: "POST" })
-      .then((r) => { if (r.ok) show("seen"); })
-      .catch(() => {});
-  });
+  menu.addEventListener("menu:open", markSeen);
 });

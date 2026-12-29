@@ -202,3 +202,12 @@ def test_the_worker_fetches_what_was_asked_without_taking_the_job_slot(conn, web
         thread.join(5)
     assert held == [[]] and len(web.calls) == 1
     assert covers._alive is False and row(conn)["light_json"]
+
+
+@pytest.mark.parametrize("colour, light, dark", [("#FCFAF7", True, False), ("#181716", False, True)])
+def test_the_stored_edges_are_each_themes_own(conn, web, colour, light, dark):
+    # source: home-new-look-F.md §15 -- "near-white and near-black edges per theme"
+    web.reply = Response(body=png(image(colour)))
+    covers.fetch(conn, URL)
+    found = covers.palettes(conn, [URL])[URL]
+    assert (found["edge_light"], found["edge_dark"]) == (light, dark)

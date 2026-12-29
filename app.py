@@ -78,6 +78,10 @@ def _scrobble_payload(conn):
 
 def create_app():
     app = Flask(__name__)
+    # Fonts are kept for a year. Flask's default makes the browser ask about each one on every
+    # page, and until the answer the page shows a fallback font and then visibly resizes. So a
+    # changed font needs a new file name.
+    app.get_send_file_max_age = lambda name: 31536000 if name and name.startswith("fonts/") else None
     app.secret_key = SECRET_KEY
     app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
     db.init_db()

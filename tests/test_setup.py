@@ -1630,3 +1630,12 @@ def test_settings_saves_a_time_zone_and_refuses_an_unknown_one(client, conn):
     assert re.search(r'<option[^>]*value="Europe/Paris"[^>]*selected', page)
     assert client.post("/settings/time-zone", data={"zone": "Mars/Olympus"}).status_code == 400
     assert db.time_zone(conn) == "Europe/Paris"
+
+
+def test_the_time_zone_page_offers_the_browsers_zone_only_before_one_is_saved(mid, conn):
+    # source: home-new-look-F.md §7 -- the page starts from the browser's zone
+    _at(conn, "time_zone")
+    assert "data-detect" in mid.get("/setup").get_data(as_text=True)
+    db.set_time_zone(conn, "Europe/Paris")
+    conn.commit()
+    assert "data-detect" not in mid.get("/setup").get_data(as_text=True)
