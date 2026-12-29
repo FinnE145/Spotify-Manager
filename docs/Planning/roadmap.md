@@ -215,7 +215,8 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► F (the new look, the navbar, home's fixed cards and the data under them) ✅
   ──► G (home's rotating cards, spotlights, curiosities and daily layout)
   ──► AJ (subpages — what each home card opens, period totals, rankings, the country map)
-  ──► G2 (the other pages' layouts, and leaving Bootstrap — setting the tone AD2's walkthrough follows)
+  ──► G2 (the other pages' layouts, and leaving Bootstrap — setting the tone AD2's walkthrough follows; then motion,
+          the whole site's animations)
   ──► AD2 (onboarding — the walkthrough of the site)
   ──► AH (legal pages — privacy policy, cookies, terms; written and linked)
   ──► AB4 (go public — invite-only, hardening; last of the AB chain by construction)
@@ -669,6 +670,12 @@ found slow (nothing compressed, about 17 files re-checked per page) and left to 
   primary entity that has a cover (album, artist, song, playlist) gets the blurred cover at its top, with the colours
   taken from it; the navbar follows by itself once the page has a `.home-blur`. The spotlights' ridgelines (G) could be
   used on these pages too: an idea to try, not decided.
+  **G2 is two parts, each its own `/flow plan` session: the layouts above, then motion** (owner, 2026-12-29). Motion is
+  every animation and transition on the site, done once: one small set of timings as tokens, for the menus and sheets
+  opening, the page dimming, the hero's tiles swapping to a list, home's cards rotating, charts drawing in and pages
+  changing, with all of it off under `prefers-reduced-motion`. It comes last because by then G's cards and AJ's pages
+  exist, the layouts are final and Bootstrap's own animations are gone, and before AD2 so that the walkthrough shows the
+  finished site. A small fade can still land with the thing it belongs to.
 
 The brainstorm below is the original brief, kept because AJ still draws on it. Settled since: no charting library
 (server-rendered SVG); cover colours come from a background fetch, never during a page render; "winning clearly" is #1
