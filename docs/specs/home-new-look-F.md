@@ -59,6 +59,8 @@ and data; **this spec wins over both**, and says so where it differs.
 - The current tab keeps its pill only over a blurred cover; on a flat page it is underlined. There, in light mode, the
   round buttons and the search also get a white fill, a darker edge and a small shadow. Both go by `.home-blur` being on
   the page, so a later page with a blurred top gets home's look by having one.
+- At 3 across the album grid takes one row, not two (found on production, 2026-12-29): spanning two, it pushed the rank
+  pair and everything after it out of place. A test packs the cards as the browser does, at each width.
 - The light tab bar is plain glass with the menus' edge, set off by one soft shadow: not a tint, a lit rim or a darker outline. The lockup is 4 px higher from 920 px up.
 - Fonts are preloaded, kept by the browser for a year (a changed font needs a new file name) and fall back to an Arial
   resized to match, since the text visibly changed size on every load.

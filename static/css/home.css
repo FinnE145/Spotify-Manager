@@ -90,6 +90,9 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
   .home-main { --home-width: 1304px; }
   .home-grid { grid-template-columns: repeat(6, 204px); }
   .slot-strips { order: 35; }
+  /* Here the album grid sits in a row of one-row cards: spanning two left holes in the next. */
+  .slot-grid { grid-row: auto; }
+  .slot-generation .hcard, .slot-weekly .hcard { height: 324px; }
   .slot-artist_ranks, .slot-song_ranks { grid-column: span 3; }
   .slot-wheel { order: 115; }
   .slot-once { order: 120; }
@@ -100,6 +103,8 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
   .home-main { --home-width: 864px; }
   .home-grid { grid-template-columns: repeat(4, 204px); }
   .slot-strips { order: 25; }
+  .slot-grid { grid-row: span 2; }
+  .slot-generation .hcard, .slot-weekly .hcard { height: 320px; }
   .slot-wheel { order: 60; }
   .slot-once { order: 90; }
   .slot-artist_ranks, .slot-song_ranks { grid-column: span 2; }
