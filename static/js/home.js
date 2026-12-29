@@ -97,21 +97,66 @@
     const lists = Array.from(hero.querySelectorAll(".hero-list"));
     const name = hero.querySelector("[data-hero-list]");
     let closing = null;
-    const open = (kind) => {
+    let still = null;
+    let nearest = null; // how close to the list the mouse has come since it left the name
+    let scrolled = -Infinity;
+    const settle = () => {
       clearTimeout(closing);
+      clearTimeout(still);
+      nearest = null;
+    };
+    const open = (kind) => {
+      settle();
       if (!lists.some((list) => list.dataset.list === kind)) return;
       lists.forEach((list) => { list.hidden = list.dataset.list !== kind; });
       hero.classList.add("listing");
       name.classList.toggle("open", name.dataset.heroList === kind);
     };
     const close = () => {
-      clearTimeout(closing);
+      settle();
       lists.forEach((list) => { list.hidden = true; });
       hero.classList.remove("listing");
       name.classList.remove("open");
     };
-    // Late enough to cross from the big name to the list without losing it.
-    const soon = () => { clearTimeout(closing); closing = setTimeout(close, 250); };
+    const soon = () => { settle(); closing = setTimeout(close, 250); };
+
+    // From the big name the mouse may be on its way to the list. It stays open only while the
+    // mouse gets closer: not once it turns away, stops, or the page scrolled from under it.
+    // The cap is for a mouse passing that way by chance: 300 ms on a laptop's 1440 px, 400 on
+    // 3840, and never over 500.
+    const STILL_MS = 100;
+    const cap = () => Math.min(500, 300 + (document.documentElement.clientWidth - 1440) / 24);
+    const distance = (event) => {
+      const box = side.getBoundingClientRect();
+      return Math.hypot(Math.max(box.left - event.clientX, 0, event.clientX - box.right),
+                        Math.max(box.top - event.clientY, 0, event.clientY - box.bottom));
+    };
+    const leave = (event) => {
+      if (event.pointerType === "touch") return;
+      if (performance.now() - scrolled < STILL_MS) {
+        close();
+        return;
+      }
+      settle();
+      nearest = distance(event);
+      closing = setTimeout(close, cap());
+      still = setTimeout(close, STILL_MS);
+    };
+    document.addEventListener("pointermove", (event) => {
+      if (nearest === null || event.pointerType === "touch") return;
+      const now = distance(event);
+      if (now > nearest + 3) { // 3 px: a hand is not a ruler
+        close();
+      } else if (now < nearest) {
+        nearest = now;
+        clearTimeout(still);
+        still = setTimeout(close, STILL_MS);
+      }
+    });
+    window.addEventListener("scroll", () => {
+      scrolled = performance.now();
+      if (nearest !== null) close();
+    }, { passive: true });
     const kindOf = (node) => {
       if (node.matches("[data-hero-list]")) return node.dataset.heroList;
       const found = Array.from(node.classList).find((c) => c.startsWith("tile-"));
@@ -123,9 +168,9 @@
       });
       node.addEventListener("focusin", () => open(kindOf(node)));
       node.addEventListener("click", () => { if (touched) open(kindOf(node)); });
-      if (node.matches("[data-hero-list]")) node.addEventListener("pointerleave", soon);
+      if (node.matches("[data-hero-list]")) node.addEventListener("pointerleave", leave);
     });
-    side.addEventListener("pointerenter", () => clearTimeout(closing));
+    side.addEventListener("pointerenter", settle);
     // At once: only the name has a gap to cross, so here a wait would just be lag.
     side.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") close(); });
     side.addEventListener("focusout", (event) => { if (!side.contains(event.relatedTarget)) soon(); });

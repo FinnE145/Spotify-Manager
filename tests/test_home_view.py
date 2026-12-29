@@ -277,7 +277,17 @@ def test_a_heros_list_waits_to_close_only_when_the_name_is_left():
     # source: owner, F's second look -- the lists "take a moment to disappear after you stop hovering"
     script = (ROOT / "static/js/home.js").read_text()
     assert re.search(r'side\.addEventListener\("pointerleave",[^;]*\bclose\(\);', script)
-    assert 'node.addEventListener("pointerleave", soon)' in script
+    assert 'node.addEventListener("pointerleave", leave)' in script
+
+
+def test_the_wait_to_reach_a_heros_list_grows_with_the_page_up_to_half_a_second():
+    # source: owner, F's second look -- "0.3s on a standard laptop and 0.4 on a wide 4k screen. absolute cap remains at 0.5"
+    script = (ROOT / "static/js/home.js").read_text()
+    most, base, laptop, per = map(int, re.search(
+        r"const cap = \(\) => Math\.min\((\d+), (\d+) \+ "
+        r"\(document\.documentElement\.clientWidth - (\d+)\) / (\d+)\);", script).groups())
+    waits = [min(most, base + (width - laptop) / per) for width in (1440, 3840, 20000)]
+    assert waits == [300, 400, 500]
 
 
 def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():
