@@ -590,6 +590,42 @@ def test_two_accounts_and_two_connections_of_one_account_all_finish_writing(app)
         assert a.execute("SELECT COUNT(*) FROM catalog.track").fetchone()[0] == 80
 
 
+def _race(opens, n=2):
+    """What `n` threads calling `opens` at the same moment raised."""
+    errors, together = [], threading.Barrier(n)
+
+    def run():
+        together.wait()
+        try:
+            opens().close()
+        except Exception as exc:
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=run) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    return errors
+
+
+def test_two_first_connections_to_a_new_account_both_open(app):
+    # source: accounts-AB2.md §3.3 -- a new account's file is made by its first connection; two at
+    # once failed about one time in three, so forty of them all passing is the lock, not luck
+    assert [e for account_id in range(100, 140) for e in _race(lambda: db.connect(account_id))] == []
+    with closing(db.connect(100)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM board").fetchone()[0] == 1
+
+
+def test_two_first_connections_to_a_new_catalog_both_open(app, tmp_path, monkeypatch):
+    # source: accounts-AB2.md §3.3 -- the same race on the other file
+    errors = []
+    for i in range(40):
+        monkeypatch.setattr(db.config, "CATALOG_DB", str(tmp_path / f"catalog-{i}.db"))
+        errors += _race(db.connect_catalog)
+    assert errors == []
+
+
 # -- The settings switches, posted as a browser posts them ------------------------------
 
 

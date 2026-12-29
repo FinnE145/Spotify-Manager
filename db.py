@@ -19,6 +19,7 @@ import os
 import functools
 import re
 import sqlite3
+import threading
 import zoneinfo
 
 from flask import g
@@ -987,8 +988,10 @@ def connect(account_id):
     os.makedirs(config.ACCOUNTS_DIR, exist_ok=True)
     conn = _open(path)
     conn.account_id = account_id
-    if conn.execute("PRAGMA user_version").fetchone()[0] < ACCOUNT_SCHEMA_VERSION:
-        _create_account_file(conn)
+    if _behind(conn, ACCOUNT_SCHEMA_VERSION):
+        with _schema_lock:
+            if _behind(conn, ACCOUNT_SCHEMA_VERSION):
+                _create_account_file(conn)
     conn.execute("PRAGMA foreign_keys = ON")
     # An absent catalog is created empty by ATTACH, silently: refused at startup
     # (check_layout) for the real files, and brought up to schema here for any other.
@@ -1023,19 +1026,33 @@ def close_db(e=None):
 
 # -- Creating and checking the files ------------------------------------------
 
+# One thread at a time creates or migrates a file, and the next one looks again before it
+# starts. Switching a new file to WAL is the one step SQLite does not wait for: whatever the
+# busy timeout, the second of two connections there got "database is locked" at once, so the
+# first two requests of a new account could fail. In-process is enough: Symr is one process
+# (docs/specs/host-on-fe-pro-Q.md §6.5).
+_schema_lock = threading.Lock()
+
+
+def _behind(conn, version):
+    return conn.execute("PRAGMA user_version").fetchone()[0] < version
+
 
 def init_catalog():
     """Creates or brings up to date catalog.db. Idempotent, and cheap when current."""
     os.makedirs(os.path.dirname(os.path.abspath(config.CATALOG_DB)), exist_ok=True)
     conn = sqlite3.connect(config.CATALOG_DB, timeout=_BUSY_TIMEOUT_SECONDS)
     try:
-        if conn.execute("PRAGMA user_version").fetchone()[0] >= CATALOG_SCHEMA_VERSION:
+        if not _behind(conn, CATALOG_SCHEMA_VERSION):
             return
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript(CATALOG_SCHEMA)
-        _migrate_catalog(conn)
-        conn.execute(f"PRAGMA user_version = {CATALOG_SCHEMA_VERSION}")
-        conn.commit()
+        with _schema_lock:
+            if not _behind(conn, CATALOG_SCHEMA_VERSION):
+                return
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(CATALOG_SCHEMA)
+            _migrate_catalog(conn)
+            conn.execute(f"PRAGMA user_version = {CATALOG_SCHEMA_VERSION}")
+            conn.commit()
     finally:
         conn.close()
 
