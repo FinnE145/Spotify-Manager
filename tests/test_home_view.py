@@ -236,6 +236,22 @@ def test_the_tile_that_opened_a_top_five_can_keep_its_focus():
     assert "opacity: 0" in rule and "visibility" not in rule and "display" not in rule
 
 
+def test_the_active_search_field_shows_by_shadow_in_light_and_fill_in_dark():
+    # source: owner, F's second look -- no focus ring; a deeper shadow in light, the card's colour in dark
+    css = (ROOT / "static/css/style.css").read_text()
+    tokens = (ROOT / "static/css/tokens.css").read_text()
+    rule = re.search(r"^\.search-field:focus \{([^}]*)\}", css, re.M)[1]
+    assert "outline: none" in rule and "box-shadow: var(--search-active-shadow)" in rule
+    dark = re.search(r'^\[data-bs-theme="dark"\] \.search-field:focus \{([^}]*)\}', css, re.M)[1]
+    assert "background: var(--card)" in dark
+    assert len(re.findall(r"^  --search-active-shadow:", tokens, re.M)) == 2
+    # A flat dark page's bar is already about the card's colour, so there it is a shadow.
+    flat = re.search(r"^body:not\(:has\(\.home-blur\)\) \{([^}]*)\}", css, re.M)[1]
+    assert "--search-active-shadow: var(--flat-search-active-shadow)" in flat
+    shadows = re.findall(r"^  --flat-search-active-shadow: (.*);", tokens, re.M)
+    assert len(shadows) == 2 and "none" not in shadows
+
+
 def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():
     # source: owner, F's second look -- the lists ran out of the bottom of the hero
     css = (ROOT / "static/css/home.css").read_text()
@@ -378,5 +394,5 @@ def test_a_flat_page_underlines_its_tab_and_sets_its_buttons_off(client):
     named = set(re.findall(r"var\((--flat-[a-z-]+)\)", rules[flat]))
     tokens = (ROOT / "static/css/tokens.css").read_text()
     # Each with a value in both themes (§3).
-    assert len(named) == 3 and all(tokens.count(f"  {name}: ") == 2 for name in named)
+    assert len(named) == 4 and all(tokens.count(f"  {name}: ") == 2 for name in named)
     assert "home-blur" not in client.get("/playlists").get_data(as_text=True)

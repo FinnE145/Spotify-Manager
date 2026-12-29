@@ -148,6 +148,7 @@ body:not(:has(.home-blur)) {
   --search-bg: var(--flat-chip-bg);
   --chip-edge: var(--flat-chip-edge);
   --chip-shadow: var(--flat-chip-shadow);
+  --search-active-shadow: var(--flat-search-active-shadow);
 }
 
 /* Theme D's pill has no edge. */
@@ -205,7 +206,15 @@ body:not(:has(.home-blur)) {
 }
 
 .search-field:focus {
-  outline: none; /* The caret shows it: a browser draws its ring on a clicked text field, and nothing else here has one. */
+  outline: none; /* A browser rings a clicked text field, and nothing else here has a ring. */
+  box-shadow: var(--search-active-shadow);
+}
+
+/* Over a dark cover a shadow hardly shows, so the fill does it; on a flat dark page the fill
+   is already about the card's, and the shadow does. Below 1200 px the open bar's own look
+   (#navbar.search-open) wins over both: there, seeing it at all is the sign. */
+[data-bs-theme="dark"] .search-field:focus {
+  background: var(--card);
 }
 
 .search-field::placeholder {

@@ -80,6 +80,7 @@
   --glass-edge: rgba(30, 26, 23, 0.12);
   --search-bg: rgba(255, 255, 255, 0.72);
   --search-ink: #3B332D;
+  --search-active-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
   --chip-bg: rgba(255, 255, 255, 0.72);
   --mark: #016E4D;
   --brand: #007D58;
@@ -115,6 +116,7 @@
   --flat-chip-bg: #FFFFFF;
   --flat-chip-edge: rgba(30, 26, 23, 0.22);
   --flat-chip-shadow: 0 2px 6px rgba(0, 0, 0, 0.10);
+  --flat-search-active-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
   --scrolled-bg: rgba(247, 244, 239, 0.72);
 }
 
@@ -134,6 +136,7 @@
   --glass-edge: rgba(255, 255, 255, 0.12);
   --search-bg: rgba(12, 11, 10, 0.50);
   --search-ink: rgb(230, 225, 218);
+  --search-active-shadow: var(--chip-shadow);
   --chip-bg: rgba(12, 11, 10, 0.50);
   --mark: #3DD6A3;
   --brand: #22A97A;
@@ -164,6 +167,7 @@
   --flat-chip-bg: rgba(12, 11, 10, 0.50);
   --flat-chip-edge: var(--glass-edge);
   --flat-chip-shadow: none;
+  --flat-search-active-shadow: 0 4px 18px rgba(0, 0, 0, 0.60);
   --scrolled-bg: rgba(38, 37, 35, 0.72);
 }
 
