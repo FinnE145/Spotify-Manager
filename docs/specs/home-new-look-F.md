@@ -59,8 +59,9 @@ and data; **this spec wins over both**, and says so where it differs.
   the bar; that card has the menus' look at every width.
 - The hero's name sits in an invisible rounded box that lights up on hover and stays lit while its top five is open:
   without it the list seemed to appear by itself. Leaving the list closes it at once. After the
-  name it stays open only while the mouse gets closer to the list: it closes when the mouse turns away, stops for
-  100 ms or the page scrolls, and in any case after 300 ms at 1,440 px wide, 400 ms at 3,840 px, 500 ms at most.
+  name it stays open only while the mouse heads within 45 degrees of straight at the list: it closes when the
+  mouse turns aside, stops for 150 ms or the page scrolls, and in any case after 600 ms at 1,440 px wide, 1 ms more per
+  pixel up to a second (long enough for a slow hand).
 - The current tab keeps its pill only over a blurred cover; on a flat page it is underlined. There, in light mode, the
   round buttons and the search also get a white fill, a darker edge and a small shadow. Both go by `.home-blur` being on
   the page, so a later page with a blurred top gets home's look by having one.

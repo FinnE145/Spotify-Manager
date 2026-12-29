@@ -280,14 +280,15 @@ def test_a_heros_list_waits_to_close_only_when_the_name_is_left():
     assert 'node.addEventListener("pointerleave", leave)' in script
 
 
-def test_the_wait_to_reach_a_heros_list_grows_with_the_page_up_to_half_a_second():
-    # source: owner, F's second look -- "0.3s on a standard laptop and 0.4 on a wide 4k screen. absolute cap remains at 0.5"
+def test_the_wait_to_reach_a_heros_list_grows_with_the_page_up_to_a_second():
+    # source: owner, F's second look -- more on a wider page, with an absolute cap; then "lets raise the limits", for
+    # "people slow with their mice"
     script = (ROOT / "static/js/home.js").read_text()
-    most, base, laptop, per = map(int, re.search(
-        r"const cap = \(\) => Math\.min\((\d+), (\d+) \+ "
-        r"\(document\.documentElement\.clientWidth - (\d+)\) / (\d+)\);", script).groups())
-    waits = [min(most, base + (width - laptop) / per) for width in (1440, 3840, 20000)]
-    assert waits == [300, 400, 500]
+    most, least, less = map(int, re.search(
+        r"const cap = \(\) => Math\.min\((\d+), Math\.max\((\d+), "
+        r"document\.documentElement\.clientWidth - (\d+)\)\);", script).groups())
+    waits = [min(most, max(least, width - less)) for width in (1000, 1440, 1840, 3840)]
+    assert waits == [500, 600, 1000, 1000]
 
 
 def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():

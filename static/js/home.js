@@ -98,12 +98,12 @@
     const name = hero.querySelector("[data-hero-list]");
     let closing = null;
     let still = null;
-    let nearest = null; // how close to the list the mouse has come since it left the name
+    let last = null; // where the mouse was last judged since it left the name: {x, y, away}
     let scrolled = -Infinity;
     const settle = () => {
       clearTimeout(closing);
       clearTimeout(still);
-      nearest = null;
+      last = null;
     };
     const open = (kind) => {
       settle();
@@ -121,11 +121,18 @@
     const soon = () => { settle(); closing = setTimeout(close, 250); };
 
     // From the big name the mouse may be on its way to the list. It stays open only while the
-    // mouse gets closer: not once it turns away, stops, or the page scrolled from under it.
-    // The cap is for a mouse passing that way by chance: 300 ms on a laptop's 1440 px, 400 on
-    // 3840, and never over 500.
-    const STILL_MS = 100;
-    const cap = () => Math.min(500, 300 + (document.documentElement.clientWidth - 1440) / 24);
+    // mouse heads for it: not once it turns aside, stops, or the page scrolled from under it.
+    // Heading for it is within 45 degrees of straight there: of each step of the way, at least
+    // that share (its cosine) came off the distance. Just getting closer let a mouse going
+    // almost straight up or down count. A step is 8 px, since one event's pixel or two has no
+    // direction to speak of.
+    // The cap is for a mouse passing that way by chance, and long enough for a slow hand or a
+    // low sensitivity: 600 ms on a laptop's 1440 px, and a millisecond more per pixel up to a
+    // second, since the way there grows until the hero stops growing, at about 1800.
+    const STILL_MS = 150;
+    const STEP_PX = 8;
+    const HEADING = Math.cos(Math.PI / 4);
+    const cap = () => Math.min(1000, Math.max(500, document.documentElement.clientWidth - 840));
     const distance = (event) => {
       const box = side.getBoundingClientRect();
       return Math.hypot(Math.max(box.left - event.clientX, 0, event.clientX - box.right),
@@ -138,24 +145,26 @@
         return;
       }
       settle();
-      nearest = distance(event);
+      last = { x: event.clientX, y: event.clientY, away: distance(event) };
       closing = setTimeout(close, cap());
       still = setTimeout(close, STILL_MS);
     };
     document.addEventListener("pointermove", (event) => {
-      if (nearest === null || event.pointerType === "touch") return;
-      const now = distance(event);
-      if (now > nearest + 3) { // 3 px: a hand is not a ruler
+      if (!last || event.pointerType === "touch") return;
+      const moved = Math.hypot(event.clientX - last.x, event.clientY - last.y);
+      if (moved < STEP_PX) return;
+      const away = distance(event);
+      if (last.away - away < HEADING * moved) {
         close();
-      } else if (now < nearest) {
-        nearest = now;
-        clearTimeout(still);
-        still = setTimeout(close, STILL_MS);
+        return;
       }
+      last = { x: event.clientX, y: event.clientY, away };
+      clearTimeout(still);
+      still = setTimeout(close, STILL_MS);
     });
     window.addEventListener("scroll", () => {
       scrolled = performance.now();
-      if (nearest !== null) close();
+      if (last) close();
     }, { passive: true });
     const kindOf = (node) => {
       if (node.matches("[data-hero-list]")) return node.dataset.heroList;
