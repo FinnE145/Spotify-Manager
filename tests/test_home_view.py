@@ -236,6 +236,29 @@ def test_the_tile_that_opened_a_top_five_can_keep_its_focus():
     assert "opacity: 0" in rule and "visibility" not in rule and "display" not in rule
 
 
+def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():
+    # source: owner, F's second look -- the lists ran out of the bottom of the hero
+    css = (ROOT / "static/css/home.css").read_text()
+
+    def px(selector, name):
+        bodies = re.findall(r"^" + re.escape(selector) + r" \{([^}]*)\}", css, re.M)
+        return next(int(m[1]) for b in bodies if (m := re.search(r"(?:^|[ ;])" + name + r": (\d+)px", b)))
+
+    tiles = 3 * px(".hero-tile", "height") + 2 * px(".hero-tiles", "gap")
+    inside = px(".hero-list header", "height") + 5 * px(".hero-row", "height") + 5 * px(".hero-list", "gap")
+    assert tiles == px(".hero-side", "min-height") == 2 + 2 * px(".hero-list", "padding") + inside
+    assert px(".hero-list .thumb", "height") <= px(".hero-row", "height")
+
+
+def test_a_heros_top_five_is_the_tiles_own_material():
+    # source: owner, F's second look -- "the same material as the hero cards"
+    css = (ROOT / "static/css/home.css").read_text()
+    shared = re.search(r"^\.hero-tile, \.hero-list \{([^}]*)\}", css, re.M)[1]
+    assert all(p in shared for p in ("background", "backdrop-filter", "border:", "box-shadow", "border-radius"))
+    own = re.search(r"^\.hero-list \{([^}]*)\}", css, re.M)[1]
+    assert not re.search(r"background|backdrop|box-shadow|border", own) and "inset: 0" in own
+
+
 def test_every_icon_a_template_asks_for_is_drawn():
     # source: owner, F's verify -- the Plays tab had no icon: Jinja renders an unknown name as nothing
     known = set(re.findall(r"^  '([a-z-]+)': '<", (ROOT / "templates/_icons.html").read_text(), re.M))

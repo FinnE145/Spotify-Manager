@@ -61,6 +61,8 @@ and data; **this spec wins over both**, and says so where it differs.
   the page, so a later page with a blurred top gets home's look by having one.
 - At 3 across the album grid takes one row, not two (found on production, 2026-12-29): spanning two, it pushed the rank
   pair and everything after it out of place. A test packs the cards as the browser does, at each width.
+- A hero top five takes exactly the three tiles' space and material, with its title and subtitle on one line; the clock's
+  hover says `Avg 6.0 min`, not "min a day"; the search field has no focus ring (owner, on production, 2026-12-29).
 - The light tab bar is plain glass with the menus' edge, set off by one soft shadow: not a tint, a lit rim or a darker outline. The lockup is 4 px higher from 920 px up.
 - Fonts are preloaded, kept by the browser for a year (a changed font needs a new file name) and fall back to an Arial
   resized to match, since the text visibly changed size on every load.

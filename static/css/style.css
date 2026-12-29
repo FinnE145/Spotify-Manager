@@ -204,6 +204,10 @@ body:not(:has(.home-blur)) {
   font-size: 13px;
 }
 
+.search-field:focus {
+  outline: none; /* The caret shows it: a browser draws its ring on a clicked text field, and nothing else here has one. */
+}
+
 .search-field::placeholder {
   color: var(--search-ink);
 }

@@ -33,9 +33,11 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .hero-numbers { display: flex; align-items: baseline; flex-wrap: wrap; gap: 14px; margin-top: 8px; color: var(--hero-secondary); }
 .hero-numbers .dnum { font-size: 40px; color: var(--ink); }
 .hero-numbers .second { margin-left: 8px; }
-.hero-side { width: 290px; flex: none; position: relative; }
+/* Three tiles high even with fewer, since a list takes exactly this space. */
+.hero-side { width: 290px; min-height: 242px; flex: none; position: relative; display: flex; flex-direction: column; justify-content: flex-end; }
 .hero-tiles { display: flex; flex-direction: column; gap: 10px; }
-.hero-tile { height: 74px; display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 18px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid var(--glass-edge); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.10); }
+.hero-tile, .hero-list { border-radius: 18px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid var(--glass-edge); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.10); }
+.hero-tile { height: 74px; display: flex; align-items: center; gap: 12px; padding: 10px; }
 [data-bs-theme="dark"] .hero-tile, [data-bs-theme="dark"] .hero-list { border-color: transparent; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26); }
 .thumb { width: 54px; height: 54px; flex: none; border-radius: 8px; object-fit: cover; }
 .thumb.none { display: flex; align-items: center; justify-content: center; background: var(--track); color: var(--muted); }
@@ -46,16 +48,20 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .tile-value { font-size: 13px; color: var(--muted); white-space: nowrap; }
 /* Not visibility: that takes focus from the tile that opened the list, which closes it. */
 .hero.listing .hero-tiles { opacity: 0; pointer-events: none; }
-.hero-list { position: absolute; top: 0; left: 0; width: 100%; z-index: 20; padding: 14px 16px; border-radius: 18px; background: var(--glass); backdrop-filter: blur(24px); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: 11px; }
+/* Or the list's glass can still pick the tiles up behind it. */
+.hero.listing .hero-tile { backdrop-filter: none; background: none; box-shadow: none; }
+/* 242 px, the three tiles: 2 of border, 20 of padding, a 20 px header and five 32 px rows 8 px apart. */
+.hero-list { position: absolute; inset: 0; z-index: 20; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.hero-list header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; height: 20px; line-height: 20px; white-space: nowrap; }
 .hero-list[hidden] { display: none; }
-.hero-list h2 { font-size: 16px; font-weight: 600; }
-.hero-list p { font-size: 12px; color: var(--muted); }
-.hero-row { display: flex; align-items: center; gap: 12px; }
-.hero-list .thumb { width: 40px; height: 40px; border-radius: 6px; }
-.hero-list .thumb.round { border-radius: 20px; }
+.hero-list h2 { font-size: 14px; line-height: inherit; font-weight: 600; }
+.hero-list p { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); }
+.hero-row { height: 32px; flex: none; display: flex; align-items: center; gap: 10px; }
+.hero-list .thumb { width: 32px; height: 32px; border-radius: 5px; }
+.hero-list .thumb.round { border-radius: 16px; }
 .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.row-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar { display: block; margin-top: 5px; }
+.row-name { font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { display: block; margin-top: 4px; }
 .bar rect { fill: var(--home-accent, var(--accent)); }
 .row-value { font-size: 13px; color: var(--muted); }
 

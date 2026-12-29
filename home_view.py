@@ -842,7 +842,7 @@ _HOUR_MARKS = ((0, "6a"), (6, "12p"), (12, "6p"), (18, "12a"))
 def _clock_cell(x, y, size, minutes, scale, month, hour):
     return rect(x, y, size + 0.3, size + 0.3, "f-brand", o=round(min(1, 0.08 + 0.92 * minutes / scale), 2),
                 tip=tip(f"{month_year(month)}{MIDDOT}{hour_label(hour)}",
-                        ("Average", f"{minutes:.1f} min a day")))
+                        ("Avg", f"{minutes:.1f} min")))
 
 
 def view_clock(data, tall):

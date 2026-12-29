@@ -282,7 +282,7 @@ def test_the_clock_marks_each_summer_from_may_to_september(tall):
     size = 238 / 24 if not tall else (388 - 34) / 24
     assert bars == [pytest.approx(2 * size, abs=0.1), pytest.approx(4 * size, abs=0.1)]
     cells = [m for m in of(view, "rect") if m.get("tip")]
-    assert len(cells) == 18 and cells[0]["tip"] == "Jan 2025 · 6 am\nAverage\t6.0 min a day"
+    assert len(cells) == 18 and cells[0]["tip"] == "Jan 2025 · 6 am\nAvg\t6.0 min"
     assert {"2025", "2026"} <= set(texts(view))
 
 
