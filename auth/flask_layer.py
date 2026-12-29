@@ -63,7 +63,7 @@ def _response(a, out):
     else:
         response = jsonify(out.json)
         response.status_code = out.status
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = gate.NO_STORE
     for cookie in out.cookies:
         name, value, max_age = cookie[:3]
         flags = a.cookie_flags(max_age)

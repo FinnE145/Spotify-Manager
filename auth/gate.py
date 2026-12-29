@@ -52,6 +52,12 @@ _DEV_LABEL = b"auth-dev-cookie-v1"
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
 
 
+#: For a page that can show a secret (a key, a code, an invite link). `no-transform` keeps the
+#: reverse proxy from compressing it: the size of a compressed page that holds both a secret and
+#: text from its URL tells someone watching the traffic about the secret (BREACH).
+NO_STORE = "no-store, no-transform"
+
+
 #: The auth pages' own. The repo's pages choose their own policy. The inline
 #: theme script is admitted by its hash (`settings.PAGE_SCRIPT_HASHES`), never by
 #: `'unsafe-inline'`; `font-src` is Bootstrap Icons' font, which `default-src 'none'`
@@ -59,7 +65,7 @@ SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "sam
 def _page_headers():
     script_src = " ".join(["'self'"] + [f"'{h}'" for h in settings.PAGE_SCRIPT_HASHES])
     return {
-        "Cache-Control": "no-store",
+        "Cache-Control": NO_STORE,
         "Content-Security-Policy": (
             f"default-src 'none'; script-src {script_src}; style-src 'self'; "
             "img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; "

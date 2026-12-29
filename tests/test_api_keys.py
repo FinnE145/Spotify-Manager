@@ -432,7 +432,7 @@ def test_a_made_key_is_shown_once_stored_hashed_and_announced_by_mail(app, clien
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     raw = re.search(r"<code[^>]*>(symr_[A-Za-z0-9_-]{43})</code>", body).group(1)
-    assert resp.headers["Cache-Control"] == "no-store"
+    assert resp.headers["Cache-Control"] == "no-store, no-transform"
 
     assert raw not in client.get("/account/keys").get_data(as_text=True)
     assert raw.encode() not in _auth_db_bytes(app)

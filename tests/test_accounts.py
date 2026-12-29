@@ -119,7 +119,7 @@ def test_the_static_files_the_sign_in_pages_load_are_public(anon_client):
     # stylesheet; fetching each must work.
     page = anon_client.get("/login").get_data(as_text=True)
     hrefs = re.findall(r'<link rel="stylesheet" href="([^"]+)"', page)
-    assert hrefs == [
+    assert [h.partition("?")[0] for h in hrefs] == [
         "/static/css/vendor/bootstrap.min.css",
         "/static/css/vendor/bootstrap-icons.css",
         "/static/css/tokens.css",

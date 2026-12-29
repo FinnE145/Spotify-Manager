@@ -156,7 +156,7 @@ def test_a_fresh_admin_and_the_dev_sign_in_get_every_page(app, client, corpus, c
             assert resp.status_code == 200, case.slug
             # source: CLAUDE.md Auth -- security done fully; the portal holds every account's
             # address, so no page of it is stored (verify finding, 2026-12-12)
-            assert resp.headers.get("Cache-Control") == "no-store", case.slug
+            assert resp.headers.get("Cache-Control") == "no-store, no-transform", case.slug
         front = routes_catalog.issue(who, next(c for c in admin_cases(conn) if c.endpoint == "admin_index"))
         assert front.status_code == 302 and front.headers["location"] == "/admin/accounts"
 
@@ -400,7 +400,7 @@ def test_making_an_invite_shows_the_link_once_and_logs_only_its_id(app, client):
     raw = re.search(r"/signup\?invite=([\w-]+)", body).group(1)
     assert made.status_code == 200
     # source: the auth layer sent no-store on this link when /account showed it (PAGE_HEADERS)
-    assert made.headers.get("Cache-Control") == "no-store"
+    assert made.headers.get("Cache-Control") == "no-store, no-transform"
     with _auth(app) as c:
         invite_id = c.execute("SELECT id FROM auth_invites").fetchone()[0]
     assert log_rows(app) == [("invite_made", 1, 0, None, str(invite_id))]

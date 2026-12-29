@@ -1,8 +1,9 @@
 {#- The auth pages' frame: Symr's look (Bootstrap, then style.css). With nobody signed in
     it has none of the site's navbar, search or banner, none of which works without a
     sign-in; for a signed-in account (the account pages, the credential steps) it carries
-    the navbar and its two scripts (docs/specs/everyone-settings-AE1.md §8). Paths are
-    literal, not url_for, so a test app with no `static` endpoint still renders it.
+    the navbar and its two scripts (docs/specs/everyone-settings-AE1.md §8). Paths go
+    through url_for, which adds each file's version (static_files.py); Flask gives every
+    app a `static` endpoint, so the auth tests' bare one renders it too.
     A page sets its width in `col` and, if it is not one form, replaces `frame`. -#}
 {# Not `signed_in`: a top-level set here is visible in every page's blocks, and the dev
    sign-in page has its own `signed_in`, which this one silently replaced (always false for
@@ -16,22 +17,22 @@
 <title>{% block title %}{% endblock %} - Symr</title>
 {# The same script, from the same file, as templates/base.html; the CSP admits it by hash. #}
 <script>{% include "auth/theme_init.js" %}</script>
-<link rel="preload" href="/static/fonts/rethink-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-{% if shell_navbar %}<link rel="preload" href="/static/fonts/besley-600-latin.woff2" as="font" type="font/woff2" crossorigin>{% endif %}
-<link rel="stylesheet" href="/static/css/vendor/bootstrap.min.css">
-<link rel="stylesheet" href="/static/css/vendor/bootstrap-icons.css">
-<link rel="stylesheet" href="/static/css/tokens.css">
-<link rel="stylesheet" href="/static/css/style.css">
-<link rel="icon" href="/static/img/brand/favicon.ico" sizes="16x16 32x32 48x48">
-<link rel="icon" href="/static/img/brand/favicon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/static/img/brand/apple-touch-icon.png">
+<link rel="preload" href="{{ url_for('static', filename='fonts/rethink-sans-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+{% if shell_navbar %}<link rel="preload" href="{{ url_for('static', filename='fonts/besley-600-latin.woff2') }}" as="font" type="font/woff2" crossorigin>{% endif %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/vendor/bootstrap-icons.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<link rel="icon" href="{{ url_for('static', filename='img/brand/favicon.ico') }}" sizes="16x16 32x32 48x48">
+<link rel="icon" href="{{ url_for('static', filename='img/brand/favicon.svg') }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='img/brand/apple-touch-icon.png') }}">
 {# The bundle is what dismisses a notice, so every page loads it. #}
-<script defer src="/static/js/vendor/bootstrap.bundle.min.js"></script>
+<script defer src="{{ url_for('static', filename='js/vendor/bootstrap.bundle.min.js') }}"></script>
 {% if shell_navbar %}
-<script src="/static/js/format.js"></script>
-<script src="/static/js/theme.js"></script>
-<script src="/static/js/navbar.js"></script>
-<script src="/static/js/notifications.js"></script>
+<script src="{{ url_for('static', filename='js/format.js') }}"></script>
+<script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+<script src="{{ url_for('static', filename='js/navbar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
 {% endif %}
 {% block head %}{% endblock %}
 </head>
