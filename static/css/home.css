@@ -29,6 +29,11 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .hero-label { font-size: 18px; font-weight: 600; color: var(--home-accent-text, var(--accent-text)); }
 .hero .hero-name { font-family: var(--font-display); font-weight: 600; font-size: 64px; line-height: 1; letter-spacing: -0.02em; overflow-wrap: anywhere; align-self: flex-start; }
 .hero .hero-name.long { font-size: 56px; }
+/* It opens a top five beside it, so it shows it can, and stays lit while that list is open.
+   The box is always there, and the margin takes its room back so the text sits where it did. */
+.hero .hero-name { padding: 6px 10px; margin: -6px -10px; border-radius: 14px; cursor: default; transition: background-color 0.15s, box-shadow 0.15s; }
+.hero .hero-name:hover, .hero .hero-name.open { background: var(--glass); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16); }
+[data-bs-theme="dark"] .hero .hero-name:hover, [data-bs-theme="dark"] .hero .hero-name.open { box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36); }
 .hero-lead { font-size: 18px; color: var(--hero-secondary); }
 .hero-numbers { display: flex; align-items: baseline; flex-wrap: wrap; gap: 14px; margin-top: 8px; color: var(--hero-secondary); }
 .hero-numbers .dnum { font-size: 40px; color: var(--ink); }

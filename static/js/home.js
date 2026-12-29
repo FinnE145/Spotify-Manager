@@ -95,17 +95,20 @@
   if (hero) {
     const side = hero.querySelector(".hero-side");
     const lists = Array.from(hero.querySelectorAll(".hero-list"));
+    const name = hero.querySelector("[data-hero-list]");
     let closing = null;
     const open = (kind) => {
       clearTimeout(closing);
       if (!lists.some((list) => list.dataset.list === kind)) return;
       lists.forEach((list) => { list.hidden = list.dataset.list !== kind; });
       hero.classList.add("listing");
+      name.classList.toggle("open", name.dataset.heroList === kind);
     };
     const close = () => {
       clearTimeout(closing);
       lists.forEach((list) => { list.hidden = true; });
       hero.classList.remove("listing");
+      name.classList.remove("open");
     };
     // Late enough to cross from the big name to the list without losing it.
     const soon = () => { clearTimeout(closing); closing = setTimeout(close, 250); };

@@ -52,10 +52,13 @@ and data; **this spec wins over both**, and says so where it differs.
   864, then up to 480 px). It takes the phone's sizes below 1,340 px, keeps its
   tiles on the right until one across (below 920 px), and stacks the cover over the name below 504 px, both centred.
   One across, the column and the tab bar stop growing at 480 px and a tablet gets margins.
-- Below 504 px, where the hero stacks, the bell, the account menu and More are full-width sheets over a dimmed page:
-  the first two under the top bar, More up from the bottom behind the tabs. A tap outside closes them. Above it they
-  float as before. Search is a floating bar below 1,200 px, with its results in a card under it, as wide as the bar;
-  that card has the menus' look at every width.
+- Below 504 px, where the hero stacks, the bell and the account menu float across the screen in their own card, placed
+  like the search (they were sheets joined to the top bar, whose material showed a seam); More is a sheet up from the
+  bottom behind the tabs. All three and the search dim the page, and a tap outside closes them. Above it the menus float
+  as before and nothing dims. Search is a floating bar below 1,200 px, with its results in a card under it, as wide as
+  the bar; that card has the menus' look at every width.
+- The hero's name sits in an invisible rounded box that lights up on hover and stays lit while its top five is open:
+  without it the list seemed to appear by itself.
 - The current tab keeps its pill only over a blurred cover; on a flat page it is underlined. There, in light mode, the
   round buttons and the search also get a white fill, a darker edge and a small shadow. Both go by `.home-blur` being on
   the page, so a later page with a blurred top gets home's look by having one.

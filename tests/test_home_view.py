@@ -254,6 +254,25 @@ def test_what_is_in_use_in_the_navbar_has_one_look(client):
         assert "round-button" in button and "aria-expanded" in button
 
 
+def test_the_page_dims_behind_the_search_as_behind_a_menu():
+    # source: owner, F's second look -- "search doesnt dim the background like the other popup menus do"
+    script = (ROOT / "static/js/navbar.js").read_text()
+    assert 'scrim.hidden = !open && !nav.classList.contains("search-open")' in script
+    search = script[script.index("const search = (now)"):]
+    assert "dim();" in search[:search.index("};")]
+
+
+def test_the_heros_name_shows_that_it_opens_a_list(client):
+    # source: owner, F's second look -- "an invisible rounded box that gains a shadow on hover"
+    rules = _rules((ROOT / "static/css/home.css").read_text())
+    lit = rules[".hero .hero-name:hover, .hero .hero-name.open"]
+    assert "box-shadow" in lit and "background" in lit
+    # Lit without moving: nothing that takes room changes.
+    assert not re.search(r"padding|margin|border|font", lit)
+    script = (ROOT / "static/js/home.js").read_text()
+    assert 'name.classList.toggle("open"' in script and 'name.classList.remove("open")' in script
+
+
 def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():
     # source: owner, F's second look -- the lists ran out of the bottom of the hero
     css = (ROOT / "static/css/home.css").read_text()
@@ -358,12 +377,17 @@ def _at(css, width):
     return _rules(css.split(f"@media (max-width: {width}px) {{")[1].split("\n}\n")[0])
 
 
-def test_the_menus_are_sheets_only_where_the_hero_stacks():
+def test_the_menus_span_the_screen_only_where_the_hero_stacks():
     # source: owner, F's verify -- "920 is too wide. when the hero unstacks, switch to the old hovers"
     css = (ROOT / "static/css/style.css").read_text()
     assert "@media (max-width: 503.98px)" in (ROOT / "static/css/home.css").read_text()
     sheets, tablet = _at(css, "503.98"), _at(css, "919.98")
-    assert "left: 0" in sheets[".menu"] and "right: 0" in sheets[".menu"] and "width: auto" in sheets[".menu"]
+    # Floating like the search, at the same place; only More is a sheet joined to its bar.
+    top, search = sheets[".menu"], _at(css, "1199.98")["#navbar.search-open .nav-search"]
+    assert "left: 16px" in top and "right: 16px" in top and "width: auto" in top
+    where = "top: calc(var(--nav-height) + 2px)"
+    assert where in top and where in search and "border" not in top
+    assert "border: 0" in sheets[".more-menu"] and "sheet-open" not in css
     # The bars are what the sheets are placed from, so nothing between may be.
     assert "position: static" in sheets[".menu-anchor"]
     assert "100vw" in sheets[".more-menu"] and "position: fixed" in sheets[".menu-scrim"]

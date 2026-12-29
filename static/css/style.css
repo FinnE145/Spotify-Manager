@@ -619,33 +619,23 @@ body:not(:has(.home-blur)) {
   }
 }
 
-/* A phone: where home's hero stacks (home.css). The menus are sheets here, edge to edge: under
-   the top bar, or up from the bottom for More. Placed from the bars and not `fixed`, since a
-   bar's backdrop-filter makes it what `fixed` is measured from. */
+/* A phone: where home's hero stacks (home.css). The bell and the account menu
+   float across the screen here, like the search, and More is a sheet up from the bottom. Placed
+   from the bars and not `fixed`, since a bar's backdrop-filter makes it what `fixed` is
+   measured from. */
 @media (max-width: 503.98px) {
   .menu-anchor {
     position: static;
   }
 
   .menu {
-    top: var(--nav-height);
-    right: 0;
-    left: 0;
+    top: calc(var(--nav-height) + 2px);
+    right: 16px;
+    left: 16px;
     width: auto;
-    max-height: calc(100vh - 62px - 84px);
+    max-height: calc(100vh - 64px - 84px);
     overscroll-behavior: contain;
-    padding: 8px 16px 16px;
-    border: 0;
-    border-radius: 0 0 18px 18px;
     font-size: 16px;
-  }
-
-  /* The bar joins its sheet. */
-  #navbar.sheet-open {
-    background: var(--menu-bg);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    box-shadow: none;
   }
 
   .menu-item,
@@ -675,10 +665,11 @@ body:not(:has(.home-blur)) {
     z-index: -1;
     width: 100vw;
     padding: 16px 16px 84px;
+    border: 0;
     border-radius: 18px 18px 0 0;
   }
 
-  /* Dims the page and takes the tap that closes a sheet, so it cannot land on a link. The
+  /* Dims the page behind a menu or the search and takes the tap that closes it, so it cannot land on a link. The
      cursor is what makes iOS send a click for a plain div. */
   .menu-scrim {
     position: fixed;

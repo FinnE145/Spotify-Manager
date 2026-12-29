@@ -8,12 +8,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // -- Menus: click to open, Escape or a click outside to close, focus kept in.
   let open = null; // {button, panel}
 
-  // Behind an open sheet on a phone; the stylesheet shows it nowhere else.
+  // Behind an open menu or the search on a phone; the stylesheet shows it nowhere else.
   const scrim = document.createElement("div");
   scrim.className = "menu-scrim";
   scrim.hidden = true;
   document.body.append(scrim);
-  const dim = () => { scrim.hidden = !open; };
+  const dim = () => { scrim.hidden = !open && !nav.classList.contains("search-open"); };
 
   const focusables = (el) =>
     Array.from(el.querySelectorAll("a[href], button:not([disabled]), input, [tabindex='0']"))
@@ -25,7 +25,6 @@ document.addEventListener("DOMContentLoaded", () => {
     open = null;
     panel.hidden = true;
     button.setAttribute("aria-expanded", "false");
-    nav.classList.remove("sheet-open");
     dim();
     if (refocus) button.focus();
   };
@@ -40,7 +39,6 @@ document.addEventListener("DOMContentLoaded", () => {
       panel.hidden = false;
       button.setAttribute("aria-expanded", "true");
       open = { button, panel };
-      nav.classList.toggle("sheet-open", nav.contains(panel));
       dim();
       panel.dispatchEvent(new CustomEvent("menu:open"));
       const first = focusables(panel)[0];
@@ -134,6 +132,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const search = (now) => {
       nav.classList.toggle("search-open", now);
       toggle.setAttribute("aria-expanded", String(now));
+      dim();
     };
     toggle.addEventListener("click", () => {
       const now = !nav.classList.contains("search-open");
