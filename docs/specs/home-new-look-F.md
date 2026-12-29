@@ -58,7 +58,8 @@ and data; **this spec wins over both**, and says so where it differs.
   as before and nothing dims. Search is a floating bar below 1,200 px, with its results in a card under it, as wide as
   the bar; that card has the menus' look at every width.
 - The hero's name sits in an invisible rounded box that lights up on hover and stays lit while its top five is open:
-  without it the list seemed to appear by itself.
+  without it the list seemed to appear by itself. Leaving the name waits 250 ms, to cross to the list; leaving the list
+  closes it at once.
 - The current tab keeps its pill only over a blurred cover; on a flat page it is underlined. There, in light mode, the
   round buttons and the search also get a white fill, a darker edge and a small shadow. Both go by `.home-blur` being on
   the page, so a later page with a blurred top gets home's look by having one.
@@ -66,8 +67,8 @@ and data; **this spec wins over both**, and says so where it differs.
   pair and everything after it out of place. A test packs the cards as the browser does, at each width.
 - A hero top five takes exactly the three tiles' space and material, with its title and subtitle on one line; the clock's
   hover says `Avg 6.0 min`, not "min a day"; the search field has no focus ring (owner, on production, 2026-12-29).
-  What is in use in the navbar's right end (the search typed in, a round button whose menu is open) gets a deeper shadow,
-  and in dark the card's fill as well. Below 1,200 px the open search bar keeps its own look.
+  What is in use in the navbar's right end (the search typed in, a round button whose menu is open) gets a deeper shadow
+  and its popup's fill. Below 1,200 px the open search bar keeps its own look.
 - The light tab bar is plain glass with the menus' edge, set off by one soft shadow: not a tint, a lit rim or a darker outline. The lockup is 4 px higher from 920 px up.
 - Fonts are preloaded, kept by the browser for a year (a changed font needs a new file name) and fall back to an Arial
   resized to match, since the text visibly changed size on every load.

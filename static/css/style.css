@@ -208,17 +208,13 @@ body:not(:has(.home-blur)) {
   outline: none; /* A browser rings a clicked text field, and nothing else here has a ring. */
 }
 
-/* In use: the search being typed in, a round button whose menu is open. Dark needs both: a
-   shadow can vanish into a dark cover, and on a flat page the fill is already about the card's.
+/* In use: the search being typed in, a round button whose menu is open. The fill is their
+   popup's. It needs the shadow too: on a flat page the fill is already about that colour.
    Below 1200 px the open search bar's own look (#navbar.search-open) wins: seeing it is the sign. */
 .search-field:focus,
 .round-button[aria-expanded="true"] {
+  background: var(--menu-bg);
   box-shadow: var(--nav-active-shadow);
-}
-
-[data-bs-theme="dark"] .search-field:focus,
-[data-bs-theme="dark"] .round-button[aria-expanded="true"] {
-  background: var(--card);
 }
 
 .search-field::placeholder {

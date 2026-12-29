@@ -126,7 +126,8 @@
       if (node.matches("[data-hero-list]")) node.addEventListener("pointerleave", soon);
     });
     side.addEventListener("pointerenter", () => clearTimeout(closing));
-    side.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") soon(); });
+    // At once: only the name has a gap to cross, so here a wait would just be lag.
+    side.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") close(); });
     side.addEventListener("focusout", (event) => { if (!side.contains(event.relatedTarget)) soon(); });
     document.addEventListener("click", (event) => {
       if (touched && !hero.contains(event.target)) close();

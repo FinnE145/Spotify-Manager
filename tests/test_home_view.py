@@ -237,12 +237,12 @@ def test_the_tile_that_opened_a_top_five_can_keep_its_focus():
 
 
 def test_what_is_in_use_in_the_navbar_has_one_look(client):
-    # source: owner, F's second look -- the search and the menus' buttons alike: a shadow, and in dark the card's fill
-    rules = _rules((ROOT / "static/css/style.css").read_text())
+    # source: owner, F's second look -- the search and the menus' buttons alike: a shadow, and "match their respective popups"
+    # Above the first @media, or the phone's .menu stands in for the real one.
+    rules = _rules((ROOT / "static/css/style.css").read_text().split("@media")[0])
     used = ('.search-field:focus', '.round-button[aria-expanded="true"]')
-    dark = '[data-bs-theme="dark"] '
     assert "box-shadow: var(--nav-active-shadow)" in rules[", ".join(used)]
-    assert "background: var(--card)" in rules[", ".join(dark + s for s in used)]
+    assert "background: var(--menu-bg)" in rules[", ".join(used)] and "background: var(--menu-bg)" in rules[".menu"]
     assert "outline: none" in rules[".search-field:focus"]
     tokens = (ROOT / "static/css/tokens.css").read_text()
     shadows = re.findall(r"^  --nav-active-shadow: (.*);", tokens, re.M)
@@ -271,6 +271,13 @@ def test_the_heros_name_shows_that_it_opens_a_list(client):
     assert not re.search(r"padding|margin|border|font", lit)
     script = (ROOT / "static/js/home.js").read_text()
     assert 'name.classList.toggle("open"' in script and 'name.classList.remove("open")' in script
+
+
+def test_a_heros_list_waits_to_close_only_when_the_name_is_left():
+    # source: owner, F's second look -- the lists "take a moment to disappear after you stop hovering"
+    script = (ROOT / "static/js/home.js").read_text()
+    assert re.search(r'side\.addEventListener\("pointerleave",[^;]*\bclose\(\);', script)
+    assert 'node.addEventListener("pointerleave", soon)' in script
 
 
 def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():
