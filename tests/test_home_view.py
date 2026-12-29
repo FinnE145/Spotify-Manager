@@ -236,20 +236,22 @@ def test_the_tile_that_opened_a_top_five_can_keep_its_focus():
     assert "opacity: 0" in rule and "visibility" not in rule and "display" not in rule
 
 
-def test_the_active_search_field_shows_by_shadow_in_light_and_fill_in_dark():
-    # source: owner, F's second look -- no focus ring; a deeper shadow in light, the card's colour in dark
-    css = (ROOT / "static/css/style.css").read_text()
+def test_what_is_in_use_in_the_navbar_has_one_look(client):
+    # source: owner, F's second look -- the search and the menus' buttons alike: a shadow, and in dark the card's fill
+    rules = _rules((ROOT / "static/css/style.css").read_text())
+    used = ('.search-field:focus', '.round-button[aria-expanded="true"]')
+    dark = '[data-bs-theme="dark"] '
+    assert "box-shadow: var(--nav-active-shadow)" in rules[", ".join(used)]
+    assert "background: var(--card)" in rules[", ".join(dark + s for s in used)]
+    assert "outline: none" in rules[".search-field:focus"]
     tokens = (ROOT / "static/css/tokens.css").read_text()
-    rule = re.search(r"^\.search-field:focus \{([^}]*)\}", css, re.M)[1]
-    assert "outline: none" in rule and "box-shadow: var(--search-active-shadow)" in rule
-    dark = re.search(r'^\[data-bs-theme="dark"\] \.search-field:focus \{([^}]*)\}', css, re.M)[1]
-    assert "background: var(--card)" in dark
-    assert len(re.findall(r"^  --search-active-shadow:", tokens, re.M)) == 2
-    # A flat dark page's bar is already about the card's colour, so there it is a shadow.
-    flat = re.search(r"^body:not\(:has\(\.home-blur\)\) \{([^}]*)\}", css, re.M)[1]
-    assert "--search-active-shadow: var(--flat-search-active-shadow)" in flat
-    shadows = re.findall(r"^  --flat-search-active-shadow: (.*);", tokens, re.M)
+    shadows = re.findall(r"^  --nav-active-shadow: (.*);", tokens, re.M)
     assert len(shadows) == 2 and "none" not in shadows
+    # The attribute navbar.js sets is on both menus' buttons.
+    page = client.get("/playlists").get_data(as_text=True)
+    for menu in ("bell-menu", "account-menu"):
+        button = re.search(r'<button[^>]*data-menu="' + menu + r'"[^>]*>', page)[0]
+        assert "round-button" in button and "aria-expanded" in button
 
 
 def test_a_heros_top_five_is_exactly_as_tall_as_its_three_tiles():
@@ -394,5 +396,5 @@ def test_a_flat_page_underlines_its_tab_and_sets_its_buttons_off(client):
     named = set(re.findall(r"var\((--flat-[a-z-]+)\)", rules[flat]))
     tokens = (ROOT / "static/css/tokens.css").read_text()
     # Each with a value in both themes (§3).
-    assert len(named) == 4 and all(tokens.count(f"  {name}: ") == 2 for name in named)
+    assert len(named) == 3 and all(tokens.count(f"  {name}: ") == 2 for name in named)
     assert "home-blur" not in client.get("/playlists").get_data(as_text=True)

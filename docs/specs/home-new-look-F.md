@@ -63,8 +63,8 @@ and data; **this spec wins over both**, and says so where it differs.
   pair and everything after it out of place. A test packs the cards as the browser does, at each width.
 - A hero top five takes exactly the three tiles' space and material, with its title and subtitle on one line; the clock's
   hover says `Avg 6.0 min`, not "min a day"; the search field has no focus ring (owner, on production, 2026-12-29).
-  From 1,200 px up, where it is always in the bar, the active one gets a deeper shadow in light and the card's fill in dark,
-  with a shadow too on dark pages without a cover, where the bar is already about that colour.
+  What is in use in the navbar's right end (the search typed in, a round button whose menu is open) gets a deeper shadow,
+  and in dark the card's fill as well. Below 1,200 px the open search bar keeps its own look.
 - The light tab bar is plain glass with the menus' edge, set off by one soft shadow: not a tint, a lit rim or a darker outline. The lockup is 4 px higher from 920 px up.
 - Fonts are preloaded, kept by the browser for a year (a changed font needs a new file name) and fall back to an Arial
   resized to match, since the text visibly changed size on every load.
