@@ -1,0 +1,16 @@
+{#- A card drawn at every size it has, for the admin's pages (home-rest-G1.md §13). -#}
+{% macro card(d) %}
+<h3 class="h6 mt-3">{{ d.title }} <code>{{ d.key }}</code></h3>
+{% if not d.card %}
+<p class="text-body-secondary"><i class="bi bi-slash-circle"></i> No data. Needs {{ d.needs }}.</p>
+{% else %}
+<div class="home-cards-row">
+  {% set wide = d.card is mapping and "wide" in d.card %}
+  {% for form in (("wide", "narrow", "tall") if d.key == "oddall" else ("wide", "narrow") if wide else ("only",)) %}
+  <div class="every-size form-{{ form }} slot slot-{{ d.key }}">
+    {% with card = d.card, slot = d.key ~ "-" ~ form %}{% include "home/" ~ d.template ~ ".html" %}{% endwith %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}

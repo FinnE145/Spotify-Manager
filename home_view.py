@@ -11,114 +11,26 @@ The layouts are the handoff's card documents. Read-only, no Spotify request: the
 it asks `covers` for arrive on a later load.
 """
 
+import colorsys
 import math
 import re
 import threading
-from datetime import datetime, timedelta, timezone
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import cover_colours
 import covers
+import curiosities
 import db
 import home_data
+import home_layout
 import listening
 import scoring
-
-MINUS = "−"
-TIMES = "×"
-ELLIPSIS = "…"
-MIDDOT = " · "
-
-# -- formatting (handoff 07-data/formatting.md) -----------------------------------
-
-
-def fmt_int(n):
-    return f"{int(round(n)):,}"
-
-
-def fmt_signed(n):
-    n = int(round(n))
-    if n > 0:
-        return f"+{n:,}"
-    return f"{MINUS}{-n:,}" if n < 0 else "0"
-
-
-def fmt_pct(x, signed=False):
-    p = round(100 * x)
-    if not signed:
-        return f"{p:,}%"
-    if p > 0:
-        return f"+{p:,}%"
-    return f"{MINUS}{-p:,}%" if p < 0 else "0%"
-
-
-def fmt_duration(minutes):
-    h, m = divmod(int(round(minutes)), 60)
-    if not h:
-        return f"{m}min"
-    return f"{h:,}hr {m}min" if m else f"{h:,}hr"
-
-
-def fmt_duration_short(minutes):
-    h, m = divmod(int(round(minutes)), 60)
-    if not h:
-        return f"{m}m"
-    return f"{h:,}h {m}m" if m else f"{h:,}h"
-
-
-def ordinal(n):
-    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
-    return f"{n}{suffix}"
-
-
-def date_short(d):
-    return f"{d:%b} {d.day}"
-
-
-def date_long(d):
-    return f"{d:%b} {d.day}, {d.year}"
-
-
-def month_year(d):
-    return f"{d:%b} {d.year}"
-
-
-def date_range(a, b, years=False):
-    """`years` adds the year when both dates share one; a range across two always has it."""
-    if years and a.year == b.year:
-        return f"{date_range(a, b)}, {b.year}"
-    if a == b:
-        return date_short(a)
-    if (a.year, a.month) == (b.year, b.month):
-        return f"{date_short(a)} to {b.day}"
-    if a.year == b.year:
-        return f"{date_short(a)} to {date_short(b)}"
-    return f"{date_long(a)} to {date_long(b)}"
-
-
-def clock_time(d):
-    return f"{d.hour % 12 or 12}:{d.minute:02d} {'am' if d.hour < 12 else 'pm'}"
-
-
-def hour_label(h):
-    return f"{h % 12 or 12} {'am' if h < 12 else 'pm'}"
-
-
-def cut(s, n):
-    return s if len(s) <= n else s[:n - 1].rstrip() + ELLIPSIS
-
-
-def clean(s):
-    return re.split(r" - | \(| \| | \[", s)[0]
-
-
-def plural(n, word, many=None):
-    return f"{fmt_int(n)} {word if n == 1 else many or word + 's'}"
-
-
-def letter(name):
-    return next((c for c in name if c.isalnum()), "?").upper()
-
+import visuals
+from home_format import (  # noqa: F401 -- the views' and the tests' names
+    MINUS, TIMES, ELLIPSIS, MIDDOT, fmt_int, fmt_signed, fmt_pct, fmt_duration, fmt_duration_short, ordinal,
+    date_short, date_long, month_year, date_range, clock_time, hour_label, cut, clean, plural, letter)
 
 # -- marks --------------------------------------------------------------------------
 
@@ -540,24 +452,6 @@ def view_weekly(data):
             "svg": {"w": 388, "h": 260, "marks": marks, "summary": headline}}
 
 
-# -- 10, 17, 22: the curiosities ------------------------------------------------------------
-
-
-def view_once(data):
-    return data and {"top": "You've played", "big": fmt_int(data["songs"]),
-                     "unit": "song" if data["songs"] == 1 else "songs", "below": "exactly once"}
-
-
-def view_top_song(data):
-    return data and {"top": f"{cut(clean(data['name']), 40)} has", "big": fmt_int(data["plays"]),
-                     "unit": "plays", "below": "making it your #1 song"}
-
-
-def view_biggest_day(data):
-    return data and {"top": "Your biggest day ever", "big": fmt_int(data["minutes"]), "unit": "minutes",
-                     "below": f"on {date_long(data['day'])}, over {int(data['minutes'] // 60)} hours"}
-
-
 # -- 11, 12: the rank lines ------------------------------------------------------------------
 
 
@@ -900,6 +794,659 @@ def view_clock(data, tall):
                                f"{month_year(months[0]['month'])}."}}
 
 
+# -- G1a: the rotating cards (home-rest-G1.md §14) ----------------------------------------
+#
+# Each returns {"title", "subtitle", "gap", "svg"} and whatever else its template draws.
+
+ARROW = "→"
+
+
+def _titled(title, subtitle, svg, gap=None, **more):
+    return {"title": title, "subtitle": subtitle, "gap": gap, "svg": svg, **more}
+
+
+def _chart(marks, summary, width=388, height=216):
+    return {"w": width, "h": height, "marks": marks, "summary": summary}
+
+
+def _window_words(data, words="Past 30 days"):
+    return date_range(data["first"], data["last"]) if data["backfilled"] else words
+
+
+def _hit(y, height, hover, width=388):
+    return rect(-ROW_PAD, y, width + 2 * ROW_PAD, height, "hit", 8, tip=hover)
+
+
+def view_part_of_day(data, borders, kind):
+    night = kind == "night"
+    hours = "12-5am" if night else "5-9am"
+    words = "12 and 5 am" if night else "5 and 9 am"
+    title = "After midnight" if night else "Early morning"
+    marks, usual = [], data["base"]
+    for i, row in enumerate(data["rows"]):
+        y = i * 43.2
+        hover = tip(row["name"], row["artist"],
+                    (f"Between {words}", f"{fmt_int(row['n'])} of {fmt_int(row['total'])} plays"),
+                    ("Your usual", f"{row['lift']:.1f}{TIMES} your {fmt_pct(usual)}"))
+        marks.append(_hit(y, 43.2, hover))
+        marks += tile(0, y + 3, 30, row["picture"], clean(row["name"]), borders, 6, passive=True)
+        marks += [text(38, y + 15, cut(clean(row["name"]), 17), 12, "f-ink", weight=600, passive=True),
+                  text(38, y + 29, cut(row["artist"], 19), 10, passive=True),
+                  rect(178, y + 13, 140, 8, "f-empty", 4, passive=True),
+                  rect(178, y + 13, 140 * min(1, 2 * row["n"] / row["total"]), 8, "f-secondary", 4,
+                       passive=True),
+                  line(178 + 140 * min(1, 2 * usual), y + 9, 178 + 140 * min(1, 2 * usual), y + 25,
+                       "s-ink", 1.5, passive=True),
+                  text(388, y + 21, f"{fmt_int(row['n'])} of {fmt_int(row['total'])}", 11, "f-ink",
+                       "end", 600, passive=True)]
+    return _titled(title, f"{_window_words(data)}{MIDDOT}played from {hours} more than usual",
+                   _chart(marks, f"Songs played from {hours} more than usual: "
+                          + ", ".join(clean(r["name"]) for r in data["rows"])),
+                   gap_tip(data["gaps"]), usual=f"Your usual, {fmt_pct(usual)}")
+
+
+def view_scatter(data):
+    dots = data["artists"]
+    most = max(a["minutes"] for a in dots)
+    x0, y1 = 30, 196
+
+    def xs(days):
+        return x0 + (388 - x0 - 8) * (min(days, 30) - 1) / 29
+
+    def ys(minutes):
+        return y1 - (y1 - 8) * math.sqrt(minutes / most)
+
+    # The design's k, 4k, 9k with k the largest of 1, 2 or 5 times a power of ten that keeps
+    # 9k under the most: a power of ten alone bunches all three at the bottom.
+    k = max((m * 10 ** e for e in range(6) for m in (1, 2, 5) if 9 * m * 10 ** e <= most), default=1)
+    marks = [text(0, ys(v) + 4, fmt_int(v), 10) for v in (k, 4 * k, 9 * k) if v <= most]
+    marks += [text(xs(d), 212, str(d), 10, anchor="middle") for d in (1, 10, 20)]
+    marks.append(text(388, 212, "30 days played", 10, anchor="end"))
+    for words, x, y, anchor in (("recent binges", xs(2), 18, "start"),
+                                ("steady favourites", 384, 18, "end"),
+                                ("one-offs", xs(2), y1 - 12, "start"),
+                                ("background regulars", 384, y1 - 34, "end")):
+        marks.append(text(x, y, words, 15, "f-faint", anchor, 600, passive=True))
+    for a in sorted(dots, key=lambda a: a["minutes"]):
+        big = a["minutes"] >= 200
+        marks.append(circle(xs(a["days"]), ys(a["minutes"]), 6 if big else 4, "f-brand",
+                            o=0.9 if big else 0.4,
+                            tip=tip(a["name"], ("Minutes", fmt_int(a["minutes"])),
+                                    ("Days played", f"{a['days']} of 30"))))
+    words = _window_words(data)
+    return _titled("Short binges or steady favs", f"{words}{MIDDOT}each artist's minutes against days played",
+                   _chart(marks, "Each artist's minutes against the days they were played."),
+                   gap_tip(data["gaps"]))
+
+
+def _runs(points):
+    """Lists of consecutive points, split where one is None."""
+    run = []
+    for point in points:
+        if point is None:
+            if run:
+                yield run
+            run = []
+        else:
+            run.append(point)
+    if run:
+        yield run
+
+
+def _d(points):
+    return " L".join(f"{x:.1f},{y:.1f}" for x, y in points)
+
+
+def view_lifelines(data, borders):
+    width, height = 187, 42
+    marks = []
+    for i, song in enumerate(data["songs"]):
+        x0, y0 = (i % 2) * (width + 14), (i // 2) * 72
+        most = max((v for v in song["share"] if v is not None), default=0) or 1
+        points = [None if v is None else (x0 + j * width / 29, y0 + 2 + height * (1 - v / most))
+                  for j, v in enumerate(song["share"])]
+        for run in _runs(points):
+            base = y0 + 2 + height
+            marks.append(path(f"M{run[0][0]:.1f},{base:.1f} L{_d(run)} L{run[-1][0]:.1f},{base:.1f} Z",
+                              "f-brand", o=0.16, passive=True))
+            marks.append(path("M" + _d(run), "s-brand", width=2, passive=True))
+        for j, v in enumerate(song["share"]):
+            if v is None:
+                continue
+            day, total = data["days"][j], song["totals"][j]
+            marks.append(rect(x0 + (j - 0.5) * width / 29, y0, width / 29, height + 4, "hit",
+                              tip=tip(clean(song["name"]), date_short(day),
+                                      ("Share of the day",
+                                       f"{fmt_pct(song['plays'][j] / total) if total else '0%'} "
+                                       f"({plural(song['plays'][j], 'play')})"))))
+        marks += [text(x0, y0 + height + 16, cut(clean(song["name"]), 13), 12, "f-ink", weight=600,
+                       passive=True),
+                  text(x0 + width, y0 + height + 16,
+                       f"{fmt_int(song['age'])}d{MIDDOT}peak "
+                       f"{fmt_pct(max((v for v in song['share'] if v is not None), default=0))}", 10,
+                       anchor="end", passive=True)]
+    return _titled("Song lifelines", "Share of each day's plays",
+                   _chart(marks, "Share of each day's plays for six songs: "
+                          + ", ".join(clean(s["name"]) for s in data["songs"])),
+                   gap_tip(data["gaps"]))
+
+
+_GREYS = 4
+_HEXISH = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def _art_class(colour):
+    return "art-" + colour.lstrip("#").upper()
+
+
+def _smooth(points, a, b):
+    """Catmull-Rom over points[a..b] as cubic Beziers, controls using the neighbours."""
+    d = f"{points[a][0]:.1f},{points[a][1]:.1f}"
+    for i in range(a, b):
+        p0, p1 = points[max(i - 1, 0)], points[i]
+        p2, p3 = points[i + 1], points[min(i + 2, len(points) - 1)]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        d += f" C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}"
+    return d
+
+
+def view_share30(data, borders):
+    """The bands, one an artist, coloured from their cover. `colours` is the cover colours
+    used, for the page's style block."""
+    n = len(data["days"])
+    colours, grey = set(), 0
+    below = [0.0] * n
+    bands = []
+    for artist in data["artists"]:
+        colour = next((borders[c]["light"][0] for c in artist["covers"] if c in borders), None)
+        if colour and _HEXISH.fullmatch(colour):
+            colours.add(colour.upper())
+            cls = _art_class(colour)
+        else:
+            cls, grey = f"g{grey % _GREYS}", grey + 1
+        shares = [v or 0 for v in artist["shares"]]
+        top = [below[i] + shares[i] for i in range(n)]
+        present = [i for i in range(n) if shares[i] > 0]
+        runs = []
+        for i in present:
+            a, b = max(i - 1, 0), min(i + 1, n - 1)
+            # A day with no data breaks the band.
+            a = i if artist["shares"][a] is None else a
+            b = i if artist["shares"][b] is None else b
+            if runs and a <= runs[-1][1]:
+                runs[-1][1] = max(runs[-1][1], b)
+            else:
+                runs.append([a, b])
+        up = [(388 * i / (n - 1), 198 - 198 * min(1, top[i])) for i in range(n)]
+        down = [(388 * i / (n - 1), 198 - 198 * min(1, below[i])) for i in range(n)]
+        for a, b in runs:
+            d = (f"M{_smooth(up, a, b)} L{_smooth(down[::-1], n - 1 - b, n - 1 - a)} Z")
+            bands.append((artist, cls, d, shares))
+        below = top
+    marks = [rect(0, 0, 388, 198, "f-plot", 8)]
+    for artist, cls, d, shares in bands:
+        best = max(range(n), key=lambda i: shares[i])
+        marks.append(path(d, cls + " band", tip=tip(artist["name"],
+                          (date_short(data["days"][best]), f"{fmt_pct(shares[best])} of the week"))))
+    for first, last in data["gaps"]:
+        i0 = max(0, (first - data["days"][0]).days)
+        i1 = min(n - 1, (last - data["days"][0]).days)
+        marks += gap_axis(388 * i0 / (n - 1), 388 * i1 / (n - 1), 198, first, last)
+    marks += [text(0, 214, date_short(data["days"][0]), 11), text(388, 214, "today", 11, anchor="end")]
+    return _titled("Top 5% artists' share", "Past 30 days", _chart(marks, "Your top artists' share, day by day."),
+                   gap_tip(data["gaps"]), hint=("hover for each artist", "tap for each artist"),
+                   colours=sorted(colours))
+
+
+def view_new_finds(data, borders):
+    marks = [text(0, 10, "New artists", 12, "f-ink", weight=600),
+             text(202, 10, "New songs", 12, "f-ink", weight=600)]
+    for i, a in enumerate(data["artists"]):
+        y = 20 + i * 39.2
+        marks.append(rect(-ROW_PAD, y - 4, 194, 39.2, "hit", 8, tip=tip(
+            a["name"], ("First heard", date_short(a["since"])), ("Minutes", fmt_int(a["minutes"])),
+            ("First song", cut(clean(a["first_song"]), 24)))))
+        if a["picture"]:
+            marks.append(image(0, y, 30, 30, a["picture"], 15, passive=True))
+        else:
+            marks += [circle(15, y + 15, 15, "f-brand", o=0.18, passive=True),
+                      text(15, y + 20, letter(a["name"]), 13, "f-brand", "middle", 600, passive=True)]
+        marks += [text(38, y + 13, cut(a["name"], 16), 12, "f-ink", weight=600, passive=True),
+                  text(38, y + 27, f"{fmt_int(a['minutes'])} min{MIDDOT}since {date_short(a['since'])}",
+                       10, passive=True)]
+    for i, song in enumerate(data["songs"]):
+        y = 20 + i * 39.2
+        marks.append(rect(198, y - 4, 194, 39.2, "hit", 8, tip=tip(
+            song["name"], ("First heard", date_short(song["since"])), ("Plays", fmt_int(song["plays"])))))
+        marks += tile(202, y, 30, song["picture"], clean(song["name"]), borders, 6, passive=True)
+        marks += [text(240, y + 13, cut(clean(song["name"]), 17), 12, "f-ink", weight=600, passive=True),
+                  text(240, y + 27, f"{cut(song['artist'], 12)}{MIDDOT}{plural(song['plays'], 'play')}",
+                       10, passive=True)]
+    return _titled("Your top new finds", f"Past 3 months{MIDDOT}first heard in that time",
+                   _chart(marks, "New artists and songs of the past three months."), gap_tip(data["gaps"]))
+
+
+def view_oldest(data, borders):
+    marks = []
+    for i, row in enumerate(data["rows"]):
+        y = i * 36
+        marks.append(_hit(y, 36, tip(
+            row["name"], row["artist"], ("First played", date_long(row["first"])),
+            ("Plays in 90 days", fmt_int(row["lately"])), ("All plays", fmt_int(row["total"])))))
+        marks += tile(0, y + 2, 30, row["picture"], clean(row["name"]), borders, 6, passive=True)
+        marks += [text(40, y + 14, cut(clean(row["name"]), 24), 12, "f-ink", weight=600, passive=True),
+                  text(40, y + 28, f"{cut(row['artist'], 22)}{MIDDOT}{plural(row['lately'], 'play')} lately",
+                       10, passive=True),
+                  text(388, y + 14, month_year(row["first"]), 11, "f-ink", "end", 600, passive=True),
+                  text(388, y + 28, "found", 10, anchor="end", passive=True)]
+    return _titled("Oldest in rotation", "Old songs with comebacks in the last 90 days",
+                   _chart(marks, "The longest-known songs still being played."), gap_tip(data["gaps"]))
+
+
+def spread(ys, gap=14, hi=192):
+    """Label heights pushed at least `gap` apart and kept above `hi` (handoff card 27)."""
+    if not ys:
+        return []
+    order = sorted(range(len(ys)), key=lambda i: ys[i])
+    out = list(ys)
+    for k in range(1, len(order)):
+        if out[order[k]] - out[order[k - 1]] < gap:
+            out[order[k]] = out[order[k - 1]] + gap
+    over = out[order[-1]] - hi
+    if over > 0:
+        for i in order:
+            out[i] -= over
+        for k in range(len(order) - 2, -1, -1):
+            if out[order[k + 1]] - out[order[k]] < gap:
+                out[order[k]] = out[order[k + 1]] - gap
+    return out
+
+
+def view_slope(data):
+    artists = data["artists"]
+    most = max(max(a["before"], a["now"]) for a in artists) or 1
+
+    def yv(v):
+        return 8 + 178 * (1 - v / most)
+
+    marks = [text(110, 212, "30 days before", 11, anchor="middle"),
+             text(238, 212, "past 30 days", 11, anchor="middle")]
+    for a in artists:
+        colour = "s-brand" if a["up"] else "s-secondary"
+        fill = "f-brand" if a["up"] else "f-secondary"
+        hover = tip(a["name"], ("30 days before", f"{fmt_int(a['before'])} min"),
+                    ("Past 30 days", f"{fmt_int(a['now'])} min"))
+        marks += [line(110, yv(a["before"]), 238, yv(a["now"]), colour, 3, cap="round", tip=hover),
+                  circle(110, yv(a["before"]), 4, fill, tip=hover),
+                  circle(238, yv(a["now"]), 4, fill, tip=hover)]
+    right = spread([yv(a["now"]) for a in artists])
+    for a, y in zip(artists, right):
+        change = a["now"] - a["before"]
+        marks += [text(248, y + 4, cut(a["name"], 13), 11, "f-ink", weight=600),
+                  text(388, y + 4, fmt_signed(change), 11, "f-brand" if a["up"] else "f-secondary",
+                       "end", 600)]
+    labelled = [a for a in artists if a["before"] >= 60]
+    for a, y in zip(labelled, spread([yv(a["before"]) for a in labelled])):
+        marks.append(text(100, y + 4, cut(a["name"], 14), 11, "f-ink", "end"))
+    return _titled("Risers and fallers", "Listening minutes this month vs last",
+                   _chart(marks, "Artists played more, and less, than the month before."),
+                   gap_tip(data["gaps"]))
+
+
+def view_cooling(data, borders):
+    marks = []
+    for i, row in enumerate(data["rows"]):
+        y = i * 43.2
+        marks.append(_hit(y, 43.2, tip(row["name"], row["artist"],
+                          ("Best week", f"{date_short(row['peak_week'])}, {plural(row['peak'], 'play')}"),
+                          ("Past week", plural(row["now"], "play")))))
+        marks += tile(0, y + 3, 30, row["picture"], clean(row["name"]), borders, 6, passive=True)
+        marks += [text(38, y + 15, cut(clean(row["name"]), 20), 12, "f-ink", weight=600, passive=True),
+                  text(38, y + 29, cut(row["artist"], 22), 10, passive=True)]
+        points = [None if v is None else (210 + 96 * j / 12, y + 31 - 26 * v / row["peak"])
+                  for j, v in enumerate(row["weeks"])]
+        for run in _runs(points):
+            marks.append(path("M" + _d(run), "s-secondary", width=2, cap="round", passive=True))
+        at = row["weeks"].index(row["peak"])
+        marks.append(circle(210 + 96 * at / 12, y + 5, 3, "f-secondary", passive=True))
+        for j, v in enumerate(row["weeks"]):
+            if v is not None:
+                start = data["starts"][j]
+                marks.append(rect(210 + 96 * (j - 0.5) / 12, y + 2, 8, 34, "hit", tip=tip(
+                    f"{date_range(start, start + timedelta(days=6))}", ("Plays", fmt_int(v)))))
+        marks += [text(388, y + 15, f"{fmt_int(row['peak'])} {ARROW} {fmt_int(row['now'])}", 12,
+                       "f-secondary", "end", 600, passive=True),
+                  text(388, y + 29, "plays a week", 10, anchor="end", passive=True)]
+    return _titled("Cooling off", f"Past 13 weeks{MIDDOT}songs well down from their best week",
+                   _chart(marks, "Songs well down from their best week."), gap_tip(data["gaps"]))
+
+
+def view_albums(data, borders):
+    if not data["albums"]:
+        return None
+    marks = []
+    for i, album in enumerate(data["albums"]):
+        y = i * 54
+        marks.append(rect(-ROW_PAD, y, 388 + 2 * ROW_PAD, 54, "hit", 8, tip=tip(
+            album["name"], album["artist"], f"{fmt_int(album['left'])} to go of {fmt_int(album['total'])}")))
+        marks += tile(0, y + 4, 44, album["picture"], clean(album["name"]), borders, 7, passive=True)
+        marks += [text(56, y + 17, cut(clean(album["name"]), 36), 13, "f-ink", weight=600, passive=True),
+                  text(388, y + 17, f"{fmt_int(album['left'])} to go", 12, "f-ink", "end", 600, passive=True),
+                  text(56, y + 31, cut(album["artist"], 26), 11, passive=True)]
+        pitch = min(15, 332 / len(album["songs"]))
+        r = round(min(4.6, pitch * 0.34), 1)
+        for k, song in enumerate(album["songs"]):
+            x, cy = 56 + pitch * k + pitch / 2, y + 42
+            state = {"heard": "heard", "lately": "recent", "never": "to go", "long": "to go"}[song["status"]]
+            hover = tip(song["name"], f"{plural(song['plays'], 'play') if song['plays'] else 'never played'}"
+                        + (f", {song['last'].year}" if song["plays"] == 1 else "") + f" ({state})")
+            if song["status"] in ("never", "long"):
+                marks.append(circle(x, cy, max(r - 0.7, 0.8), "s-muted", width=1.3, tip=hover))
+            else:
+                marks.append(circle(x, cy, r, "f-brand", o=0.35 if song["status"] == "lately" else 1,
+                                    tip=hover))
+    legend = [circle(5, 6, 4.6, "f-brand"), text(14, 10, "3+ plays", 11),
+              circle(79.8, 6, 4.6, "f-brand", o=0.35), text(88.8, 10, "Recent", 11),
+              circle(143.4, 6, 3.9, "s-muted", width=1.3), text(152.4, 10, "To go", 11)]
+    return _titled("Albums to finish", None, _chart(marks, "Albums you know part of: "
+                   + ", ".join(clean(a["name"]) for a in data["albums"])),
+                   legend=_chart(legend, "3 or more plays, recent, still to go.", 388, 12))
+
+
+def _span_words(days):
+    years, months = days // 365, days % 365 // 30
+    return f"{years}y {months}m" if years else f"{months}m"
+
+
+def view_comebacks(data):
+    rows = data["rows"]
+    d0 = date(min(r["last"] for r in rows).year, 1, 1)
+    d1 = date(data["today"].year + 1, 1, 1)
+
+    def x(day):
+        return 150 + 232 * (day - d0).days / (d1 - d0).days
+
+    years = range(d0.year, d1.year)
+    every = 2 if 232 / len(years) < 24 else 1
+    marks = [text(x(date(y, 1, 1)), 214, f"'{y % 100:02d}", 10) for y in years[::every]]
+    for i, row in enumerate(rows):
+        y = i * 40 + 14
+        hover = tip(row["name"], row["artist"], ("Away", plural(row["away"], "day")),
+                    ("Last played", date_long(row["last"])), ("Back on", date_short(row["back"])),
+                    ("Plays since", fmt_int(row["since"])))
+        marks.append(_hit(y - 13, 40, hover))
+        marks += [text(0, y, cut(clean(row["name"]), 18), 13, "f-ink", weight=600, passive=True),
+                  text(0, y + 14, cut(row["artist"], 22), 11, passive=True),
+                  line(x(row["last"]), y + 2, x(row["back"]), y + 2, "s-grid", 3, dash="2 6",
+                       cap="round", passive=True),
+                  circle(x(row["last"]), y + 2, 4.5, "f-grey", passive=True),
+                  circle(x(row["back"]), y + 2, 5.5, "f-brand", passive=True),
+                  text((x(row["last"]) + x(row["back"])) / 2, y - 5, _span_words(row["away"]), 10,
+                       anchor="middle", passive=True)]
+    return _titled("Comebacks", f"Past 30 days{MIDDOT}back after the longest breaks",
+                   _chart(marks, "Songs back after the longest breaks."), gap_tip(data["gaps"]))
+
+
+def view_known(data):
+    rows = data["artists"]
+    d0 = date(min([data["start"].year] + [r["first"].year for r in rows]), 1, 1)
+    d1 = date(data["today"].year + 1, 1, 1)
+
+    def x(day):
+        return 110 + 272 * (day - d0).days / (d1 - d0).days
+
+    step = 1 if d1.year - d0.year <= 4 else 2 if d1.year - d0.year <= 10 else 4
+    marks = [text(x(date(y, 1, 1)), 214, str(y), 10, anchor="middle")
+             for y in range(d0.year, d1.year, step)]
+    for i, row in enumerate(rows):
+        y = i * 25 + 12.5
+        since = " (since your data begins)" if row["first"] == data["start"] else ""
+        marks.append(_hit(y - 12.5, 25, tip(
+            row["name"], ("First play", date_long(row["first"]) + since),
+            ("First song", cut(clean(row["first_song"]), 24)), ("Minutes", fmt_int(row["minutes"])))))
+        marks += [text(0, y + 4, cut(row["name"], 15), 12, "f-ink", weight=600, passive=True),
+                  line(x(row["first"]), y, x(data["today"]), y, "s-brand", 4, cap="round", o=0.35,
+                       passive=True),
+                  circle(x(row["first"]), y, 5, "f-brand", passive=True)]
+    return _titled("How long you've known them",
+                   f"This month's top {len(rows)} artists{MIDDOT}since your first play",
+                   _chart(marks, "Your top artists and when you first played them."), gap_tip(data["gaps"]))
+
+
+# -- 41, its card and its spotlight chart --------------------------------------------------
+
+
+def _odd_row(marks, x, y, row, part, size, name_chars, col, fonts, borders, hover):
+    name_size, artist_size, value_size = fonts
+    marks.append(rect(x - 4, y - 3, col + 8, size + 8, "hit", 8, tip=hover))
+    marks += tile(x, y, size, row["picture"], clean(row["name"]), borders, 6, passive=True)
+    marks += [text(x + size + 7, y + size / 2 - 2, cut(clean(row["name"]), name_chars), name_size, "f-ink",
+                   weight=600, passive=True),
+              text(x + size + 7, y + size / 2 + 11, cut(row["artist"], name_chars - 2), artist_size,
+                   passive=True),
+              text(x + col, y + size / 2 - 1, fmt_pct(row["share"]), value_size, "f-brand dnum", "end", 600,
+                   passive=True),
+              text(x + col, y + size / 2 + 11, f"of {fmt_int(row['total'])}", artist_size, anchor="end",
+                   passive=True)]
+
+
+def _part_hover(row, part):
+    return tip(row["name"], row["artist"],
+               (f"In the {home_data.PARTS[part][0].lower()}",
+                f"{fmt_int(row['n'])} of {fmt_int(row['total'])} plays"),
+               ("Your usual", f"{row['lift']:.1f}{TIMES}"))
+
+
+def view_odd_all(data, borders, form):
+    """The card: "wide" (828, four columns, five songs), "narrow" (388, two a part side by
+    side) or "tall" (388, the parts stacked, for one column)."""
+    marks = []
+    names = [p[0] for p in home_data.PARTS]
+    height, width = 216, 828 if form == "wide" else 388
+    if form == "wide":
+        col = 195
+        for part, rows in enumerate(data["parts"]):
+            x = part * (col + 16)
+            marks += [text(x, 12, names[part], 13, "f-ink", weight=600),
+                      text(x + col, 12, home_data.PARTS[part][1], 10, anchor="end")]
+            for i, row in enumerate(rows[:5]):
+                _odd_row(marks, x, 26 + i * 38.4, row, part, 32, 17, col, (12, 10, 12), borders,
+                         _part_hover(row, part))
+    elif form == "narrow":
+        for part, rows in enumerate(data["parts"]):
+            top = part * 54
+            marks.append(text(0, top + 10, names[part], 11, "f-ink", weight=600))
+            for i, row in enumerate(rows[:2]):
+                _odd_row(marks, i * 198, top + 16, row, part, 30, 14, 190, (12, 10, 12), borders,
+                         _part_hover(row, part))
+    else:
+        y = 0
+        for part, rows in enumerate(data["parts"]):
+            marks += [text(0, y + 11, names[part], 13, "f-ink", weight=600),
+                      text(388, y + 11, home_data.PARTS[part][1], 10, anchor="end")]
+            for i, row in enumerate(rows[:5]):
+                _odd_row(marks, 0, y + 18 + i * 34, row, part, 28, 30, 388, (12, 10, 12), borders,
+                         _part_hover(row, part))
+            y += 18 + min(5, len(rows)) * 34 + 8
+        height = y
+    title = ("Songs out of their usual hours" if form == "narrow"
+             else "Songs out of their usual hours, all time")
+    shown = 2 if form == "narrow" else 5
+    return _titled(title, f"All time{MIDDOT}top {shown} played more than usual in each part of the day",
+                   _chart(marks, "Songs out of their usual hours, by part of the day.", width, height),
+                   gap_tip(data["gaps"], years=True))
+
+
+def _marker(k, x, y):
+    return [circle(x, y, 12, "f-ink"), text(x, y + 4.5, str(k), 12, "f-marker", "middle", 700)]
+
+
+def odd_points(data):
+    """41's numbered markers that its data supports, in order: the rest drop out and these
+    renumber (§8.1)."""
+    out = ["share"]
+    if data["parts"][data["best"][0]]:
+        out.append("best")
+    if data["parts"][3]:
+        out.append("night")
+    return out
+
+
+def view_odd_spot(data, borders, width, markers):
+    """The spotlight's chart at 1,158 (470 high), 808 (2 across) or 392 (a phone, parts
+    stacked). `markers` is the point names to number, in order."""
+    marks = []
+    names = [p[0] for p in home_data.PARTS]
+    numbered = {name: i + 1 for i, name in enumerate(markers)}
+    best_part, best_row = data["best"]
+    if width >= 800:
+        col = (width - 3 * 28) / 4
+        for part, rows in enumerate(data["parts"]):
+            x = part * (col + 28)
+            marks += [text(x, 16, names[part], 16, "f-ink", weight=700),
+                      text(x, 36, home_data.PARTS[part][1], 12),
+                      text(x + col, 36, f"{fmt_pct(data['base'][part])} of your plays", 12, anchor="end")]
+            for i, row in enumerate(rows):
+                y = 56 + 66 * i
+                chars = 21 if width > 1000 else 14
+                bar = col - 54 - 44
+                marks.append(rect(x - 4, y - 4, col + 8, 56, "hit", 8, tip=_part_hover(row, part)))
+                marks += tile(x, y, 44, row["picture"], clean(row["name"]), borders, 7, passive=True)
+                marks += [text(x + 54, y + 16, cut(clean(row["name"]), chars), 13, "f-ink", weight=600,
+                               passive=True),
+                          text(x + 54, y + 32, cut(row["artist"], chars + 1), 11, passive=True),
+                          rect(x + 54, y + 40, bar, 7, "f-empty", 3.5, passive=True),
+                          rect(x + 54, y + 40, bar * row["share"], 7, "f-brand", 3.5, passive=True),
+                          line(x + 54 + bar * data["base"][part], y + 36, x + 54 + bar * data["base"][part],
+                               y + 51, "s-ink", 1.6, passive=True),
+                          text(x + col, y + 48, fmt_pct(row["share"]), 13, "f-brand dnum", "end", 600,
+                               passive=True)]
+        spots = {"share": (col - 122, 31), "best": (best_part * (col + 28) + 2, 56 + best_row * 66 + 2),
+                 "night": (3 * (col + 28) + 62, 11)}
+        height = 470
+    else:
+        y = 0
+        for part, rows in enumerate(data["parts"]):
+            marks += [text(0, y + 16, names[part], 16, "f-ink", weight=700),
+                      text(0, y + 36, home_data.PARTS[part][1], 12),
+                      text(width, y + 36, f"{fmt_pct(data['base'][part])} of your plays", 12, anchor="end")]
+            bar = width - 54 - 50
+            for i, row in enumerate(rows[:3]):
+                top = y + 48 + 58 * i
+                marks.append(rect(-4, top - 4, width + 8, 54, "hit", 8, tip=_part_hover(row, part)))
+                marks += tile(0, top, 44, row["picture"], clean(row["name"]), borders, 7, passive=True)
+                marks += [text(54, top + 16, cut(clean(row["name"]), 26), 14, "f-ink", weight=600,
+                               passive=True),
+                          text(54, top + 32, cut(row["artist"], 28), 12, passive=True),
+                          rect(54, top + 40, bar, 7, "f-empty", 3.5, passive=True),
+                          rect(54, top + 40, bar * row["share"], 7, "f-brand", 3.5, passive=True),
+                          line(54 + bar * data["base"][part], top + 36, 54 + bar * data["base"][part],
+                               top + 51, "s-ink", 1.6, passive=True),
+                          text(width, top + 48, fmt_pct(row["share"]), 14, "f-brand dnum", "end", 600,
+                               passive=True)]
+            y += 48 + 58 * min(3, len(rows)) + 22
+        night_top = sum(48 + 58 * min(3, len(r)) + 22 for r in data["parts"][:3])
+        best_top = sum(48 + 58 * min(3, len(r)) + 22 for r in data["parts"][:best_part])
+        spots = {"share": (width - 136, 11), "best": (2, best_top + 48 + 58 * min(best_row, 2) + 2),
+                 "night": (64, night_top + 11)}
+        height = y - 22
+    for name, k in numbered.items():
+        marks += _marker(k, *spots[name])
+    return _chart(marks, "Songs out of their usual hours, by part of the day.", width, height)
+
+
+# -- 33 --------------------------------------------------------------------------------------
+
+
+def every_points(data):
+    out = ["dot", "today"]
+    if data["ge"]:
+        out.append("generation")
+    if data["dens"]:
+        out.append("burst")
+    return out
+
+
+def view_every_spot(data, width, markers):
+    """Card 33's scatter at 1,158 (540), 808 (500) or 392 (420) wide."""
+    height = {1158: 540, 808: 500}.get(width, 420)
+    big = width >= 800
+    today = data["today"]
+    d0 = data["start"].replace(day=1)
+    d1 = date(today.year + 1, 1, 1)
+    x0, y1 = 40, height - 22
+    age = max((today - d0).days, 1)
+
+    def xd(day):
+        return x0 + (width - x0 - 6) * (day - d0).days / (d1 - d0).days
+
+    def yd(days):
+        return y1 - (y1 - 10) * days / age
+
+    marks = []
+    every = 1 if (width - x0 - 6) / max(1, d1.year - d0.year) >= 40 else 2
+    marks += [text(xd(date(y, 1, 1)), height - 4, str(y), 12, anchor="middle")
+              for y in range(d0.year + 1, d1.year, every)]
+    marks += [text(0, yd(v) + 4, f"{v // 365}y", 11) for v in range(0, age, 365)]
+    for start in data["generations"]:
+        if start > d0:
+            marks.append(line(x0, yd((start - d0).days), xd(start), yd(0), "s-secondary", 1, o=0.4,
+                              passive=True))
+    marks.append(line(x0, yd(age), xd(today), yd(0), "s-ink", 1.2, dash="3 4", o=0.5, passive=True))
+    most = max(s["n"] for s in data["songs"])
+    rmax = 10 if width >= 900 else 8 if width >= 800 else 6
+    opacity = 0.25 if data["drawn"] >= 600 else 0.35
+    for s in sorted(data["songs"], key=lambda s: -s["n"]):
+        more = {}
+        if s["n"] >= home_data.EVERY_HOVER and s["first"] >= d0:
+            rows = [f"{fmt_int(s['n'])} plays, found {date_short(s['first'])}, {s['first'].year}"]
+            if s["generation"]:
+                rows.append(("Last in", f"{s['generation']}, {date_short(s['last'])}"))
+            more["tip"] = tip(f"{s['name']}{MIDDOT}{s['artist']}", *rows)
+        else:
+            more["passive"] = True
+        marks.append(circle(xd(s["first"]), yd(s["life"]), 1.6 + rmax * math.sqrt(s["n"] / most), "f-brand",
+                            o=opacity, **more))
+    numbered = {name: i + 1 for i, name in enumerate(markers)}
+    if big and "dot" in numbered:
+        marks += _marker(numbered["dot"], xd(data["big"]["first"]) + 24, yd(data["big"]["life"]) - 22)
+    if big and "today" in numbered:
+        at = d0 + timedelta(days=int((d1 - d0).days * 0.19))
+        marks += _marker(numbered["today"], xd(at), yd(max((today - at).days, 0)))
+    if big and "generation" in numbered:
+        gs = data["ge"]["start"]
+        up = min(420, max((gs - d0).days, 0))
+        marks += _marker(numbered["generation"], xd(gs - timedelta(days=up)), yd(up))
+    if big and "burst" in numbered:
+        mid = data["dens"].replace(day=15)
+        marks += _marker(numbered["burst"], xd(mid), yd(min((today - mid).days + 75, age)))
+    return _chart(marks, f"Every song played 10 times or more, {fmt_int(data['drawn'])} songs.", width, height)
+
+
+def ridge_paths(weeks):
+    """(fill d, line d) for each week of the ridgelines, on a 1800 by 1184 box (handoff
+    card 32 §7.2); a week with no minutes is a flat line."""
+    n = len(weeks)
+    top, width, height, pad = 40, 1800, 1184, 20
+    spacing = (height - top - 6) / n
+    amp = spacing * 3.6
+    out = []
+    for i, week in enumerate(weeks):
+        base = top + (i + 1) * spacing
+        w = [week[(h + 5) % 24] for h in range(24)]
+        smooth = [sum(w[min(max(h + k, 0), 23)] * kw
+                      for k, kw in ((-2, 0.1), (-1, 0.2), (0, 0.4), (1, 0.2), (2, 0.1))) for h in range(24)]
+        most = max(smooth) or 1
+        points = [(-40, base)]
+        points += [(pad + h * (width - 2 * pad) / 23, base - amp * (smooth[h] / most) ** 1.3)
+                   for h in range(24)]
+        points.append((width + 40, base))
+        line_d = "M" + _smooth(points, 0, len(points) - 1)
+        out.append((f"{line_d} L{width + 40},{base + 4:.1f} L-40,{base + 4:.1f} Z", line_d))
+    return out
+
+
 # -- the page's colours ------------------------------------------------------------------------------
 
 _HEX = re.compile(r"#[0-9A-F]{6}")
@@ -926,7 +1473,63 @@ def palette_css(light):
     return "".join(blocks)
 
 
-# -- assembly and the cache (§9.3) ---------------------------------------------------------------------
+# -- assembly and the cache (§9.3; home-rest-G1.md §13) -----------------------------------
+
+#: Band 1 and the rank pair, in page order; the rotating cards and the spotlights are placed
+#: by `home_layout`.
+ORDER = ("year", "week", "strips", "cloud", "grid", "wheel", "generation", "weekly", "once",
+         "artist_ranks", "song_ranks")
+BAND_ONE = ORDER[:9]
+#: A fixed card two rows tall, whose place takes two curiosities.
+TALL_SLOTS = ("cloud", "grid")
+MOST_CURIOSITIES = 5
+#: The curiosity of band 1.
+ONCE = "once"
+#: Each breakpoint of home.css and how many cards across it lays out.
+BREAKPOINTS = ((None, 4), ("1779.98px", 3), ("1339.98px", 2), ("919.98px", 1))
+#: CSS order values: band 1 and the ranks keep home.css's 10 to 110.
+UPPER_SPOT, ABOVE, LOWER_SPOT, BELOW, BOTTOM = 95, 200, 300, 400, 900
+SPOTLIGHTS = ("oddall", "every")
+SPOT_WIDTHS = (1158, 808, 392)
+
+BUILDERS = {
+    "hero": lambda lib, conn, now: home_data.build_hero(lib, conn, now),
+    "year": lambda lib, conn, now: home_data.build_minutes_year(lib, now),
+    "week": lambda lib, conn, now: home_data.build_minutes_week(lib, now),
+    "strips": lambda lib, conn, now: home_data.build_strips(lib, now),
+    "cloud": lambda lib, conn, now: home_data.build_cloud(lib, now),
+    "grid": lambda lib, conn, now: home_data.build_album_grid(lib, now),
+    "wheel": lambda lib, conn, now: home_data.build_year_wheel(lib, now),
+    "generation": lambda lib, conn, now: home_data.build_generation(lib, conn, now),
+    "weekly": lambda lib, conn, now: home_data.build_weekly(lib, now),
+    "artist_ranks": lambda lib, conn, now: home_data.build_ranks(lib, now, "artist"),
+    "song_ranks": lambda lib, conn, now: home_data.build_ranks(lib, now, "song"),
+    "sessions": lambda lib, conn, now: home_data.build_sessions(lib, now),
+    "relative": lambda lib, conn, now: home_data.build_relative(lib, now),
+    "share": lambda lib, conn, now: home_data.build_share(lib, now),
+    "rising": lambda lib, conn, now: home_data.build_rising(lib, conn, now),
+    "new": lambda lib, conn, now: home_data.build_new_familiar(lib, conn, now),
+    "clock": lambda lib, conn, now: home_data.build_clock(lib, now),
+    "night": lambda lib, conn, now: home_data.build_part_of_day(lib, now, home_data.NIGHT_HOURS),
+    "early": lambda lib, conn, now: home_data.build_part_of_day(lib, now, home_data.EARLY_HOURS),
+    "scatter": lambda lib, conn, now: home_data.build_scatter(lib, now),
+    "life1": lambda lib, conn, now: home_data.build_lifelines(lib, now, 0),
+    "life2": lambda lib, conn, now: home_data.build_lifelines(lib, now, 1),
+    "life3": lambda lib, conn, now: home_data.build_lifelines(lib, now, 2),
+    "share30": lambda lib, conn, now: home_data.build_share30(lib, now),
+    "newfinds": lambda lib, conn, now: home_data.build_new_finds(lib, conn, now),
+    "oldest": lambda lib, conn, now: home_data.build_oldest(lib, now),
+    "slope": lambda lib, conn, now: home_data.build_slope(lib, now),
+    "cool": lambda lib, conn, now: home_data.build_cooling(lib, now),
+    "albums": lambda lib, conn, now: home_data.build_albums(lib, conn, now),
+    "comeback": lambda lib, conn, now: home_data.build_comebacks(lib, now),
+    "known": lambda lib, conn, now: home_data.build_known(lib, now),
+    "oddall": lambda lib, conn, now: home_data.build_odd_all(lib, now),
+    "every": lambda lib, conn, now: home_data.build_every(lib, conn, now),
+    "weeks": lambda lib, conn, now: home_data.build_weeks(lib, now),
+}
+#: The builders that need a song or an album to exist at all, and fail on an empty library.
+_NEEDS_PLAYS = frozenset(k for k in BUILDERS if k not in ("year", "week", "strips", "hero"))
 
 _cache_lock = threading.Lock()
 _cache = {}
@@ -935,6 +1538,7 @@ _cache = {}
 def reset_cache():
     with _cache_lock:
         _cache.clear()
+    curiosities.reset_cache()
 
 
 def _cache_key(conn, now, zone):
@@ -950,31 +1554,34 @@ def _cache_key(conn, now, zone):
             db.shared_version(conn), status.get("finished_at") if status else None)
 
 
-def build_data(conn, now, zone):
-    lib = listening.Library(conn, zone)
-    return {
-        "today": lib.clock.day(now),
-        "hero": home_data.build_hero(lib, conn, now),
-        "year": home_data.build_minutes_year(lib, now),
-        "week": home_data.build_minutes_week(lib, now),
-        "strips": home_data.build_strips(lib, now),
-        "cloud": home_data.build_cloud(lib, now),
-        "grid": home_data.build_album_grid(lib, now),
-        "wheel": home_data.build_year_wheel(lib, now),
-        "generation": home_data.build_generation(lib, conn, now),
-        "weekly": home_data.build_weekly(lib, now),
-        "once": home_data.build_once(lib),
-        "artist_ranks": home_data.build_ranks(lib, now, "artist"),
-        "song_ranks": home_data.build_ranks(lib, now, "song"),
-        "sessions": home_data.build_sessions(lib, now),
-        "relative": home_data.build_relative(lib, now),
-        "share": home_data.build_share(lib, now),
-        "rising": home_data.build_rising(lib, conn, now),
-        "new": home_data.build_new_familiar(lib, conn, now),
-        "clock": home_data.build_clock(lib, now),
-        "top_song": home_data.build_top_song(lib),
-        "biggest": home_data.build_biggest_day(lib),
-    }
+class Data:
+    """One account's loaded plays and each card's built data, built the first time a page
+    asks for it and kept while the key holds (§13): a changed layout builds only what is
+    new. It holds no connection, since two requests may share it: each passes its own."""
+
+    def __init__(self, now, zone):
+        self.now, self.zone = now, zone
+        self.built = {}
+        self._lib = None
+
+    def lib(self, conn):
+        if self._lib is None:
+            self._lib = listening.Library(conn, self.zone)
+        return self._lib
+
+    def get(self, conn, name):
+        if name not in self.built:
+            lib = self.lib(conn)
+            self.built[name] = (None if not lib.plays and name in _NEEDS_PLAYS
+                                else BUILDERS[name](lib, conn, self.now))
+        return self.built[name]
+
+    def shows(self, conn, key):
+        """Whether a card has what it needs: the builder's answer, and only it (§5.1)."""
+        data = self.get(conn, key)
+        if data is None:
+            return False
+        return bool(data["albums"]) if key == "albums" else True
 
 
 def cached_data(conn, account_id, now, zone):
@@ -983,7 +1590,7 @@ def cached_data(conn, account_id, now, zone):
         held = _cache.get(account_id)
     if held and held[0] == key:
         return held[1]
-    data = build_data(conn, now, zone)
+    data = Data(now, zone)
     with _cache_lock:
         _cache[account_id] = (key, data)
     return data
@@ -995,6 +1602,8 @@ def _pictures(value, out):
         for k, v in value.items():
             if k in ("picture", "image", "album_cover", "palette_cover") and isinstance(v, str):
                 out.add(v)
+            elif k == "covers" and isinstance(v, list):
+                out.update(u for u in v if isinstance(u, str))
             else:
                 _pictures(v, out)
     elif isinstance(value, list):
@@ -1002,63 +1611,458 @@ def _pictures(value, out):
             _pictures(v, out)
 
 
-#: The page's order (§10): the slot a missing card leaves is the third curiosity's.
-ORDER = ("year", "week", "strips", "cloud", "grid", "wheel", "generation", "weekly", "once",
-         "artist_ranks", "song_ranks", "sessions", "relative", "share", "rising", "new", "clock",
-         "top_song")
+class Page:
+    """What a page's cards are drawn with: the built data, the palettes of every cover in
+    it, and where the scrobbler stopped."""
+
+    def __init__(self, data, conn):
+        self.data, self.conn = data, conn
+        self.palettes, self.stop = {}, None
+
+    def load_colours(self):
+        """Read on every load: a palette that lands shows on the next one, and a stop or
+        a recovery needs no new play."""
+        urls = set()
+        _pictures(self.data.built, urls)
+        self.palettes = covers.palettes(self.conn, urls)
+        hero = self.data.built.get("hero")
+        cover = hero["palette_cover"] if hero else None
+        covers.request(sorted(urls, key=lambda u: u != cover))
+        _, good = listening.poller_stop(self.conn)
+        self.stop = (listening.Clock(self.data.zone).day(listening.parse(good["started_at"]))
+                     if good else None)
+
+    def get(self, name):
+        return self.data.get(self.conn, name)
+
+    def shows(self, key):
+        return self.data.shows(self.conn, key)
+
+    def card(self, key):
+        """(template, card) for a card that can show, or None."""
+        if not self.shows(key):
+            return None
+        data, b = self.get(key), self.palettes
+        if key == "strips":
+            return "strips", {"wide": view_strips(data, 828), "narrow": view_strips(data, 388), "gap": None}
+        if key in ("artist_ranks", "song_ranks"):
+            kind = key.split("_")[0]
+            return key, {"wide": view_ranks(data, kind, 828), "narrow": view_ranks(data, kind, 388)}
+        if key == "clock":
+            return "clock", {"wide": view_clock(data, False), "narrow": view_clock(data, True)}
+        if key == "oddall":
+            return "oddall", {form: view_odd_all(data, b, form) for form in ("wide", "narrow", "tall")}
+        views = {
+            "year": lambda: view_minutes_year(data), "week": lambda: view_minutes_week(data, self.stop),
+            "cloud": lambda: view_cloud(data), "grid": lambda: view_album_grid(data, b),
+            "wheel": lambda: view_year_wheel(data), "generation": lambda: view_generation(data),
+            "weekly": lambda: view_weekly(data), "sessions": lambda: view_sessions(data),
+            "relative": lambda: view_relative(data), "share": lambda: view_share(data),
+            "rising": lambda: view_rising(data, b), "new": lambda: view_new_familiar(data),
+            "night": lambda: view_part_of_day(data, b, "night"),
+            "early": lambda: view_part_of_day(data, b, "early"),
+            "scatter": lambda: view_scatter(data),
+            "life1": lambda: view_lifelines(data, b), "life2": lambda: view_lifelines(data, b),
+            "life3": lambda: view_lifelines(data, b), "share30": lambda: view_share30(data, b),
+            "newfinds": lambda: view_new_finds(data, b), "oldest": lambda: view_oldest(data, b),
+            "slope": lambda: view_slope(data), "cool": lambda: view_cooling(data, b),
+            "albums": lambda: view_albums(data, b), "comeback": lambda: view_comebacks(data),
+            "known": lambda: view_known(data),
+        }
+        card = views[key]()
+        template = {"night": "night", "early": "night", "life1": "life", "life2": "life",
+                    "life3": "life"}.get(key, key)
+        return template, card
 
 
-def build_page(conn, account_id, now=None):
-    """The template's `home` variable and the head's colour block."""
+def curiosity_card(row):
+    return {"top": row["top"], "big": row["big"], "unit": row["unit"], "below": row["below"]}
+
+
+def visual_values(key, data):
+    """What `{name}` in a visual's file stands for (§9.1)."""
+    if key == "oddall":
+        part, row = data["best"]
+        best = data["parts"][part][row]
+        return {"morning_share": fmt_pct(data["morning"]), "best_song": clean(best["name"]),
+                "best_plays": fmt_int(best["n"]), "best_total": fmt_int(best["total"]),
+                "best_part": home_data.PARTS[part][0].lower(), "best_lift": f"{best['lift']:.1f}"}
+    return {}
+
+
+def visual_markers(key, data):
+    return odd_points(data) if key == "oddall" else []
+
+
+def visual_spot(key, data, palettes, visual):
+    """A visual's spotlight from its file: the text, filled, and its charts."""
+    markers = visual_markers(key, data)
+    values = visual_values(key, data)
+    # A point whose rule fails drops out with its marker, and the rest renumber (§8.1).
+    points = [p for p in visual.points if p.get("marker") in markers]
+    shown = [p["marker"] for p in points]
+    return {
+        "title": visuals.fill(visual.title, values), "lede": visuals.fill(visual.lede, values),
+        "facts": visuals.fill(visual.facts, values),
+        "points": [{"n": i, "head": visuals.fill(p["head"], values), "body": visuals.fill(p["body"], values)}
+                   for i, p in enumerate(points, 1)],
+        "charts": {width: view_odd_spot(data, palettes, width, shown) for width in SPOT_WIDTHS},
+    }
+
+
+def every_spot(data):
+    """Card 33's spotlight, with the design's sample text and the account's numbers."""
+    markers = every_points(data)
+    words = {
+        "dot": ("One dot, one song.",
+                "Across is the day you first played it, up is how long it kept getting plays. Bigger dots got "
+                f"more plays; the biggest is {clean(data['big']['name'])}."),
+        "today": ("The dashed line is today.",
+                  "A dot can't go past it. Dots sitting on it are songs that are still going."),
+    }
+    if data["ge"]:
+        words["generation"] = ("Each blue diagonal is a new playlist generation.",
+                               f"Dots lined up on one ended when that generation started. {data['ge']['name']} "
+                               f"({month_year(data['ge']['start'])}) ended {fmt_int(data['ge']['n'])} songs "
+                               "within 3 weeks.")
+    if data["dens"]:
+        words["burst"] = ("Tall stacks are discovery bursts.",
+                          f"Lots of songs found in one stretch, like {data['dens']:%B %Y}. See how high each "
+                          "stack reaches to tell which finds lasted.")
+    return {
+        "title": "Every song you've loved",
+        "lede": "Every song you've played 10 times or more, all on one chart. It's a map of how you find music "
+                "and how you wear it out, and it moves a little every day.",
+        "facts": f"{fmt_int(data['drawn'])} songs drawn. Songs with 25+ plays answer a hover, and near a cluster "
+                 "the most played one takes it.",
+        "points": [{"n": i, "head": words[m][0], "body": words[m][1]} for i, m in enumerate(markers, 1)],
+        "charts": {width: view_every_spot(data, width, markers) for width in SPOT_WIDTHS},
+    }
+
+
+def _vividness(colour):
+    r, g, b = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    _, light, sat = colorsys.rgb_to_hls(r, g, b)
+    return sat * (1 - abs(light - 0.45) * 2)
+
+
+def ridge_colour(key, data, palettes):
+    """The upper ridgelines' colour: the most vivid of the palettes of the covers the chart
+    leads with, or None for the home accent (§8.2)."""
+    if key != "oddall":
+        return None
+    found = [c for rows in data["parts"] if rows and rows[0]["picture"] in palettes
+             for c in palettes[rows[0]["picture"]]["light"]]
+    found = [c for c in found if _HEXISH.fullmatch(c)]
+    return max(found, key=_vividness) if found else None
+
+
+def pick_spotlights(page, account_id, week, chosen):
+    """(upper, lower) as {"key", "scheduled", "replaced"} or None (§8, §9)."""
+
+    def pool(avoid):
+        return [k for k in week.ended
+                if k in SPOTLIGHTS and k != "every" and k != avoid and chosen.state(k) != "hidden"
+                and page.shows(k)]
+
+    lower = {"key": "every", "replaced": False} if page.shows("every") else None
+    upper = None
+    if week.key and week.key != (lower and lower["key"]) and page.shows(week.key):
+        upper = {"key": week.key, "scheduled": week.scheduled, "replaced": False}
+    else:
+        key = visuals.stand_in(account_id, week.monday, pool(lower and lower["key"]))
+        if key:
+            upper = {"key": key, "scheduled": False, "replaced": bool(week.scheduled)}
+    if lower is None:
+        key = visuals.stand_in(account_id, week.monday + ":lower", pool(upper and upper["key"]))
+        if key:
+            lower = {"key": key, "replaced": False}
+    return upper, lower
+
+
+def spotlight_context(page, place, spot, week, chosen, upper_colour=False):
+    if spot is None:
+        return None
+    key = spot["key"]
+    data = page.get(key)
+    if key == "every":
+        text_block = every_spot(data)
+    else:
+        text_block = visual_spot(key, data, page.palettes, visuals.FILES[key])
+    out = dict(text_block, key=key, place=place, label="Spotlight", note=spot["replaced"], keep=None,
+               ridge=ridge_colour(key, data, page.palettes) if upper_colour else None)
+    if place == "upper" and key != "every":
+        if spot.get("scheduled"):
+            out["label"] = f"Visual of the week{MIDDOT}{visuals.label(week.monday)}"
+        out["keep"] = {"kept": "keep", "hidden": "hide"}.get(chosen.state(key), "rotate")
+    return out
+
+
+def _slot_css(key, placed, width_of, across):
+    """One card's rules at one width: its order, its span, and which drawing shows."""
+    if placed.hidden:
+        return f".slot-{key}{{display:none}}"
+    order = (ABOVE if placed.above else BELOW) + placed.order
+    span = 1 if across == 1 else 2 * (1 if placed.narrow else width_of)
+    out = f".slot-{key}{{display:block;order:{int(order)};grid-column:span {span}}}"
+    if width_of == 2:
+        if across == 1:
+            show = "v-tall" if key in ("oddall", "clock") else "v-narrow"
+        else:
+            show = "v-narrow" if placed.narrow and key == "oddall" else "v-wide"
+        out += f".slot-{key} .v-wide,.slot-{key} .v-narrow,.slot-{key} .v-tall{{display:none}}"
+        # The clock has no `v-tall`: its `v-narrow` is the tall drawing.
+        if key == "clock" and show == "v-tall":
+            show = "v-narrow"
+        out += f".slot-{key} .{show}{{display:block}}"
+    return out
+
+
+_SLOT_KEY = re.compile(r"[a-z0-9_]+|curio-[AB][0-9]")
+
+
+def layout_css(plans, widths):
+    """The `order` rules of the rotating section for every width (§3.4). Keys come from the
+    closed list in code and orders are integers; both are checked before they are written
+    into the `<style>` block."""
+    out, only_three = [], []
+    for breakpoint, across in BREAKPOINTS:
+        rules = []
+        for key, placed in plans[across].items():
+            # What only 3 across moves (band 1's wheel and curiosity) keeps home.css's place
+            # elsewhere, so its rule must not reach the narrower widths.
+            alone = across == 3 and key not in plans[1]
+            known = key in home_layout.CARDS or key in ORDER or re.fullmatch(r"curio-[AB][0-9]", key)
+            if not known or not isinstance(placed.order, int):
+                raise ValueError(f"refusing to write a style rule for {key!r}")
+            (only_three if alone else rules).append(_slot_css(key, placed, widths.get(key, 1), across))
+        block = "".join(rules)
+        out.append(block if breakpoint is None else f"@media (max-width: {breakpoint}){{{block}}}")
+    if only_three:
+        out.append(f"@media (min-width: 1340px) and (max-width: 1779.98px){{{''.join(only_three)}}}")
+    return "".join(out)
+
+
+def colour_css(colours, spots):
+    """The cover colours the cards draw with, and the ridgelines', light and dark. Every
+    value is checked to be a hex colour first."""
+    out = []
+    for colour in sorted(colours):
+        if _HEXISH.fullmatch(colour):
+            name = _art_class(colour)
+            dark = cover_colours.lift(colour.upper(), 3.0)
+            out.append(f".{name}{{fill:{colour}}}")
+            if _HEXISH.fullmatch(dark):
+                out.append(f'[data-bs-theme="dark"] .{name}{{fill:{dark}}}')
+    for spot in spots:
+        if spot and spot["ridge"]:
+            dark = cover_colours.lift(spot["ridge"].upper(), 4.0)
+            out.append(f".spot-{spot['place']}{{--ridge:{spot['ridge']}}}")
+            if _HEXISH.fullmatch(dark):
+                out.append(f'[data-bs-theme="dark"] .spot-{spot["place"]}{{--ridge:{dark}}}')
+    return "".join(out)
+
+
+def _menu(key, chosen):
+    if not home_layout.CARDS[key].rotating:
+        return None
+    speed = chosen.speed(key)
+    return {"key": key, "kept": chosen.state(key) == "kept", "more": speed < home_layout.FAST,
+            "less": speed > home_layout.SLOW}
+
+
+def _spot_keys(upper, lower):
+    return tuple(s["key"] for s in (upper, lower) if s)
+
+
+def day_for(conn, account_id, now=None, rng=None):
+    """(page, the home day to act on, (upper, lower, week)): what the page and its actions
+    share, so a card in a spotlight is left out of both."""
     now = datetime.now(timezone.utc).timestamp() if now is None else now
     zone = db.time_zone(conn)
-    data = cached_data(conn, account_id, now, zone)
-    # Read on every load: a palette that lands shows on the next one, and a stop or a
-    # recovery needs no new play.
-    urls = set()
-    _pictures(data, urls)
-    palettes = covers.palettes(conn, urls)
-    hero_cover = data["hero"]["palette_cover"] if data["hero"] else None
-    covers.request(sorted(urls, key=lambda u: u != hero_cover))
-    _, good = listening.poller_stop(conn)
-    stop = listening.Clock(zone).day(listening.parse(good["started_at"])) if good else None
+    page = Page(cached_data(conn, account_id, now, zone), conn)
+    chosen = home_layout.Chosen(conn)
+    today = home_layout.home_day(now, zone)
+    with closing(db.connect_catalog()) as cat:
+        week = visuals.week(cat, today)
+    upper, lower = pick_spotlights(page, account_id, week, chosen)
+    day = home_layout.Day(conn, now, zone, page.shows, rng, _spot_keys(upper, lower), week.ended)
+    return page, day, (upper, lower, week)
 
-    cards = {
-        "year": view_minutes_year(data["year"]),
-        "week": view_minutes_week(data["week"], stop),
-        "strips": {"wide": view_strips(data["strips"], 828), "narrow": view_strips(data["strips"], 388),
-                   "gap": None},
-        "cloud": data["cloud"] and view_cloud(data["cloud"]),
-        "grid": data["grid"] and view_album_grid(data["grid"], palettes),
-        "wheel": data["wheel"] and view_year_wheel(data["wheel"]),
-        "generation": view_generation(data["generation"]),
-        "weekly": data["weekly"] and view_weekly(data["weekly"]),
-        "once": view_once(data["once"]),
-        "artist_ranks": data["artist_ranks"] and {
-            "wide": view_ranks(data["artist_ranks"], "artist", 828),
-            "narrow": view_ranks(data["artist_ranks"], "artist", 388)},
-        "song_ranks": data["song_ranks"] and {
-            "wide": view_ranks(data["song_ranks"], "song", 828),
-            "narrow": view_ranks(data["song_ranks"], "song", 388)},
-        "sessions": data["sessions"] and view_sessions(data["sessions"]),
-        "relative": data["relative"] and view_relative(data["relative"]),
-        "share": data["share"] and view_share(data["share"]),
-        "rising": data["rising"] and view_rising(data["rising"], palettes),
-        "new": data["new"] and view_new_familiar(data["new"]),
-        "clock": data["clock"] and {"wide": view_clock(data["clock"], False),
-                                    "narrow": view_clock(data["clock"], True)},
-        "top_song": view_top_song(data["top_song"]),
-    }
-    # A card that cannot show gives its place to the third curiosity (§10).
-    slots, spare = [], view_biggest_day(data["biggest"])
+
+#: What a card needs before it can show, for the admin's page (§13).
+NEEDS = {
+    "year": "any plays", "week": "any plays", "strips": "any plays", "cloud": "plays in the past 30 days",
+    "grid": "70% of the last four weeks", "wheel": "70% of the past 365 days",
+    "generation": "generations on, and plays in the current one", "weekly": "70% of 17 weeks and of this week",
+    "artist_ranks": "70% of the past 30 days", "song_ranks": "70% of the past 30 days",
+    "sessions": "70% of the past 30 days", "relative": "70% of this week and of the weeks before it",
+    "share": "70% of this week and of the 12 before", "rising": "3 songs scoring 50+ and higher lately",
+    "new": "70% of the past 30 days and an export or a year of data", "clock": "12 months of plays",
+    "night": "70% of the past 30 days; 3 songs played unusually often from 12 to 5 am",
+    "early": "70% of the past 30 days; 3 songs played unusually often from 5 to 9 am",
+    "scatter": "70% of the past 30 days; 8 artists with 10 minutes",
+    "life1": "70% of the past 30 days; 16 songs with 3 plays",
+    "life2": "70% of the past 30 days; 17 songs with 3 plays",
+    "life3": "70% of the past 30 days; 18 songs with 3 plays",
+    "share30": "70% of the past 30 days", "newfinds": "70% of 91 days, an export or 6 months, 2 new of each",
+    "oldest": "70% of the past 90 days; 3 songs known for a year with 3 recent plays",
+    "slope": "70% of both 30 day windows", "cool": "70% of 13 weeks; 3 songs well down from their best week",
+    "albums": "12 months of plays; 2 albums with songs left, their tracklists stored",
+    "comeback": "70% of the past 30 days; 3 songs back after 180 days",
+    "known": "70% of the past 30 days and two years of plays",
+    "oddall": "70% of all your history; three parts of the day with two songs over the bar",
+    "every": "70% of all your history; 50 songs played 10 times",
+}
+
+
+def draw_all(conn, account_id, keys, now=None):
+    """For the admin's pages: each card with its title (or why it has none), and the style
+    text their colours need."""
+    page = page_for(conn, account_id, now)
+    drawn, css = draw(page, keys)
+    return [{"key": key, "template": template, "card": card, "needs": NEEDS.get(key, ""),
+             "title": home_layout.CARDS[key].title if key in home_layout.CARDS else key.replace("_", " ")}
+            for key, template, card in drawn], css
+
+
+def draw_spotlights(conn, account_id, now=None):
+    """For the admin's page: each spotlight with the account's data (None for one with
+    none), their style text and the ridgelines."""
+    page = page_for(conn, account_id, now)
+    shown = [k for k in SPOTLIGHTS if page.shows(k)]
+    page.load_colours()
+    spots = []
+    for key in SPOTLIGHTS:
+        spot = None
+        if key in shown:
+            data = page.get(key)
+            body = every_spot(data) if key == "every" else visual_spot(key, data, page.palettes, visuals.FILES[key])
+            spot = dict(body, key=key, place="lower" if key == "every" else "upper", label="Spotlight", note=False,
+                        keep=None, ridge=ridge_colour(key, data, page.palettes))
+        spots.append((key, spot, NEEDS[key]))
+    ridges = ridge_paths(page.get("weeks")["weeks"]) if page.data.lib(conn).plays else None
+    return spots, colour_css((), [s for _, s, _ in spots]), ridges
+
+
+def preview(conn, account_id, visual, now=None):
+    """A visual's spotlight with the file's text and its card, drawn with the admin's own
+    data; (spotlight or None, cards, style text, ridges)."""
+    page = page_for(conn, account_id, now)
+    key = visual.card
+    spot = None
+    if page.shows(key):
+        page.load_colours()
+        data = page.get(key)
+        spot = dict(visual_spot(key, data, page.palettes, visual), key=key, place="upper", label="Spotlight",
+                    note=False, keep="rotate", ridge=ridge_colour(key, data, page.palettes))
+    cards, css = draw_all(conn, account_id, [key], now)
+    ridges = ridge_paths(page.get("weeks")["weeks"]) if page.data.lib(conn).plays else None
+    return spot, cards, css + colour_css((), (spot,)), ridges
+
+
+def build_page(conn, account_id, now=None, rng=None):
+    """The template's `home`, the head's style text, and the albums to fetch.
+
+    Two writes, through their owners only: the day's layout (`home_layout`) and the
+    curiosities shown (`curiosities`)."""
+    now = datetime.now(timezone.utc).timestamp() if now is None else now
+    page, day, spots = day_for(conn, account_id, now, rng)
+    upper, lower, week = spots
+    data, zone, today = page.data, page.data.zone, day.today
+    flow, chosen = day.layout()
+    segments, _ = home_layout.fill_segments(flow, chosen, page.shows, day.excluded)
+
+    # Band 1: a card that cannot show gives its place to a curiosity (§3.1).
+    band, missing = [], []
     for name in ORDER:
-        if cards[name]:
-            slots.append({"slot": name, "kind": name, "card": cards[name]})
-        elif spare:
-            slots.append({"slot": name, "kind": "biggest", "card": spare})
-            spare = None
-    hero = view_hero(data["hero"], stop)
+        if name == ONCE:
+            missing.append((ONCE, False))
+        elif not page.shows(name):
+            if name in BAND_ONE:
+                missing += [(name, name in TALL_SLOTS)] * (2 if name in TALL_SLOTS else 1)
+        else:
+            band.append(name)
+    curio_items = [i.key for side in ("A", "B") for i in segments[side] if i.curio]
+    count = min(len(missing) + len(curio_items), MOST_CURIOSITIES)
+    found = curiosities.slots(conn, account_id, data.lib(conn), now, zone, count, rng) if count else []
+    queue = list(found)
+    # Everything on the page is built by now; its covers' colours come next.
+    page.get("hero")
+    page.load_colours()
+
+    slots = []
+    for name in ORDER:
+        if name in band:
+            template, card = page.card(name)
+            slots.append({"slot": name, "kind": template, "card": card, "menu": None})
+    for name, _ in missing:
+        if queue:
+            slots.append({"slot": name, "kind": "_curiosity", "card": curiosity_card(queue.pop(0)), "menu": None})
+    for side in ("A", "B"):
+        kept = []
+        for item in segments[side]:
+            if not item.curio:
+                template, card = page.card(item.key)
+                slots.append({"slot": item.key, "kind": template, "card": card,
+                              "menu": _menu(item.key, chosen), "segment": side})
+                kept.append(item)
+            elif queue:
+                slots.append({"slot": item.key, "kind": "_curiosity", "card": curiosity_card(queue.pop(0)),
+                              "menu": None, "segment": side})
+                kept.append(item)
+        segments[side] = kept
+
+    lead = [home_layout.Item("wheel"), home_layout.Item(ONCE, curio=True)]
+    lead = [i for i in lead if any(s["slot"] == i.key for s in slots)]
+    plans = {across: home_layout.plan(segments, across, lead if across == 3 else ())
+             for _, across in BREAKPOINTS}
+    for across in (4, 2, 1):
+        for item in lead:
+            plans[across].pop(item.key, None)
+    widths = {k: c.width for k, c in home_layout.CARDS.items()}
+
+    hero = view_hero(page.get("hero"), page.stop)
+    upper_ctx = spotlight_context(page, "upper", upper, week, chosen, upper_colour=True)
+    lower_ctx = spotlight_context(page, "lower", lower, week, chosen)
     light = None
-    if hero_cover and hero_cover in palettes:
-        light = palettes[hero_cover]["light"]
-    return {"hero": hero, "slots": slots}, palette_css(light)
+    built_hero = data.built.get("hero")
+    if built_hero and built_hero["palette_cover"] in page.palettes:
+        light = page.palettes[built_hero["palette_cover"]]["light"]
+    colours = set()
+    for s in slots:
+        card = s["card"]
+        if isinstance(card, dict):
+            colours.update(card.get("colours", ()))
+    css = (palette_css(light) + layout_css(plans, widths)
+           + colour_css(colours, (upper_ctx, lower_ctx)))
+    ridges = None
+    if upper_ctx or lower_ctx:
+        ridges = ridge_paths(page.get("weeks")["weeks"]) if data.lib(conn).plays else None
+    menus = [s["menu"] for s in slots if s["menu"]]
+    home = {"hero": hero, "slots": slots, "upper": upper_ctx, "lower": lower_ctx, "ridges": ridges,
+            "kept": sum(1 for m in menus if m["kept"]), "remaining": sum(1 for m in menus if not m["kept"]),
+            "hidden": len(chosen.hidden()), "ask_keep": db.get_meta(conn, "home_ask_keep") != "0",
+            "today": today}
+    albums = data.built.get("albums")
+    return home, css, (albums or {}).get("wanted", [])
+
+
+def page_for(conn, account_id, now=None):
+    """A `Page` for drawing single cards: the hidden ones and the admin's."""
+    now = datetime.now(timezone.utc).timestamp() if now is None else now
+    return Page(cached_data(conn, account_id, now, db.time_zone(conn)), conn)
+
+
+def draw(page, keys):
+    """[(key, template, card or None)] with their covers' colours loaded, and the style text
+    those colours need."""
+    for key in keys:
+        page.shows(key)
+    page.load_colours()
+    drawn = [(key, *(page.card(key) or (None, None))) for key in keys]
+    colours = set()
+    for _, _, card in drawn:
+        if isinstance(card, dict):
+            colours.update(card.get("colours", ()))
+    return drawn, colour_css(colours, ())

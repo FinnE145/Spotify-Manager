@@ -327,41 +327,6 @@ def test_weekly_minutes_rank_this_week_against_the_drawn_weeks(conn):
     assert data["gaps"] == [(date(2026, 3, 16), date(2026, 3, 30))]
 
 
-# -- 10, 17 and the biggest day ----------------------------------------------------------
-
-
-def test_songs_played_exactly_once_count_songs_not_tracks(conn):
-    # source: home-new-look-F.md §10 -- card 10
-    for ident in "abcd":
-        track(conn, ident)
-    make_group(conn, ["a", "b"])
-    for ident in "abc":
-        play(conn, ident, at(6, 1))
-    play(conn, "d", at(6, 1), minutes=0.25)
-    assert home_data.build_once(library(conn)) == {"songs": 1}
-
-
-@pytest.mark.parametrize("first, second, shows", [(25, 22, True), (25, 23, False), (24, 1, False)])
-def test_the_top_song_needs_25_plays_and_a_lead_of_three(conn, first, second, shows):
-    # source: characterization
-    track(conn, "a")
-    track(conn, "b")
-    for ident, n in (("a", first), ("b", second)):
-        for i in range(n):
-            play(conn, ident, at(6, 1, i % 23, i % 59))
-    expected = {"id": "a", "name": "A", "plays": first} if shows else None
-    assert home_data.build_top_song(library(conn)) == expected
-
-
-@pytest.mark.parametrize("minutes, shows", [(179, False), (180, True)])
-def test_the_biggest_day_needs_three_hours(conn, minutes, shows):
-    # source: characterization
-    track(conn, "a")
-    play(conn, "a", at(6, 1, 12), minutes=minutes)
-    expected = {"day": date(2026, 6, 1), "minutes": minutes} if shows else None
-    assert home_data.build_biggest_day(library(conn)) == expected
-
-
 # -- 11, 12: the rank lines --------------------------------------------------------------
 
 

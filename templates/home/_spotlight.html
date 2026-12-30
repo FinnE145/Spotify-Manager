@@ -1,0 +1,47 @@
+{#- One spotlight (home-rest-G1.md §8): text beside its chart, over the ridgelines. -#}
+{% from "_icons.html" import icon %}
+{% from "home/_svg.html" import svg %}
+<section class="spot spot-{{ spot.place }}" data-card="{{ spot.key }}">
+  {% if home.ridges %}<svg class="ridge-layer" aria-hidden="true" focusable="false" preserveAspectRatio="none"><use href="#ridges" width="100%" height="100%"/></svg>{% endif %}
+  <div class="spot-body">
+    <div class="spot-text">
+      <div class="spot-label">{{ icon("sparkle", 14) }}<span>{{ spot.label }}</span>
+        {% if spot.note %}<span class="spot-note" tabindex="0" data-tip="The current visual of the week needs data you don't have yet; replaced with a random spotlight" aria-label="About this spotlight">{{ icon("info", 14) }}</span>{% endif %}
+      </div>
+      <h2 class="spot-title">{{ spot.title }}</h2>
+      <p class="spot-lede">{{ spot.lede }}</p>
+      <div class="spot-points">
+        {% for p in spot.points %}
+        <div class="spot-point"><span class="num-dot">{{ p.n }}</span><div><b>{{ p.head }}</b> {{ p.body }}</div></div>
+        {% endfor %}
+      </div>
+      {% if spot.facts %}<p class="spot-facts">{{ spot.facts }}</p>{% endif %}
+      <div class="spot-buttons">
+        <div class="spot-button-wrap">
+          <button type="button" class="spot-button" data-request-open aria-expanded="false">Request a visual</button>
+          <form class="popover-box request-box" hidden>
+            <label class="visually-hidden" for="request-{{ spot.place }}">What would you like to see?</label>
+            <textarea id="request-{{ spot.place }}" name="text" rows="4" maxlength="1000" required></textarea>
+            <p class="request-status" role="status" hidden></p>
+            <button type="submit" class="solid">Send</button>
+          </form>
+        </div>
+        {% if spot.keep %}
+        <div class="spot-button-wrap">
+          <button type="button" class="spot-button" data-menu-open aria-haspopup="true" aria-expanded="false">{{ icon("pin", 16) }}<span>Keep this visual</span></button>
+          <div class="card-menu spot-menu" role="menu" hidden>
+            {% for action, name, mark in (("keep", "Always show", "pin"), ("rotate", "Keep in rotation", "repeat"), ("hide", "Don't show again", "eye-off")) %}
+            <button type="button" role="menuitemradio" data-spot-action="{{ action }}" aria-checked="{{ "true" if spot.keep == action else "false" }}">{{ icon(mark, 16) }}<span>{{ name }}</span>{% if spot.keep == action %}<span class="tick">{{ icon("check", 14) }}</span>{% endif %}</button>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="spot-panel">
+      {% for width, chart in spot.charts.items() %}
+      <div class="w{{ width }}">{{ svg(chart, spot.place ~ "-" ~ width) }}</div>
+      {% endfor %}
+    </div>
+  </div>
+</section>

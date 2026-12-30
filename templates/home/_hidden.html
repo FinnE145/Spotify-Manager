@@ -1,0 +1,12 @@
+{#- The hidden cards, fetched when asked for (home-rest-G1.md §7.1). -#}
+{% from "_icons.html" import icon %}
+{% for key, template, card, title in cards %}
+<div class="slot slot-{{ key }}{% if not card %} empty{% endif %}" data-card="{{ key }}">
+  {% if card %}
+    {% with card = card, slot = "hidden-" ~ key %}{% include "home/" ~ template ~ ".html" %}{% endwith %}
+  {% else %}
+    <section class="hcard titled"><header><h2>{{ title }}</h2></header><p class="no-data">Not enough data yet</p></section>
+  {% endif %}
+  <button type="button" class="pin-badge bring-back" data-action="back">{{ icon("repeat", 15) }}<span>Bring back</span></button>
+</div>
+{% endfor %}

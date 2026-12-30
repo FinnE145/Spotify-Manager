@@ -195,6 +195,7 @@
   const grid = main.querySelector(".home-grid");
   const phone = window.matchMedia("(max-width: 919.98px)");
   const scale = () => {
+    if (!grid) return; // the admin's pages have cards and no grid
     const most = parseFloat(getComputedStyle(main).getPropertyValue("--home-width"));
     const width = Math.min(most, document.documentElement.clientWidth - 24);
     grid.style.zoom = phone.matches ? String(width / 424) : "";

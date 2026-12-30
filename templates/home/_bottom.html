@@ -1,0 +1,9 @@
+{#- The bottom of home (home-rest-G1.md §7). -#}
+<section class="home-bottom">
+  <div class="bottom-bar">
+    <button type="button" class="pill-button" id="hidden-open" aria-expanded="false"{% if not home.hidden %} disabled{% endif %}>Hidden cards ({{ "{:,}".format(home.hidden) }})</button>
+    <button type="button" class="pill-button" id="reset-layout">Reset layout</button>
+    <span class="bottom-count">{{ "{:,}".format(home.kept) }} kept, {{ "{:,}".format(home.remaining) }} rotating cards remaining</span>
+  </div>
+  <div id="hidden-cards" class="hidden-grid" hidden></div>
+</section>

@@ -1,0 +1,28 @@
+{% extends "admin_base.html" %}
+{% from "_every_size.html" import card %}
+
+{% block title %}Symr | Admin | Preview{% endblock %}
+{% block body_class %}home home-admin{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
+{% if css %}<style>{{ css|safe }}</style>{% endif %}
+{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide home-main">
+  <h1>Preview</h1>
+  {% if home.ridges %}{% include "home/_ridges.html" %}{% endif %}
+  {% if spot %}
+  {% for width in (1158, 808, 392) %}
+  <h2 class="h6 mt-3">Spotlight at {{ "{:,}".format(width) }}</h2>
+  <div class="preview-spot only-{{ width }}">{% include "home/_spotlight.html" %}</div>
+  {% endfor %}
+  {% else %}
+  <p class="text-body-secondary">No data for this card.</p>
+  {% endif %}
+  {% for d in cards %}{{ card(d) }}{% endfor %}
+</main>
+<div id="tip" class="home-tip" role="status" hidden></div>
+<script src="{{ url_for('static', filename='js/home.js') }}" defer></script>
+{% endblock %}

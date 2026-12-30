@@ -23,9 +23,16 @@ HOSTILE = "<img src=x onerror=alert(1)>"
 
 @pytest.fixture
 def builds(monkeypatch):
+    """Counts the built-data caches made: one for each key the page has asked for."""
     calls = []
-    real = home_view.build_data
-    monkeypatch.setattr(home_view, "build_data", lambda *a: calls.append(1) or real(*a))
+    real = home_view.Data
+
+    class Counting(real):
+        def __init__(self, *a):
+            calls.append(1)
+            super().__init__(*a)
+
+    monkeypatch.setattr(home_view, "Data", Counting)
     return calls
 
 
@@ -52,7 +59,7 @@ def test_the_cache_turns_with_the_local_hour(conn, builds):
     midnight = listening.parse(at(6, 14, 18, 30))
     pages = [home_view.cached_data(conn, A, t, "Asia/Kolkata") for t in (midnight - 600, midnight + 600)]
     assert len(builds) == 2
-    assert [p["today"].day for p in pages] == [14, 15]
+    assert [p.lib(conn).clock.day(p.now).day for p in pages] == [14, 15]
 
 
 def test_the_cache_tells_apart_the_hour_the_clocks_repeat(conn, builds, monkeypatch):
@@ -94,16 +101,17 @@ def test_the_cache_misses_when_its_key_moves(conn, builds, change, monkeypatch):
 # -- the page -------------------------------------------------------------------------------
 
 
-def test_a_card_that_cannot_show_gives_its_slot_to_the_biggest_day_once(conn):
-    # source: home-new-look-F.md §10 -- "A card that cannot show gives its place to the third
-    # curiosity (the biggest day ever); after that a last row may be short"
-    play(conn, track(conn, "a"), at(6, 10, 12), minutes=200)
-    page, _ = home_view.build_page(conn, A, NOW)
-    kinds = [s["kind"] for s in page["slots"]]
-    assert kinds.count("biggest") == 1
-    order = [s["slot"] for s in page["slots"]]
-    assert order == [name for name in home_view.ORDER if name in order]
-    assert "generation" not in kinds
+def test_a_band_one_card_that_cannot_show_gives_its_place_to_a_curiosity(conn):
+    # source: home-rest-G1.md §3.1 -- "a fixed card that cannot show gives its place to a rotating card,
+    # or in band 1 to a curiosity"
+    for i in range(12):
+        play(conn, track(conn, f"t{i}"), at(6, 10, 12, i))
+    page, _, _ = home_view.build_page(conn, A, NOW)
+    band = [s for s in page["slots"] if s["slot"] in home_view.BAND_ONE]
+    kinds = {s["slot"]: s["kind"] for s in band}
+    # No generation, and 70% of nothing but one day: those places are curiosities.
+    assert kinds["generation"] == "_curiosity"
+    assert kinds["strips"] == "strips"
 
 
 def test_the_page_asks_for_the_hero_cover_first(conn, cover_requests):

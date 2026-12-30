@@ -179,6 +179,28 @@ CREATE TABLE IF NOT EXISTS cover_palette (
     edge_dark   INTEGER NOT NULL DEFAULT 0
 );
 
+-- The weekly visual (home-rest-G1.md §9, §12), shared by every account: the order the
+-- visuals go up in, which week each one had, and the requests people send.
+CREATE TABLE IF NOT EXISTS visual_queue (
+    card_key TEXT PRIMARY KEY,
+    position INTEGER NOT NULL,
+    held     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS visual_week (
+    week_start TEXT PRIMARY KEY,
+    card_key   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS visual_request (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    at         TEXT NOT NULL,
+    card_key   TEXT,
+    text       TEXT NOT NULL,
+    done_at    TEXT
+);
+
 -- Key/value for the catalog as a whole (accounts-AB2.md §3.2). Named so it can
 -- never collide with an account's own `meta`, which SQLite would resolve first.
 CREATE TABLE IF NOT EXISTS catalog_meta (
@@ -659,6 +681,46 @@ CREATE TABLE IF NOT EXISTS spotify_app (
     spotify_user_id   TEXT,
     spotify_user_name TEXT
 );
+
+-- Home's rotating cards (home-rest-G1.md §12). `home_card` is what the person chose
+-- (kept, hidden, faster or slower, a place from dragging), `home_day` the current day's
+-- layout (only that row is read), `home_shown` when each card was last on the page.
+CREATE TABLE IF NOT EXISTS home_card (
+    card_key    TEXT PRIMARY KEY,
+    state       TEXT,
+    speed_shift INTEGER NOT NULL DEFAULT 0,
+    segment     TEXT,
+    place       INTEGER,
+    set_at      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS home_day (
+    day         TEXT PRIMARY KEY,
+    layout_json TEXT NOT NULL,
+    made_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS home_shown (
+    card_key TEXT PRIMARY KEY,
+    since    TEXT,
+    last_day TEXT
+);
+
+-- Every curiosity ever shown, with its words as they were (home-rest-G1.md §10.2).
+CREATE TABLE IF NOT EXISTS curiosity_shown (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    slot        INTEGER NOT NULL,
+    fact_key    TEXT NOT NULL,
+    category    TEXT NOT NULL,
+    top         TEXT NOT NULL,
+    big         TEXT NOT NULL,
+    unit        TEXT NOT NULL,
+    below       TEXT NOT NULL,
+    entity_kind TEXT,
+    entity_id   TEXT,
+    shown_from  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS curiosity_shown_from ON curiosity_shown (shown_from);
 """
 
 # The setting behind `counted_membership` (AE1 §4.1): "1" means other people's
@@ -853,8 +915,8 @@ ENFORCE_VISIBILITY = True
 
 # Bumped when a schema below changes; a file whose `PRAGMA user_version` is behind
 # it is created or migrated on its next connection, a file at it costs one pragma.
-ACCOUNT_SCHEMA_VERSION = 3
-CATALOG_SCHEMA_VERSION = 6
+ACCOUNT_SCHEMA_VERSION = 4
+CATALOG_SCHEMA_VERSION = 7
 
 
 class _Visible:
@@ -1077,7 +1139,8 @@ def _migrate_catalog(conn):
     it was, so it is added here, and only when missing, with every existing row
     certain. Version 4 (AF2 §7) adds `contribution_off`, a new table, which the
     schema script above has already created. Version 5 (AD1 §14) adds `problem_log`, likewise,
-    and version 6 (F §6.3) `cover_palette`."""
+    and version 6 (F §6.3) `cover_palette`,
+    and version 7 (G1 §12) the three `visual_*` tables."""
     have = {row[1] for row in conn.execute("PRAGMA table_info(shared_group_decision)")}
     if "certain" not in have:
         conn.execute("ALTER TABLE shared_group_decision ADD COLUMN certain INTEGER NOT NULL DEFAULT 1")

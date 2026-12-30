@@ -6,8 +6,9 @@
 {% block head %}
 <link rel="preload" href="{{ url_for('static', filename='fonts/roboto-serif-600-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
-{#- The one style block home has: the colours of the hero's cover, each value checked
-    against #RRGGBB by home_view.palette_css before it is written (§6.4). #}
+{#- The one style block home has: the colours of the hero's cover, the cards' cover colours
+    and the orders of the rotating section, each value checked before it is written
+    (home_view.palette_css, layout_css and colour_css). #}
 {% if palette %}<style>{{ palette|safe }}</style>{% endif %}
 {% endblock %}
 
@@ -15,16 +16,23 @@
 {% if home.hero and home.hero.blur %}
 <div class="home-blur" aria-hidden="true"><img src="{{ home.hero.blur }}" alt=""><div class="scrim"></div></div>
 {% endif %}
-<main class="home-main">
+<main class="home-main" data-ask-keep="{{ "1" if home.ask_keep else "0" }}">
   {% if home.hero %}{% with hero = home.hero %}{% include "home/_hero.html" %}{% endwith %}{% endif %}
+  {% if home.ridges %}{% include "home/_ridges.html" %}{% endif %}
+  {% from "home/_menu.html" import menu %}
   <div class="home-grid">
     {% for s in home.slots %}
-    <div class="slot slot-{{ s.slot }}">
+    <div class="slot slot-{{ s.slot }}{% if s.menu %} rotating{% endif %}"{% if s.segment %} data-segment="{{ s.segment }}"{% endif %}{% if s.kind != "_curiosity" %} data-card="{{ s.slot }}"{% endif %}{% if s.menu and not s.menu.kept %} data-rotating{% endif %}>
       {% with card = s.card, slot = s.slot %}{% include "home/" ~ s.kind ~ ".html" %}{% endwith %}
+      {% if s.menu %}{{ menu(s.menu) }}{% endif %}
     </div>
     {% endfor %}
+    {% if home.upper %}{% with spot = home.upper %}{% include "home/_spotlight.html" %}{% endwith %}{% endif %}
+    {% if home.lower %}{% with spot = home.lower %}{% include "home/_spotlight.html" %}{% endwith %}{% endif %}
+    {% include "home/_bottom.html" %}
   </div>
 </main>
 <div id="tip" class="home-tip" role="status" hidden></div>
 <script src="{{ url_for('static', filename='js/home.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/home_cards.js') }}" defer></script>
 {% endblock %}

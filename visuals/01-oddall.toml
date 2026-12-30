@@ -1,0 +1,22 @@
+# Songs out of their usual hours. Edit the text; {names} are filled in per person.
+# Names:   {morning_share} {best_song} {best_plays} {best_total} {best_part} {best_lift}
+# Markers: share (the tick is your normal), best (leans hardest), night (look for a mood)
+card  = "oddall"
+title = "Songs out of their usual hours"
+lede  = "Every song you play far more at one time of day than your listening does overall. Your evening and night picks usually say a lot about your taste."
+facts = "Needs 8+ plays in that part of the day and 20+ overall. Hover any song for its hour-by-hour split."
+
+[[points]]
+marker = "share"
+head   = "The tick is your normal."
+body   = "{morning_share} of all your plays land in the morning, so a morning song needs well over that to make the list. The bar is how much of that song's plays land there."
+
+[[points]]
+marker = "best"
+head   = "{best_song} leans hardest."
+body   = "{best_plays} of its {best_total} plays were in the {best_part}, {best_lift}× your normal."
+
+[[points]]
+marker = "night"
+head   = "Look for a mood in each column."
+body   = "Chill songs tend to gather in the evening, deeper ones at night and hype songs in the morning. See whether yours do."

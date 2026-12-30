@@ -28,6 +28,20 @@ coverage rules.
 - Hidden cards come back from the bottom of home, not from Settings.
 - The weekly visual's text is a file in the repo; the site holds the order and the switches.
 - A week with no visual shows an ordinary spotlight.
+
+**Where the implementation departed (G1a, 2026-12-30)**
+- A card's place counts the cards in its segment, not the curiosities between them: B's clock is place 3 and is drawn fifth.
+- A segment too short for whole rows is padded with up to three curiosities, spread over its default places.
+- Asking whether a card can show builds it, so a free place also builds the candidates tried for it.
+- Every curiosity generator runs, once a day for each account, not only the chosen category's.
+- The clock's narrow drawing is used only at 1 across; at 3 and 2 across the wide one is scaled.
+- Below 1,780 px a spotlight's text is above its chart.
+- The scatter's y labels are the largest 1, 2 or 5 times a power of ten that goes into the maximum at least 9 times.
+- `GET /api/home/hidden` returns JSON, the cards' HTML and their colour rules.
+- The spotlight-only card has no menu, and an action on it is a 409.
+- The admin's card page gives each card without data its requirement, not the account's own reason.
+- The hourly limit on request mail counts stored requests.
+- Shared formatting moved to a new `home_format.py`.
 - The label over a spotlight's title is in sentence case, not capitals.
 - Each curiosity category is a **generator of many facts** with a bar for being notable, not one fact (§10).
 - Ridgelines are a little lighter than drawn in light mode.

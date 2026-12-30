@@ -1,0 +1,11 @@
+{% from "home/_svg.html" import svg %}
+{% from "home/_card.html" import gap %}
+<section class="hcard titled rot">
+  <header>
+    <h2>{{ card.title }}</h2>
+    {% if card.subtitle %}<p>{{ card.subtitle }}{% if card.hint %} · <span class="hint-hover">{{ card.hint[0] }}</span><span class="hint-tap">{{ card.hint[1] }}</span>{% endif %}{{ gap(card.gap) }}</p>{% endif %}
+    {% if card.legend %}{{ svg(card.legend, slot ~ "-legend") }}{% endif %}
+  </header>
+  {{ svg(card.svg, slot) }}
+  {% if card.usual %}<div class="usual-legend">{{ card.usual }}</div>{% endif %}
+</section>

@@ -319,7 +319,7 @@ full rows at 4 across. At 3 across, 7 and 10 move below the rank pair and 17 is 
 across they stay on top. One across, every card shows in order, the column scaled evenly to the width up to 480 px.
 
 **A card that cannot show** gives its place to the third curiosity (the biggest day ever); after that a last row may
-be short. G replaces this with rotation. The wide and narrow variants of 4, 11, 12 and 24 are both rendered and CSS
+be short. G replaces this with rotation (`home-rest-G1.md` §3: every row is full). The wide and narrow variants of 4, 11, 12 and 24 are both rendered and CSS
 shows one.
 
 The clock's year labels are clipped in the handoff's light reference (its border costs the chart 2 px): give the

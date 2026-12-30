@@ -207,6 +207,21 @@
 
   <div class="card mb-3">
     <div class="card-body">
+      <h2 class="h5">Home</h2>
+      <form method="post" action="{{ url_for('settings_home') }}">
+        <input type="hidden" name="ask_keep" value="0">
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" role="switch" id="ask-keep" name="ask_keep" value="1"
+                 {% if ask_keep %}checked{% endif %}>
+          <label class="form-check-label" for="ask-keep">Ask to keep a card after moving it</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body">
       <h2 class="h5">Scrobbler</h2>
       <form method="post" action="{{ url_for('settings_scrobbler') }}">
         <div class="form-check form-switch mb-3">

@@ -1,0 +1,9 @@
+{#- The ridgelines, drawn once and used by both spotlights (home-rest-G1.md §8.2): each
+    week filled with the page colour so it hides the lines behind it. Decoration. -#}
+<svg class="ridge-defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="ridges" viewBox="0 0 1800 1184" preserveAspectRatio="none">
+    {% for fill, line in home.ridges %}
+    <path class="ridge-fill" d="{{ fill }}"/><path class="ridge-line" d="{{ line }}"/>
+    {% endfor %}
+  </symbol>
+</svg>

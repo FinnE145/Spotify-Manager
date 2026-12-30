@@ -1,0 +1,10 @@
+{% from "home/_svg.html" import svg %}
+{% from "home/_card.html" import gap %}
+<section class="hcard titled rot oddall">
+  {% for form in ("wide", "narrow", "tall") %}
+  <div class="v-{{ form }}">
+    <header><h2>{{ card[form].title }}</h2><p>{{ card[form].subtitle }}{{ gap(card[form].gap) }}</p></header>
+    {{ svg(card[form].svg, slot ~ "-" ~ form) }}
+  </div>
+  {% endfor %}
+</section>

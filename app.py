@@ -1,7 +1,10 @@
 import functools
 import json
+import logging
 import secrets
+import threading
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
 
 from flask import Flask, abort, flash, g, jsonify, make_response, redirect, render_template, request, session, url_for
@@ -21,6 +24,7 @@ import canonical_detect
 import db
 import entities
 import generations
+import home_layout
 import home_view
 import history_import
 import jobs
@@ -36,6 +40,7 @@ import snapshot
 import spotify_client
 import static_files
 import suggestions
+import visuals
 from auth import accounts as auth_accounts, api_keys, flask_layer, gate, store as auth_store
 from config import (
     APP_DEBUG,
@@ -75,6 +80,37 @@ def _scrobble_payload(conn):
     data = scrobble.index_data(conn)
     data["plays_html"] = render_template("_scrobble_plays_rows.html", **data)
     return data
+
+
+#: Tracklists home may fetch for an account a day, for *Albums to finish* (home-rest-G1.md §14).
+_HOME_FETCHES_A_DAY = 3
+_home_fetch_lock = threading.Lock()
+
+
+def _fetch_home_tracklists(account_id, album_ids, now=None):
+    """The one Spotify request home can cause, after the page is sent: the tracklists of
+    albums the card would show. At most three a day an account, and an album that was
+    ever tried is not tried again (P1-016). It never delays or breaks a load."""
+    try:
+        with _home_fetch_lock, api_log.as_account(account_id), closing(db.connect(account_id)) as conn:
+            day = home_layout.home_day(datetime.now(timezone.utc).timestamp() if now is None else now,
+                                       db.time_zone(conn))
+            stored_day, _, count = (db.get_meta(conn, "home_tracklist_fetches") or "").partition(":")
+            used = int(count) if stored_day == day else 0
+            for album_id in album_ids:
+                if used >= _HOME_FETCHES_A_DAY:
+                    break
+                row = conn.execute("SELECT tracklist_pulled_at FROM album WHERE album_id = ?",
+                                   (album_id,)).fetchone()
+                if row is None or row["tracklist_pulled_at"]:
+                    continue
+                used += 1
+                db.set_meta(conn, "home_tracklist_fetches", f"{day}:{used}")
+                conn.commit()
+                if entities.fetch_album_tracklist(conn, album_id).outcome == "no_client":
+                    break
+    except Exception as e:  # a failure here must never matter to the page
+        logging.getLogger(__name__).warning("home tracklist fetch failed: %s", type(e).__name__)
 
 
 def create_app():
@@ -307,6 +343,9 @@ def create_app():
         ("admin_exceptions", "Catalog exceptions"),
         ("admin_errors", "Errors"),
         ("admin_log", "Log"),
+        ("admin_visuals", "Visuals"),
+        ("admin_requests", "Requests"),
+        ("admin_home_cards", "Home cards"),
     ]
 
     # The pages in the navbar, and the cards on the home page, from this one
@@ -447,8 +486,109 @@ def create_app():
     @app.route("/")
     def index():
         conn = db.get_db()
-        home, palette = home_view.build_page(conn, g.account_id)
-        return render_template("home.html", active="home", home=home, palette=palette)
+        home, palette, wanted = home_view.build_page(conn, g.account_id)
+        response = make_response(render_template("home.html", active="home", home=home, palette=palette))
+        if wanted:
+            account_id = g.account_id
+            response.call_on_close(lambda: threading.Thread(
+                target=_fetch_home_tracklists, args=(account_id, wanted), daemon=True).start())
+        return response
+
+    # -- Home's cards (home-rest-G1.md §13) ------------------------------------
+
+    def _home_body():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400, description="Expected a JSON object.")
+        return body
+
+    def _home_day():
+        """The account's home day, with this week's spotlights left out of the grids."""
+        _, day, _ = home_view.day_for(db.get_db(), g.account_id)
+        return day
+
+    def _refused(e):
+        return jsonify(error=e.reason), e.status
+
+    @app.route("/api/home/card/<key>", methods=["POST"], endpoint="api_home_card")
+    def api_home_card(key):
+        action = _home_body().get("action")
+        try:
+            home_layout.act(_home_day(), key, action)
+        except home_layout.Refused as e:
+            db.get_db().rollback()
+            return _refused(e)
+        return jsonify(ok=True)
+
+    @app.route("/api/home/move", methods=["POST"], endpoint="api_home_move")
+    def api_home_move():
+        body = _home_body()
+        card, before, segment = body.get("card"), body.get("before"), body.get("segment")
+        if not all(v is None or isinstance(v, str) for v in (card, before, segment)):
+            abort(400, description="card, before and segment are strings.")
+        try:
+            ask = home_layout.move(_home_day(), card, before, segment)
+        except home_layout.Refused as e:
+            db.get_db().rollback()
+            return _refused(e)
+        return jsonify(ok=True, ask=ask and db.get_meta(db.get_db(), "home_ask_keep") != "0")
+
+    @app.route("/api/home/reset", methods=["POST"], endpoint="api_home_reset")
+    def api_home_reset():
+        home_layout.reset(_home_day())
+        return jsonify(ok=True)
+
+    @app.route("/api/home/hidden", endpoint="api_home_hidden")
+    def api_home_hidden():
+        conn = db.get_db()
+        keys = home_layout.Chosen(conn).hidden()
+        drawn, css = home_view.draw_all(conn, g.account_id, keys)
+        cards = [(d["key"], d["template"], d["card"], d["title"]) for d in drawn]
+        return jsonify(html=render_template("home/_hidden.html", cards=cards), css=css)
+
+    @app.route("/api/home/request", methods=["POST"], endpoint="api_home_request")
+    def api_home_request():
+        """*Request a visual* (§11). The account is the sign-in's, whatever the body says."""
+        body = _home_body()
+        text, card = body.get("text"), body.get("card")
+        if not isinstance(text, str):
+            abort(400, description="text is a string.")
+        card = card if isinstance(card, str) and card in home_layout.CARDS else None
+        with closing(db.connect_catalog()) as cat:
+            status, mail = visuals.add_request(cat, g.account_id, text, card,
+                                               datetime.now(timezone.utc).timestamp())
+        if status == "empty":
+            return jsonify(error="empty", detail="Write something first."), 400
+        if status == "limit":
+            return jsonify(error="limit", detail="That's 3 requests today. Try again tomorrow."), 429
+        if mail:
+            _mail_request(text.strip()[:visuals.REQUEST_LENGTH], card)
+        return jsonify(ok=True)
+
+    def _mail_request(text, card):
+        """To the first admin, off the request so the answer never waits on the mail."""
+        layer = flask_layer.auth()
+        with layer.conn() as auth_conn:
+            admin_id = auth_store.admin_account_id(auth_conn)
+            owner = admin_id and auth_store.get_account(auth_conn, admin_id)
+            sender = auth_store.get_account(auth_conn, g.account_id)
+        if not owner:
+            return
+        title = home_layout.CARDS[card].title if card else "home"
+        body = f"{sender['email'] if sender else 'Someone'} asked for a visual, on {title}:\n\n{text}\n"
+
+        def send():
+            if not layer.mailer.send(owner["email"], "Symr visual request", body):
+                logging.getLogger(__name__).warning("visual request mail failed")
+
+        threading.Thread(target=send, daemon=True).start()
+
+    @app.route("/settings/home", methods=["POST"], endpoint="settings_home")
+    def settings_home():
+        conn = db.get_db()
+        db.set_meta(conn, "home_ask_keep", "1" if _switch_arg("ask_keep") else "0")
+        conn.commit()
+        return _settings_redirect("home_saved")
 
     @app.route("/api/notifications", endpoint="api_notifications")
     def api_notifications():
@@ -1423,6 +1563,7 @@ def create_app():
 
     _SETTINGS_MESSAGES = {
         "app_saved": "Spotify app saved.",
+        "home_saved": "Home settings saved.",
         "app_removed": "Spotify app removed.",
         "disconnected": "Disconnected from Spotify.",
         "playlist_saved": "Round-trip playlist saved.",
@@ -1502,6 +1643,7 @@ def create_app():
             refresh_choices=autorefresh.CHOICES,
             refresh_interval=autorefresh.get_interval(conn),
             advanced=db.advanced_enabled(conn),
+            ask_keep=db.get_meta(conn, "home_ask_keep") != "0",
             roundtrip_auto=roundtrip.auto_enabled(conn),
             remind_choices=suggestions.REMIND_CHOICES,
             remind_months=suggestions.remind_months(conn),
@@ -1898,6 +2040,102 @@ def create_app():
         with _admin_conns() as (auth_conn, _cat):
             data = admin.log_page(auth_conn, _page_arg())
         return render_template("admin_log.html", active="admin_log", **data)
+
+    # -- The visual of the week, its requests and every card (home-rest-G1.md §9.2, §11, §13)
+
+    @app.route("/admin/visuals", endpoint="admin_visuals")
+    @_admin_only
+    def admin_visuals_page():
+        with closing(db.connect_catalog()) as cat:
+            rows, on = visuals.queue(cat), visuals.weekly_on(cat)
+        return render_template("admin_visuals.html", active="admin_visuals", rows=rows, weekly=on)
+
+    def _admin_log_action(action, detail):
+        with flask_layer.auth().conn() as auth_conn:
+            admin.log(auth_conn, _actor(), action, None, detail)
+
+    @app.route("/admin/visuals/move", methods=["POST"], endpoint="admin_visuals_move")
+    @_admin_only
+    def admin_visuals_move():
+        key, direction = request.form.get("key", ""), request.form.get("direction", "")
+        if direction not in ("up", "down"):
+            abort(400, description="direction is up or down.")
+        with closing(db.connect_catalog()) as cat:
+            moved = visuals.move(cat, key, direction == "up")
+        if moved:
+            _admin_log_action("visual_move", f"{key} {direction}")
+        return redirect(url_for("admin_visuals"))
+
+    @app.route("/admin/visuals/finished", methods=["POST"], endpoint="admin_visuals_finished")
+    @_admin_only
+    def admin_visuals_finished():
+        key, on = request.form.get("key", ""), _switch_arg("finished")
+        with closing(db.connect_catalog()) as cat:
+            done = visuals.set_finished(cat, key, on)
+        if not done:
+            abort(409, description="That visual isn't drafted.")
+        _admin_log_action("visual_finished", f"{key} {'on' if on else 'off'}")
+        return redirect(url_for("admin_visuals"))
+
+    @app.route("/admin/visuals/weekly", methods=["POST"], endpoint="admin_visuals_weekly")
+    @_admin_only
+    def admin_visuals_weekly():
+        on = _switch_arg("weekly")
+        zone = db.time_zone(db.get_db())
+        with closing(db.connect_catalog()) as cat:
+            if visuals.weekly_on(cat) == on:
+                return redirect(url_for("admin_visuals"))
+            visuals.set_weekly(cat, on, home_layout.home_day(datetime.now(timezone.utc).timestamp(), zone))
+        _admin_log_action("visual_weekly", "on" if on else "off")
+        return redirect(url_for("admin_visuals"))
+
+    @app.route("/admin/visuals/<key>/preview", endpoint="admin_visuals_preview")
+    @_admin_only
+    def admin_visuals_preview(key):
+        visual = visuals.FILES.get(key)
+        if visual is None or not visual.drafted:
+            abort(404)
+        spot, cards, css, ridges = home_view.preview(db.get_db(), g.account_id, visual)
+        return render_template("admin_preview.html", active="admin_visuals", spot=spot, cards=cards,
+                               css=css, home={"ridges": ridges})
+
+    @app.route("/admin/requests", endpoint="admin_requests")
+    @_admin_only
+    def admin_requests_page():
+        with closing(db.connect_catalog()) as cat:
+            rows = visuals.requests(cat)
+        with flask_layer.auth().conn() as auth_conn:
+            for row in rows:
+                account = auth_store.get_account(auth_conn, row["account_id"])
+                row["who"] = account["email"] if account else f"account {row['account_id']}"
+        for row in rows:
+            row["visual"] = home_layout.CARDS[row["card_key"]].title if row["card_key"] in home_layout.CARDS else None
+        return render_template("admin_requests.html", active="admin_requests", rows=rows)
+
+    @app.route("/admin/requests/done", methods=["POST"], endpoint="admin_requests_done")
+    @_admin_only
+    def admin_requests_done():
+        request_id, done = request.form.get("id", type=int), _switch_arg("done")
+        with closing(db.connect_catalog()) as cat:
+            if request_id is None or not visuals.set_done(cat, request_id, done,
+                                                          datetime.now(timezone.utc).timestamp()):
+                abort(404)
+        _admin_log_action("request_done", f"{request_id} {'done' if done else 'open'}")
+        return redirect(url_for("admin_requests"))
+
+    @app.route("/admin/home-cards", endpoint="admin_home_cards")
+    @_admin_only
+    def admin_home_cards():
+        conn = db.get_db()
+        sessions = [("F", list(home_layout.FIXED)), ("G1a", list(home_layout.ROTATING))]
+        groups, styles = [], []
+        for name, keys in sessions:
+            cards, css = home_view.draw_all(conn, g.account_id, keys)
+            groups.append((name, cards))
+            styles.append(css)
+        spots, spot_css, ridges = home_view.draw_spotlights(conn, g.account_id)
+        return render_template("admin_home_cards.html", active="admin_home_cards", groups=groups, spots=spots,
+                               css="".join(styles) + spot_css, home={"ridges": ridges})
 
     @app.route("/admin/errors", endpoint="admin_errors")
     @_admin_only

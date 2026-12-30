@@ -1,0 +1,50 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+
+{% block title %}Symr | Admin | Visuals{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Visuals</h1>
+  <form method="post" action="{{ url_for('admin_visuals_weekly') }}" class="d-flex gap-2 align-items-center mb-3">
+    <span>Weekly visuals: <strong>{{ "On" if weekly else "Off" }}</strong></span>
+    <input type="hidden" name="weekly" value="{{ "0" if weekly else "1" }}">
+    <button type="submit" class="btn btn-outline-secondary btn-sm">Turn {{ "off" if weekly else "on" }}</button>
+  </form>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Order</th><th>Title</th><th>File</th><th>Drafted</th><th>Finished</th><th>Week</th><th></th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        {% set first, last = loop.first, loop.last %}
+        <tr>
+          <td class="text-nowrap">
+            {{ loop.index }}
+            {% for direction, mark, label in (("up", "bi-arrow-up", "Move up"), ("down", "bi-arrow-down", "Move down")) %}
+            <form method="post" action="{{ url_for('admin_visuals_move') }}" class="d-inline">
+              <input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="direction" value="{{ direction }}">
+              <button type="submit" class="btn btn-sm btn-link p-0 ms-1" aria-label="{{ label }}"{% if (direction == "up" and first) or (direction == "down" and last) %} disabled{% endif %}><i class="bi {{ mark }}"></i></button>
+            </form>
+            {% endfor %}
+          </td>
+          <td>{{ r.visual.title or r.key }}</td>
+          <td><code>visuals/{{ r.visual.path.name }}</code></td>
+          <td>{% if r.visual.drafted %}<i class="bi bi-check-circle"></i> Drafted{% else %}<i class="bi bi-pencil"></i> {{ r.visual.problem }}{% endif %}</td>
+          <td>
+            <form method="post" action="{{ url_for('admin_visuals_finished') }}" class="d-inline">
+              <input type="hidden" name="key" value="{{ r.key }}">
+              <input type="hidden" name="finished" value="{{ "0" if r.finished else "1" }}">
+              <button type="submit" class="btn btn-sm {{ "btn-primary" if r.finished else "btn-outline-secondary" }}"{% if not r.visual.drafted %} disabled{% endif %}>
+                {% if r.finished %}<i class="bi bi-check2"></i> Finished{% else %}Not finished{% endif %}
+              </button>
+            </form>
+          </td>
+          <td>{{ r.week or "—" }}</td>
+          <td>{% if r.visual.drafted %}<a href="{{ url_for('admin_visuals_preview', key=r.key) }}">Preview</a>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</main>
+{% endblock %}

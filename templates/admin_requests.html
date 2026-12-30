@@ -1,0 +1,38 @@
+{% extends "admin_base.html" %}
+{% from "_macros.html" import datetime_span %}
+
+{% block title %}Symr | Admin | Requests{% endblock %}
+
+{% block admin_content %}
+<main class="page admin-wide">
+  <h1>Requests</h1>
+  {% if rows %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>When</th><th>Who</th><th>Visual</th><th>Request</th><th>Done</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="text-nowrap">{{ datetime_span(r.at) }}</td>
+          <td>{{ r.who }}</td>
+          <td>{{ r.visual or "—" }}</td>
+          <td class="text-break">{{ r.text }}</td>
+          <td>
+            <form method="post" action="{{ url_for('admin_requests_done') }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <input type="hidden" name="done" value="{{ "0" if r.done_at else "1" }}">
+              <button type="submit" class="btn btn-sm {{ "btn-primary" if r.done_at else "btn-outline-secondary" }}">
+                {% if r.done_at %}<i class="bi bi-check2"></i> Done{% else %}Mark done{% endif %}
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No requests yet.</p>
+  {% endif %}
+</main>
+{% endblock %}

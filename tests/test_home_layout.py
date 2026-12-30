@@ -33,7 +33,7 @@ def pack(width):
         if selector == ".home-grid" and (m := re.search(r"columns: repeat\((\d+)", body)):
             columns = int(m[1])
         slot = re.fullmatch(r"\.slot-(\w+)", selector)
-        if not slot:
+        if not slot or slot[1] not in cards:
             continue
         card = cards[slot[1]]
         if m := re.search(r"grid-column: span (\d)", body):
@@ -45,6 +45,9 @@ def pack(width):
         if m := re.search(r"display: (\w+)", body):
             card["shown"] = m[1] != "none"
     taken = {}
+    # At 3 across the wheel and band 1's curiosity are ordered with the rotating cards.
+    if columns == 6:
+        cards["wheel"]["shown"] = cards["once"]["shown"] = False
     for name in sorted((n for n in cards if cards[n]["shown"]), key=lambda n: cards[n]["order"]):
         card = cards[name]
         for row, col in itertools.product(range(50), range(columns - card["cols"] + 1)):
@@ -57,16 +60,19 @@ def pack(width):
 
 @pytest.mark.parametrize("width, columns", [(1800, 8), (1500, 6), (1000, 4)])
 def test_every_card_present_fills_every_row(width, columns):
-    # source: home-new-look-F.md §10 -- "two full rows at 4 across ... which fills three rows"
+    # source: home-new-look-F.md §10 -- band 1 and the ranks fill their rows; the rest of home is
+    # home-rest-G1.md §3.4's, tested in test_home_places.py
     got, rows, taken = pack(width)
     assert got == columns
-    assert [(r, c) for r in range(rows) for c in range(columns) if (r, c) not in taken] == []
+    # At 3 across the wheel and band 1's curiosity are placed with the rotating cards, not here.
+    free = [(r, c) for r in range(rows) for c in range(columns) if (r, c) not in taken]
+    assert free == []
 
 
 def test_three_across_keeps_the_rank_pair_side_by_side():
-    # source: home-new-look-F.md §10 -- at 3 across "7 and 10 move below the rank pair"
-    _, rows, taken = pack(1500)
-    lines = [[taken[r, c] for c in range(6)] for r in range(rows)]
+    # source: home-new-look-F.md §10 -- at 3 across "7 and 10 move below the rank pair"; home-rest-G1.md
+    # §3.4 gives those two the rotating section's orders
+    _, _, taken = pack(1500)
+    lines = [[taken.get((r, c)) for c in range(6)] for r in range(max(row for row, _ in taken) + 1)]
     pair = lines.index(["artist_ranks"] * 3 + ["song_ranks"] * 3)
     assert lines[pair - 1] == ["grid"] * 2 + ["generation"] * 2 + ["weekly"] * 2
-    assert lines[pair + 1] == ["wheel"] * 2 + ["once"] * 2 + ["sessions"] * 2

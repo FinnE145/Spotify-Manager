@@ -298,6 +298,10 @@ def settle_incomplete_isrc(auth_conn, cat_conn, actor):
 #: The actions in words (§8), for the Log page. A closed table: the page never prints
 #: a slug it does not know.
 ACTION_WORDS = {
+    "visual_move": "Moved a visual in the queue",
+    "visual_finished": "Set a visual's Finished switch",
+    "visual_weekly": "Switched weekly visuals",
+    "request_done": "Set a visual request's Done switch",
     "invite_made": "Made an invite",
     "invite_revoked": "Revoked an invite",
     "autogroup_run": "Asked for an auto-group run",
