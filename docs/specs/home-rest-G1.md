@@ -284,6 +284,10 @@ A card marked S draws at 1,158 px wide, height chosen per card (41: 470, 33: 540
 scaled evenly. The same view function takes width and height. Only 41, 33 and the clock were drawn at this size; the others keep
 their two-wide design with the room used for more rows or longer labels, never for bigger type.
 
+41's hover, in the spotlight and on its card, ends in the song's plays by hour: 24 bars from 5 am (where the first part of
+the day starts, so each part is one run), the hovered part's in the brand colour and the rest pale, labelled where each
+part starts. `home_view` puts the counts on the row's mark and `home.js` draws them in the tooltip.
+
 ### 8.4 33, *Every song you've loved*
 Lower spotlight from G1a on, with the design's sample text, its numbers filled in from the account. Needs 50 songs with 10
 or more plays and 70% coverage of the account's span. When it can't show, a random spotlight (§9.4) takes its place, or

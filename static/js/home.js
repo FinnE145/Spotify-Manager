@@ -14,6 +14,32 @@
     tip.hidden = true;
   }
 
+  // A song's plays by hour, under its rows: 24 bars from 5 am, the ones in its part of the
+  // day in the brand colour, and a label where each part starts.
+  const PARTS = [[0, "5 am"], [7, "12 pm"], [12, "5 pm"], [18, "11 pm"]];
+  function hourBars(mark) {
+    const draw = (name, attributes, parent) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
+      if (parent) parent.append(node);
+      return node;
+    };
+    const hours = mark.dataset.hours.split(" ").map(Number);
+    const [first, end] = mark.dataset.lit.split(" ").map(Number);
+    const most = Math.max(...hours);
+    const svg = draw("svg", { class: "tip-hours", width: 216, height: 58, "aria-hidden": "true" });
+    hours.forEach((plays, i) => {
+      // An hour with none keeps a sliver, so the day reads as 24 hours.
+      const height = plays ? Math.max(3, (40 * plays) / most) : 1;
+      const lit = i >= first && i < end;
+      draw("rect", { x: i * 9 + 1, y: 42 - height, width: 7, height, class: lit ? "f-brand" : "f-track" }, svg);
+    });
+    PARTS.forEach(([i, label]) => {
+      draw("text", { x: i * 9 + 1, y: 55, "font-size": 10 }, svg).textContent = label;
+    });
+    return svg;
+  }
+
   function show(mark) {
     if (owner) owner.classList.remove("marked");
     owner = mark;
@@ -38,6 +64,7 @@
       }
       return row;
     }));
+    if (mark.dataset.hours) tip.append(hourBars(mark));
     tip.hidden = false;
     // Above the mark and centred on it, flipped below or shifted to stay in view.
     const box = mark.getBoundingClientRect();

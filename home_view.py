@@ -1219,7 +1219,7 @@ def view_known(data):
 
 def _odd_row(marks, x, y, row, part, size, name_chars, col, fonts, borders, hover):
     name_size, artist_size, value_size = fonts
-    marks.append(rect(x - 4, y - 3, col + 8, size + 8, "hit", 8, tip=hover))
+    marks.append(rect(x - 4, y - 3, col + 8, size + 8, "hit", 8, **hover))
     marks += tile(x, y, size, row["picture"], clean(row["name"]), borders, 6, passive=True)
     marks += [text(x + size + 7, y + size / 2 - 2, cut(clean(row["name"]), name_chars), name_size, "f-ink",
                    weight=600, passive=True),
@@ -1232,10 +1232,15 @@ def _odd_row(marks, x, y, row, part, size, name_chars, col, fonts, borders, hove
 
 
 def _part_hover(row, part):
-    return tip(row["name"], row["artist"],
-               (f"In the {home_data.PARTS[part][0].lower()}",
-                f"{fmt_int(row['n'])} of {fmt_int(row['total'])} plays"),
-               ("Your usual", f"{row['lift']:.1f}{TIMES}"))
+    """The row's tooltip, and its plays by hour for the bars home.js draws in it: 24 of them
+    from 5 am, where the first part starts, so each part is one run; `lit` is this part's."""
+    _, _, first, end = home_data.PARTS[part]
+    return {"tip": tip(row["name"], row["artist"],
+                       (f"In the {home_data.PARTS[part][0].lower()}",
+                        f"{fmt_int(row['n'])} of {fmt_int(row['total'])} plays"),
+                       ("Your usual", f"{row['lift']:.1f}{TIMES}")),
+            "hours": " ".join(str(n) for n in row["hours"][5:] + row["hours"][:5]),
+            "lit": f"{first - 5} {end - 5}"}
 
 
 def view_odd_all(data, borders, form):
@@ -1324,7 +1329,7 @@ def view_odd_spot(data, borders, width, markers):
                 y = 56 + 66 * i
                 chars = 21 if width > 1000 else 14
                 bar = col - 54 - 44
-                marks.append(rect(x - 4, y - 4, col + 8, 56, "hit", 8, tip=_part_hover(row, part)))
+                marks.append(rect(x - 4, y - 4, col + 8, 56, "hit", 8, **_part_hover(row, part)))
                 marks += tile(x, y, 44, row["picture"], clean(row["name"]), borders, 7, passive=True)
                 marks += [text(x + 54, y + 16, cut(clean(row["name"]), chars), 13, "f-ink", weight=600,
                                passive=True),
@@ -1347,7 +1352,7 @@ def view_odd_spot(data, borders, width, markers):
             bar = width - 54 - 50
             for i, row in enumerate(_spot_rows(data, part, most)):
                 top = y + 48 + 58 * i
-                marks.append(rect(-4, top - 4, width + 8, 54, "hit", 8, tip=_part_hover(row, part)))
+                marks.append(rect(-4, top - 4, width + 8, 54, "hit", 8, **_part_hover(row, part)))
                 marks += tile(0, top, 44, row["picture"], clean(row["name"]), borders, 7, passive=True)
                 marks += [text(54, top + 16, cut(clean(row["name"]), 26), 14, "f-ink", weight=600,
                                passive=True),

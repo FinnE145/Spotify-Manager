@@ -273,6 +273,8 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .home-tip .tip-title { font-size: 12px; font-weight: 700; line-height: 16px; }
 .home-tip .tip-row { display: flex; justify-content: space-between; gap: 12px; }
 .home-tip .tip-value { font-weight: 700; white-space: nowrap; }
+.tip-hours { display: block; margin-top: 6px; }
+.tip-hours text { fill: var(--muted); }
 
 /* -- the rotating cards (home-rest-G1.md §5, §14) ------------------------------- */
 

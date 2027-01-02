@@ -365,6 +365,21 @@ def test_the_odd_hours_spotlight_draws_every_part_at_each_width(width, height):
     assert tips(chart["marks"])[1].split("\n")[0].startswith("m2")
 
 
+@pytest.mark.parametrize("draw", [
+    lambda d: home_view.view_odd_spot(d, {}, 1158, []), lambda d: home_view.view_odd_spot(d, {}, 392, []),
+    lambda d: home_view.view_odd_all(d, {}, "wide")["svg"], lambda d: home_view.view_odd_all(d, {}, "narrow")["svg"],
+    lambda d: home_view.view_odd_all(d, {}, "tall")["svg"]])
+def test_an_odd_hours_song_carries_its_plays_by_hour_for_the_hover(draw):
+    # source: home-rest-G1.md §8.3 -- the hover's 24 bars run from 5 am, its own part of the day marked
+    data = _odd()
+    data["parts"][0][0]["hours"] = list(range(100, 124))  # the hour plus 100
+    data["parts"][3][0]["hours"] = list(range(200, 224))
+    rows = {m["tip"].split("\n")[0].split(" ")[0]: m for m in draw(data)["marks"] if m.get("tip")}
+    assert rows["m1"]["hours"].split(" ") == [str(100 + h) for h in (*range(5, 24), *range(5))]
+    assert rows["n1"]["hours"].startswith("205 206 ") and rows["n1"]["hours"].endswith(" 203 204")
+    assert {name: m["lit"] for name, m in rows.items()} == {"m1": "0 7", "m2": "0 7", "a1": "7 12", "n1": "18 24"}
+
+
 @pytest.mark.parametrize("width", [1158, 808, 392])
 def test_the_second_marker_sits_on_the_corner_of_the_song_that_leans_hardest(width):
     # source: home-rest-G1.md §8.1 -- numbered points name marks on the chart

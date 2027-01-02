@@ -1,7 +1,7 @@
 {#- Draws home_view's marks. Every name is escaped by Jinja; nothing here takes markup.
     Colours are classes (home.css), so no template carries a style attribute. -#}
 {% macro shape(m, id) -%}
-{%- set extra %}{% if m.tip %} data-tip="{{ m.tip }}"{% endif %}{% if m.passive %} pointer-events="none"{% endif %}{% if m.o is defined %} opacity="{{ m.o }}"{% endif %}{% endset -%}
+{%- set extra %}{% if m.tip %} data-tip="{{ m.tip }}"{% endif %}{% if m.hours %} data-hours="{{ m.hours }}" data-lit="{{ m.lit }}"{% endif %}{% if m.passive %} pointer-events="none"{% endif %}{% if m.o is defined %} opacity="{{ m.o }}"{% endif %}{% endset -%}
 {%- if m.t == 'rect' -%}
 <rect x="{{ m.x }}" y="{{ m.y }}" width="{{ m.w }}" height="{{ m.h }}"{% if m.rx %} rx="{{ m.rx }}"{% endif %} class="{{ m.c }}"{{ extra }}/>
 {%- elif m.t == 'circle' -%}
