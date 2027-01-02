@@ -58,7 +58,7 @@ existed); the rest map onto the lettered order above. **P1 audited** tracks
 | `api-Z1.md` | The v1 JSON API: entities, search, filterable/sortable lists for every type (Y's query engine), generations, plays + timeline, status; three DB-only writes; no Spotify spend unless `spotify_request=1` | `api.py` (the `api` Blueprint), `resources.py` | Z1 | no |
 | `play-context-AC.md` | Records each scrobbled play's context (playlist/album/artist/Liked Songs it was played from), carries it onto the export row that supersedes the scrobble, fetches names for unknown contexts in the poll, and serves "plays from here" on pages and through v1 (`/api/v1/contexts`) | `play_context.py`, `scrobble.py`, `history_import.py`, `resources.py`, `api.py` | AC | no |
 | `home-new-look-F.md` | The new look on every page (tokens, fonts, logo, icons, light/dark/auto), the navbar with banners and the bell, home's hero and 18 fixed cards with hovers and partial states, cover colours, a time zone per account, and the 30-second rule for play counts on the site and in v1 | `listening.py`, `home_data.py`, `home_view.py`, `cover_colours.py`, `covers.py`, `templates/home/`, `static/css/tokens.css`, `suggestions.py`, `setup.py`, `play_context.py`, `resources.py` | F | no |
-| `home-rest-G1.md` | The rest of home: rotating cards and their daily swap at 5 am, the card menu, drag, hidden cards, both spotlights with ridgelines, the visual of the week (its files, queue and weeks), curiosity generators, *Request a visual* | `home_layout.py`, `curiosities.py`, `visuals.py`, `visuals/`, `home_data.py`, `home_view.py`, `static/js/home_cards.js` (planned) | G1 (a, b, c) | no |
+| `home-rest-G1.md` | The rest of home: rotating cards and their daily swap at 5 am, the card menu, drag, hidden cards, both spotlights with ridgelines, the visual of the week (its files, queue and weeks), curiosity generators, *Request a visual* | `home_layout.py`, `curiosities.py`, `visuals.py`, `visuals/`, `home_data.py`, `home_view.py`, `static/js/home_cards.js` (G1a built; G1b and G1c planned) | G1 (a, b, c) | no |
 | `everyone-settings-AE1.md` | Generations as a per-account choice (switch, hand-picked and reordered, suggested by a `*`/`#`/`?` name pattern, their own `/generations` page, gone everywhere when off), "all followed playlists contribute to my taste" (off by default; own = owned, collaborative or Liked Songs) applied to every read that says something about a track, the score without tenure and with an account-derived memberships half-value (measured on a production copy, owner's pick), score-scoped album backfill, creating the round-trip playlist, stub pages gone and the navbar on the account pages | `generations.py`, `scoring.py`, `db.py`, `backfill.py`, `roundtrip.py`, `snapshot.py`, `resources.py`, `api.py`, `entities.py`, `app.py`, `templates/` | AE1 | no |
 | `everyone-settings-AE2.md` | Automatic library refresh per account (Default 12h with an adaptive skip over 150 requests a day, fixed intervals, Off; production-only; retries a busy slot; waits for the first pull), flash notices in both page shells replacing `/settings`' query strings plus standing refresh banners, auto-group as certain (today's rule, 5s tolerance, case-blind ISRC) and guessed (the queue's pre-fill plus three fixes, applied by default, still in the queue, beaten by any hand decision), and `migrate_ae2`, the owner's one-time account update (which keeps every decision that only keeps tracks apart) | `autorefresh.py`, `snapshot.py`, `serve.py`, `canonical_detect.py`, `canonical_autogroup.py`, `decisions.py`, `db.py`, `migrate_ae2.py`, `app.py`, `templates/` | AE2 | no |
 | `admin-portal-AF2.md` | The admin portal at `/admin` for accounts with the admin flag, every page behind the fresh second factor: the accounts list and a page per account with Suspend and the contribute switch (off hides its shared decisions, on brings all back), invites moved off `/account`, auto-group's Run now and run log, the catalog exception lists moved off Round-trip, the admin log; the Advanced Symr Stats page | `admin.py`, `app.py`, `auth/` (`store.py`, `gate.py`, `flows.py`, `api_keys.py`), `db.py`, `decisions.py`, `artists.py`, `canonical_autogroup.py`, `scrobble.py`, `roundtrip.py`, `templates/` | AF2 | no |
@@ -214,7 +214,7 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
   ──► AF2 (the admin portal — catalog-wide controls) ✅
   ──► AD1 (onboarding — setup guides, the setup quiz, the first pull; plain Bootstrap) ✅
   ──► F (the new look, the navbar, home's fixed cards and the data under them) ✅
-  ──► G (home's rotating cards, spotlights, curiosities and daily layout)
+  ──► G1 (home's rotating cards, spotlights, curiosities and daily layout: G1a ✅, then G1b and G1c, the other 39 cards)
   ──► AJ (subpages — what each home card opens, period totals, rankings, the country map)
   ──► G2 (the other pages' layouts, and leaving Bootstrap — setting the tone AD2's walkthrough follows; then motion,
           the whole site's animations)
@@ -234,14 +234,14 @@ A (capture) ──► I (detection on the artist model) ──► C (ingest) ─
 (`docs/specs/codebase-health-P.md`) is a standing *approach* document rather than a contract —
 read its §0 before treating it like any other spec. Each part merges into `main` on its own.
 
-**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1, AF2, AD1 and F have landed** — P in all three of
+**A, I, C, D, E, B, K, H, M, N, J, P, Q, R, S, T, L, L2, W, Z1, AC, AB1, AB2, AB3, AE1, AE2, AF1, AF2, AD1, F and G1a (the first third of G1) have landed** — P in all three of
 its parts, verified and merged 2026-08-22; Q verified and merged 2026-08-23; R verified and merged
 2026-08-24; S verified and merged 2026-08-28; T verified and merged 2026-08-28; L verified and
 merged 2026-08-29; L2 verified and merged 2026-08-30, closing the `L2_handoff.md` follow-up L
 left; W (with V folded in) verified and merged 2026-09-15; Z1 verified and merged 2026-10-23; AC planned,
 built, verified and merged in one session 2026-12-01; AB1 verified and merged 2026-12-09; AB2
 (with AB2b) verified and merged 2026-12-10; AB3 verified and merged 2026-12-10; AE1 verified and merged
-2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local); AD1 verified and merged 2026-12-14 (local); F verified and merged 2026-12-29. Their
+2026-12-11; AE2 verified and merged 2026-12-11 (local); AF1 verified and merged 2026-12-11 (local); AF2 verified and merged 2026-12-12 (local); AD1 verified and merged 2026-12-14 (local); F verified and merged 2026-12-29; G1a verified and merged 2027-01-02. Their
 sections below are marked, and each points at the spec that is authoritative for what actually
 shipped — read the spec, not the summary here, before touching any of them.
 
@@ -639,7 +639,7 @@ evidence of where the ceiling actually sits.
 ## F / G / AJ / G2 — the new look, home, the stats subpages, and the UI clean-up
 
 **F ✅ DONE → `docs/specs/home-new-look-F.md`. G is specced as G1 → `docs/specs/home-rest-G1.md` (one spec, three
-implement sessions: G1a, G1b, G1c), not built. AJ and G2 are not specced.** Redrawn 2026-12-22 (the ordering notes above
+implement sessions): G1a ✅ DONE, G1b and G1c not built. AJ and G2 are not specced.** Redrawn 2026-12-22 (the ordering notes above
 say why); each is its own `/flow plan` session. The design is the private handoff at `~/symr-handoff` on fe-pro: a
 reference for the look, never code to copy.
 
@@ -653,8 +653,11 @@ found slow (nothing compressed, about 17 files re-checked per page) and left to 
 - **F — the look, the navbar and home's fixed cards**, with the data under them: tokens, fonts, logo and icons on every
   page (other pages' layouts unchanged), banners and the bell in the navbar, the hero and 18 cards, the 30-second play
   rule on the site and in v1, a time zone per account.
-- **G1 (was G) — the rest of home → `docs/specs/home-rest-G1.md`.** G1a is the machinery, the first 13 cards and both
-  spotlights, verified and merged by itself; G1b is 17 more cards; G1c the 22 that debut as a weekly visual. The spec is
+- **G1 (was G) — the rest of home → `docs/specs/home-rest-G1.md`.** **G1a ✅ DONE**: the machinery, the first 13 cards
+  and both spotlights, verified and merged by itself 2027-01-02; the spec's "Where the implementation departed" list says
+  what shipped. **Took:** implement about 40 minutes by the commits (2026-12-29 23:36 to 12-30 00:16 UTC) against ~3h–4h
+  estimated; verify about 4h20m of active time over four sittings from 2026-12-30 00:17 to 2027-01-02 10:30 UTC, against
+  ~1h30m–2h30m, most of it three look-over rounds with the owner. Weekly visuals ship off. Next: G1b is 17 more cards; G1c the 22 that debut as a weekly visual. The spec is
   authoritative; the entry it was planned from: the rotating cards and their pool, both spotlights with their ridgelines, the visual of the
   week and its schedule, curiosity rotation, the card menu, drag, the daily layout, *Request a visual*. The handoff
   designs all of it. Decided already (owner, 2026-12-22): the ridgelines a little lighter than drawn in light mode; the

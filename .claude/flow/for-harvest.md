@@ -166,3 +166,13 @@ Each note goes under a dated heading saying where it came from (the step and pha
   (Playwright's Chromium lacks system libraries, which need root), so a font that did not apply, a global class name
   colliding with another page's, and a gradient that drew solid black were all found by the owner. Proposed home:
   `modules/fe-pro/` (install the libraries once) and `phases/implement.md` (look before handing over).
+
+## 2027-01-02 — found while verifying Symr's G1a
+
+- **Ask which browser, and how old, before the first look check.** The owner's Safari was about four versions behind;
+  a newer CSS colour function drew nothing there and looked right in the headless Chromium. Prefer computing such a value
+  on the server, or give a fallback. Proposed home: `phases/verify.md`'s rounds and the frontend rules.
+- **An assertion joined with `or` is usually two tests, one of which never ran.** A page test accepted "drawn, or says it
+  can't be", and its data only ever reached the second half. Proposed home: `lessons/testing.md`.
+- **Check the test data for the owner's look beforehand**: enough recent data on the account they sign in with, and the
+  admin flag if admin pages are in the list. Proposed home: `phases/verify.md`'s rounds, beside accounts and permissions.
