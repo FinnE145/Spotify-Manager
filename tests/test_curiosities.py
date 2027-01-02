@@ -332,6 +332,25 @@ def test_a_late_night_artist(conn, late, shown):
           if shown else [])
 
 
+def test_a_list_of_facts_stops_at_ten(conn):
+    # source: home-rest-G1.md §10.3 -- never skipped: the ten most played
+    for n, s in enumerate(songs(conn, 11)):
+        play(conn, s, 40 - n)
+    assert [f.big for f in facts(conn, c.never_skipped)] == [str(40 - n) for n in range(10)]
+
+
+def test_a_winter_spans_the_new_year(conn):
+    # source: home-rest-G1.md §10.3 -- seasons: November to February, in 2+ years: one winter over New Year is one
+    track(conn, "a", ["X"])
+    track(conn, "b", ["Y"])
+    play(conn, "b", 100, "2026-05-01T12:00")
+    play(conn, "a", 25, "2024-12-01T12:00")
+    play(conn, "a", 25, "2025-02-01T12:00")
+    assert facts(conn, c.seasons) == []
+    play(conn, "a", 25, "2026-01-05T12:00")
+    assert [f.top for f in facts(conn, c.seasons)] == ["Artist X is your winter artist"]
+
+
 # -- albums ------------------------------------------------------------------------------------
 
 
@@ -457,6 +476,15 @@ def test_a_streak_under_way_says_so(conn):
         play(conn, "a", when=(datetime(2026, 6, 1, 12) + timedelta(days=n)).isoformat())
     check(conn, c.streaks, [("You've listened every day for", "14", "days",
                              "in a row, since Jun 1, 2026, and counting")])
+
+
+@pytest.mark.parametrize("last, under_way", [(14, True), (13, False)])
+def test_a_streak_that_reached_yesterday_is_still_under_way(conn, last, under_way):
+    # source: home-rest-G1.md §10.3 -- streaks: today isn't over, so a day with no play yet doesn't end one
+    track(conn, "a")
+    for n in range(14):
+        play(conn, "a", when=(datetime(2026, 6, last, 12) - timedelta(days=n)).isoformat())
+    assert [("and counting" in f.below) for f in facts(conn, c.streaks)] == [under_way]
 
 
 @pytest.mark.parametrize("night, shown", [(1, True), (0, False)])
@@ -623,8 +651,21 @@ def test_a_playlist_changed_over_a_year(conn, last, shown):
     make_playlist(conn, "p", name="Long")
     make_membership(conn, "p", "a", added_at="2024-03-03T12:00:00Z")
     make_membership(conn, "p", "b", added_at=last)
-    check(conn, c.editing, [("you kept changing Long for", "1", "year", "from Mar 2024 to Mar 2025")]
+    check(conn, c.editing, [("You kept changing Long for", "1", "year", "from Mar 2024 to Mar 2025")]
           if shown else [])
+
+
+def test_the_longest_changed_playlist_names_the_catch_all_it_leaves_out(conn):
+    # source: home-rest-G1.md §10.1 -- "the lines read as a sentence around it"
+    track(conn, "a")
+    track(conn, "b")
+    for ident, name in (("p", "Long"), ("all", "Everything")):
+        make_playlist(conn, ident, name=name)
+        make_membership(conn, ident, "a", added_at="2024-03-03T12:00:00Z")
+        make_membership(conn, ident, "b", added_at="2025-03-05T12:00:00Z")
+    db.set_meta(conn, c.CATCH_ALL_KEY, "all")
+    conn.commit()
+    assert [f.top for f in facts(conn, c.editing)] == ["Besides Everything, you kept changing Long for"]
 
 
 @pytest.mark.parametrize("count, shown", [(5, True), (4, False)])
@@ -646,6 +687,22 @@ def test_songs_added_in_one_day(conn, count, shown):
     check(conn, c.added_in_a_day, [("You added", "40", "songs",
                                     "to your playlists on May 2, 2026, not counting copies of whole playlists")]
           if shown else [])
+
+
+def test_a_song_added_to_two_playlists_in_a_day_is_one_song(conn):
+    # source: home-rest-G1.md §10.3 -- added in a day: "You added n songs", and a song twice is one
+    idents = songs(conn, 42)
+    holds(conn, "p", idents[:40], added="2026-05-02T12:00:00Z")
+    holds(conn, "q", idents[35:], added="2026-05-02T12:00:00Z")
+    assert [f.big for f in facts(conn, c.added_in_a_day)] == ["42"]
+
+
+def test_a_day_that_only_repeats_songs_stays_under_its_bar(conn):
+    # source: home-rest-G1.md §10.3 -- added in a day: 40 songs, not 40 rows
+    idents = songs(conn, 25)
+    holds(conn, "p", idents[:22], added="2026-05-02T12:00:00Z")
+    holds(conn, "q", idents[3:], added="2026-05-02T12:00:00Z")
+    assert facts(conn, c.added_in_a_day) == []
 
 
 @pytest.mark.parametrize("plays, shown", [(20, True), (19, False)])

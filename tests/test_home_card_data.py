@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pytest
 
 import home_data
-from builders import make_album, make_track
+from builders import make_album, make_generation, make_membership, make_track
 from home_fixtures import NOW, at, cover, cover_all, library, play, track
 
 DAY = 86400
@@ -514,7 +514,9 @@ def test_every_song_is_a_dot_of_when_it_was_found_and_how_long_it_lasted(conn):
     assert (big["name"], big["n"], big["artist"], big["generation"]) == ("S07", 25, "Artist ar-s07", None)
     assert (big["first"], big["p90"], big["life"]) == (date(2026, 3, 1), date(2026, 4, 10), 40)
     plain = next(s for s in data["songs"] if s["name"] == "S00")
-    assert (plain["n"], plain["p90"], plain["life"]) == (10, date(2026, 3, 1), 0) and "artist" not in plain
+    assert (plain["n"], plain["p90"], plain["life"]) == (10, date(2026, 3, 1), 0)
+    # Every dot answers a hover, so each has what its tooltip says.
+    assert (plain["artist"], plain["generation"]) == ("Artist ar-s00", None)
     assert (data["ge"], data["dens"], data["generations"], data["today"]) == (None, None, [], TODAY)
 
 
@@ -537,3 +539,157 @@ def test_the_ridgelines_are_minutes_by_hour_for_52_whole_weeks(conn):
     assert len(weeks) == 52 and all(len(w) == 24 for w in weeks)
     assert weeks[51][10] == pytest.approx(30) and weeks[0][11] == pytest.approx(60)
     assert sum(map(sum, weeks)) == pytest.approx(90)
+
+
+# -- each card at its exact limits ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("night, day, shown", [(3, 3, True), (3, 2, False), (2, 4, False)])
+def test_after_midnight_at_its_counts(conn, night, day, shown):
+    # source: home-rest-G1.md §10 -- card 14: 3+ plays then, 6+ in all
+    night_fixture(conn)
+    track(conn, "edge")
+    plays(conn, "edge", night, 6, 11, 2)
+    plays(conn, "edge", day, 6, 11, 14)
+    rows = home_data.build_part_of_day(library(conn), NOW, (0, 5))["rows"]
+    assert ("edge" in [r["id"] for r in rows]) is shown
+
+
+@pytest.mark.parametrize("minutes, shown", [(10, True), (9.9, False)])
+def test_the_scatter_takes_ten_minutes(conn, minutes, shown):
+    # source: home-rest-G1.md §10 -- card 19: artists of 10 minutes and up, eight of them
+    cover_all(conn)
+    for n in range(8):
+        track(conn, f"t{n}", [f"x{n}"])
+        play(conn, f"t{n}", at(6, 10, 1 + n), minutes=minutes if n == 7 else 15)
+    assert (home_data.build_scatter(library(conn), NOW) is not None) is shown
+
+
+@pytest.mark.parametrize("last, shown", [(3, True), (2, False)])
+def test_a_lifeline_needs_three_plays(conn, last, shown):
+    # source: home-rest-G1.md §3.1 -- ranked songs of 3 or more plays
+    lifelines(conn, 15)
+    track(conn, "edge")
+    plays(conn, "edge", last, 6, 10, 20)
+    assert (home_data.build_lifelines(library(conn), NOW, 0) is not None) is shown
+
+
+@pytest.mark.parametrize("seconds, shown", [(0, True), (-60, False)])
+def test_the_oldest_card_takes_a_song_known_exactly_a_year(conn, seconds, shown):
+    # source: home-rest-G1.md §10 -- card 26: known a year or more, three songs
+    cover_all(conn)
+    for ident in "abc":
+        track(conn, ident)
+        # `ago` is when it stopped; a play starts three minutes before.
+        play(conn, ident, ago(365, seconds - 180) if ident == "c" else at(1, 1, year=2025))
+        plays(conn, ident, 3, 6, 2, 9)
+    assert (home_data.build_oldest(library(conn), NOW) is not None) is shown
+
+
+def test_the_slope_draws_four_risers_and_three_fallers(conn):
+    # source: home-rest-G1.md §10 -- card 27's design: 4 up and 3 down
+    data = slope(conn, [(f"u{n}", 1, 10 + n) for n in range(5)] + [(f"d{n}", 10 + n, 1) for n in range(4)])
+    assert [a["id"] for a in data["artists"]] == ["u4", "u3", "u2", "u1", "d3", "d2", "d1"]
+
+
+def test_the_slope_shows_with_exactly_three_movers(conn):
+    # source: home-rest-G1.md §3.1 -- three movers are enough
+    assert len(slope(conn, [("a", 0, 5), ("b", 5, 0), ("c", 4, 6)])["artists"]) == 3
+
+
+@pytest.mark.parametrize("weeks, shown", [
+    (counts(w3=5, w1=5), True), (counts(w3=4, w1=4, w0=4), False),              # a week of 5
+    (counts(w10=10, w11=2, w12=3), True), (counts(w11=10), False),              # the peak two weeks back
+    (counts(w3=10, w12=3), True), (counts(w3=10, w12=4), False),                # 30% now
+    (counts(w3=10, w11=2, w12=3), True), (counts(w3=10, w11=3, w12=3), False),  # half over two weeks
+    (counts(w3=6, w4=4), True), (counts(w3=6, w4=3), False)])                   # ten plays
+def test_cooling_at_its_limits(conn, weeks, shown):
+    # source: home-rest-G1.md §10 -- card 28: a week of 5 or more, now at most 30% of it, the last two weeks at
+    # most half, 10 plays in all
+    cover_all(conn)
+    weekly(conn, "a", counts(w3=12))
+    weekly(conn, "b", counts(w3=12))
+    weekly(conn, "edge", weeks)
+    data = home_data.build_cooling(library(conn), NOW)
+    assert (data is not None) is shown
+
+
+def test_the_album_card_draws_four_and_asks_for_three(conn):
+    # source: home-rest-G1.md §14 -- the design draws four albums; at most three tracklists are wanted
+    history(conn)
+    for n in range(5):
+        album(conn, f"L{n}", [f"l{n}{i}" for i in range(6)])
+        heard(conn, f"L{n}", [0, 1, 2], times=3)
+    for n in range(4):
+        album(conn, f"W{n}", [f"w{n}{i}" for i in range(6)], listed=False)
+        heard(conn, f"W{n}", [0, 1, 2], times=6)
+    data = home_data.build_albums(library(conn), conn, NOW)
+    assert [a["id"] for a in data["albums"]] == ["L0", "L1", "L2", "L3"]
+    assert data["wanted"] == ["W0", "W1", "W2"]
+
+
+@pytest.mark.parametrize("build, days", [("albums", 365), ("known", 730)])
+def test_a_card_needing_history_shows_from_its_exact_length(conn, build, days):
+    # source: home-rest-G1.md §3.1 -- card 29 needs 12 months of plays and card 31 two years
+    cover_all(conn)
+    track(conn, "start")
+    # A play starts three minutes before it stops, so this one started exactly `days` ago.
+    play(conn, "start", ago(days, -180))
+    play(conn, "start", at(6, 10))
+    for ident in "AB":
+        album(conn, ident, [f"{ident}{n}" for n in range(6)])
+        heard(conn, ident, [0, 1, 2])
+    lib = library(conn)
+    make = {"albums": lambda now: home_data.build_albums(lib, conn, now),
+            "known": lambda now: home_data.build_known(lib, now)}[build]
+    assert make(NOW) is not None and make(NOW - 1) is None
+
+
+def test_comebacks_draw_five_and_count_them_all(conn):
+    # source: home-rest-G1.md §10 -- card 30's design: five rows, and how many came back
+    cover_all(conn)
+    for n in range(6):
+        comeback(conn, f"c{n}", 300 + n, 10)
+    data = home_data.build_comebacks(library(conn), NOW)
+    assert [r["id"] for r in data["rows"]] == ["c5", "c4", "c3", "c2", "c1"] and data["count"] == 6
+
+
+@pytest.mark.parametrize("inside, night, shown", [(8, 12, True), (7, 13, False), (8, 11, False)])
+def test_odd_hours_at_its_exact_counts(conn, inside, night, shown):
+    # source: home-rest-G1.md §10 -- card 41: "8+ plays in that part of the day and 20+ overall"
+    six = {f"{p}{n}": (hour, 12, 8) for p, hour in (("m", 8), ("a", 14), ("e", 19)) for n in (1, 2)}
+    six["x"] = (8, inside, night)
+    assert ("x" in [r["id"] for r in odd(conn, six)["parts"][0]]) is shown
+
+
+def test_odd_hours_draws_six_songs_a_part(conn):
+    # source: home-rest-G1.md §8.3 -- 41 at spotlight size: six rows a part
+    many = {f"{p}{n}": (hour, 12, 8) for p, hour in (("m", 8), ("a", 14), ("e", 19)) for n in range(7)}
+    assert [len(part) for part in odd(conn, many)["parts"]] == [6, 6, 6, 0]
+
+
+def every_with_generation(conn, ended, found):
+    """50 songs, `ended` of them last played as generation 2 starts, `found` found in one month."""
+    cover_all(conn)
+    track(conn, "member")
+    for ordinal, start in ((1, "2025-01-01T00:00:00Z"), (2, "2026-03-01T00:00:00Z")):
+        make_generation(conn, ordinal, f"g{ordinal}")
+        make_membership(conn, f"g{ordinal}", "member", added_at=start)
+    for n in range(50):
+        track(conn, f"s{n:02d}")
+        # 25 plays answer a hover, and only those are counted for either point.
+        month = 1 if n < found else 2 + n % 10
+        plays(conn, f"s{n:02d}", 5, month, 3, n % 24, year=2025)
+        last = (3, 22) if n < ended else (5, 20)
+        plays(conn, f"s{n:02d}", 20, *last, n % 24)
+    return home_data.build_every(library(conn), conn, NOW)
+
+
+@pytest.mark.parametrize("ended, found, ge, dens", [
+    (10, 15, 10, date(2025, 1, 1)), (9, 14, None, None)])
+def test_every_songs_two_points_need_ten_ended_songs_and_fifteen_found(conn, ended, found, ge, dens):
+    # source: home-rest-G1.md §8.4 -- a generation's point needs 10 songs that ended within 3 weeks of its start,
+    # and a burst 15 found in one month
+    data = every_with_generation(conn, ended, found)
+    assert (data["ge"] and data["ge"]["n"]) == ge and data["dens"] == dens
+    assert len(data["generations"]) == 2 and data["big"]["generation"] is not None

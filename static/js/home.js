@@ -71,23 +71,29 @@
     else hide();
   });
 
-  // Keyboard: each chart is one tab stop, and the arrows walk its marks.
-  main.querySelectorAll("svg.chart").forEach((chart) => {
-    const marks = Array.from(chart.querySelectorAll("[data-tip]"));
-    let at = -1;
-    chart.addEventListener("keydown", (event) => {
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-      if (step && marks.length) {
-        event.preventDefault();
-        at = at < 0 ? (step > 0 ? 0 : marks.length - 1) : (at + step + marks.length) % marks.length;
-        show(marks[at]);
-      }
-    });
-    chart.addEventListener("blur", () => { at = -1; hide(); });
+  // Keyboard: each chart is one tab stop, and the arrows walk its marks. Listened for on
+  // `main`, since home_cards.js puts new cards in the page without loading it again.
+  let walking = null; // {chart, marks, at}
+  main.addEventListener("keydown", (event) => {
+    const chart = event.target.closest("svg.chart");
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!chart || !step) return;
+    if (!walking || walking.chart !== chart) {
+      walking = { chart, marks: Array.from(chart.querySelectorAll("[data-tip]")), at: -1 };
+    }
+    const { marks, at } = walking;
+    if (!marks.length) return;
+    event.preventDefault();
+    walking.at = at < 0 ? (step > 0 ? 0 : marks.length - 1) : (at + step + marks.length) % marks.length;
+    show(marks[walking.at]);
   });
-  main.querySelectorAll("[data-tip]:not(svg *)").forEach((node) => {
-    node.addEventListener("focus", () => show(node));
-    node.addEventListener("blur", hide);
+  main.addEventListener("focusin", (event) => {
+    if (event.target.matches("[data-tip]:not(svg *)")) show(event.target);
+  });
+  main.addEventListener("focusout", (event) => {
+    if (!event.target.matches("svg.chart, [data-tip]:not(svg *)")) return;
+    walking = null;
+    hide();
   });
 
   // The hero swaps its three tiles for a top five.

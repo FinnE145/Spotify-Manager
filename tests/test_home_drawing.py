@@ -316,3 +316,212 @@ def test_the_generation_draws_a_dot_a_play():
     assert [(m["x"], m["y"]) for m in dots] == [(130, 9), (188, 9), (246, 9), (304, 9), (130, 27)]
     assert texts(view) == ["A very long song…", "4", "B", "1"]
     assert tips(of(view, "rect"))[1] == "B\nY\nPlays in v2.0.0\t1\nSince\tJun 1"
+
+
+# -- G1a's spotlights and cards (home-rest-G1.md §8, §14) ---------------------------------
+
+
+def _row(name, n, total, share, lift=2.0):
+    return {"id": name, "name": name, "artist": f"by {name}", "picture": None, "n": n, "total": total,
+            "share": share, "lift": lift, "hours": [0] * 24}
+
+
+def _odd(night=1):
+    """Two songs in the morning, the second the one that leans hardest, one in the afternoon."""
+    return {"parts": [[_row("m1", 10, 20, 0.5), _row("m2", 24, 30, 0.8, 3.2)], [_row("a1", 9, 20, 0.45)], [],
+                      [_row("n1", 9, 20, 0.45)] * night],
+            "base": [0.25, 0.2, 0.3, 0.25], "best": (0, 1), "morning": 0.25, "gaps": []}
+
+
+def _marks(chart, name):
+    return [m for m in chart["marks"] if m.get("c", "").split(" ")[0] == name]
+
+
+def _numbers(chart):
+    """{number: (x, y)} of a spotlight's markers."""
+    dots = _marks(chart, "f-ink")
+    centres = [(m["x"], m["y"]) for m in dots if m["t"] == "circle"]
+    return dict(zip([int(m["s"]) for m in _marks(chart, "f-marker")], centres))
+
+
+@pytest.mark.parametrize("width, height", [(1158, 470), (808, 328), (392, 48 * 4 + 58 * 4 + 22 * 3)])
+def test_the_odd_hours_spotlight_draws_every_part_at_each_width(width, height):
+    # source: home-rest-G1.md §8.3 -- 1,158 by 470, the same shape at 808 for 2 across, a phone with the parts stacked
+    chart = home_view.view_odd_spot(_odd(), {}, width, ["share", "best", "night"])
+    assert (chart["w"], chart["h"]) == (width, height)
+    words = [m["s"] for m in chart["marks"] if m["t"] == "text"]
+    for part, _, _, _ in home_data.PARTS:
+        assert words.count(part) == 1
+    assert [w for w in words if w in ("m1", "m2", "a1", "n1")] == ["m1", "m2", "a1", "n1"]
+    of_plays = "of plays" if width == 808 else "of your plays"
+    assert [w for w in words if w.endswith("plays")] == [f"{n}% {of_plays}" for n in (25, 20, 30, 25)]
+    # Marker 1 is clear of the hours at the left, which it covered at 808.
+    hours = next(m for m in chart["marks"] if m.get("s") == home_data.PARTS[0][1])
+    x, y = _numbers(chart)[1]
+    assert x - 12 > hours["x"] + 85 or y + 12 < hours["y"] - 9
+    bars = [(e["w"], f["w"]) for e, f in zip(_marks(chart, "f-empty"), [
+        m for m in _marks(chart, "f-brand") if m["t"] == "rect" and m["h"] == 7])]
+    assert [round(f / e, 2) for e, f in bars] == [0.5, 0.8, 0.45, 0.45]
+    assert tips(chart["marks"])[1].split("\n")[0].startswith("m2")
+
+
+@pytest.mark.parametrize("width", [1158, 808, 392])
+def test_the_second_marker_sits_on_the_corner_of_the_song_that_leans_hardest(width):
+    # source: home-rest-G1.md §8.1 -- numbered points name marks on the chart
+    chart = home_view.view_odd_spot(_odd(), {}, width, ["share", "best", "night"])
+    row = [m for m in _marks(chart, "hit") if m.get("tip")][1]
+    x, y = _numbers(chart)[2]
+    assert (x, y) == (row["x"] + 6, row["y"] + 6)
+
+
+@pytest.mark.parametrize("width, shown", [(1158, 6), (808, 4), (392, 3)])
+def test_the_song_the_text_names_is_drawn_however_few_rows_fit(width, shown):
+    # source: home-rest-G1.md §8.3 -- "the song its text names is always among them"
+    data = _odd()
+    data["parts"][0] = [_row(f"m{i}", 10, 20, 0.5) for i in range(1, 7)]
+    data["best"] = (0, 5)
+    chart = home_view.view_odd_spot(data, {}, width, ["share", "best", "night"])
+    songs = [t.split("\n")[0].split(" ")[0] for t in tips(chart["marks"]) if t.startswith("m")]
+    assert songs == [f"m{i}" for i in range(1, shown)] + ["m6"]
+    row = [m for m in _marks(chart, "hit") if m.get("tip", "").startswith("m6")][0]
+    assert _numbers(chart)[2] == (row["x"] + 6, row["y"] + 6)
+    assert all(m["y"] + m["h"] <= chart["h"] + 8 for m in _marks(chart, "hit"))
+
+
+def test_a_point_whose_mark_is_missing_drops_out_and_the_rest_renumber():
+    # source: home-rest-G1.md §8.1 -- "Numbered points whose rule fails drop out with their marker, and the rest
+    # renumber"
+    import visuals
+    points = [{"marker": m, "head": m, "body": "b"} for m in ("night", "share", "best")]
+    visual = visuals.Visual(None, "oddall", "t", "l", "f", points)
+    spot = home_view.visual_spot("oddall", _odd(night=0), {}, visual)
+    assert [(p["n"], p["head"]) for p in spot["points"]] == [(1, [("share", None)]), (2, [("best", None)])]
+    assert all(sorted(_numbers(chart)) == [1, 2] for chart in spot["charts"].values())
+
+
+def test_a_visuals_names_are_filled_from_its_card():
+    # source: home-rest-G1.md §9.1 -- "{names} are filled in per person"
+    values = home_view.visual_values("oddall", _odd())
+    assert values == {"morning_share": "25%", "best_song": "m2", "best_plays": "24", "best_total": "30",
+                      "best_part": "morning", "best_lift": "3.2"}
+
+
+def test_hover_reads_tap_without_a_mouse_and_never_in_a_songs_name():
+    # source: home-rest-G1.md §8.1 -- 'Text that says "hover" says "tap" where there is no hover'
+    assert home_view.hover_words("Hover {song}, or hover it.", {"song": "Hover"}) == [
+        ("Hover", "Tap"), (" Hover, or ", None), ("hover", "tap"), (" it.", None)]
+    assert home_view.hover_words("Hovering") == [("Hovering", None)]
+
+
+def _every(**more):
+    def song(name, n, first, life):
+        return {"name": name, "artist": f"by {name}", "n": n, "first": first, "life": life, "generation": "v2",
+                "last": first + timedelta(days=life)}
+
+    big = song("big", 100, date(2024, 3, 1), 400)
+    return {"songs": [song("small", 10, date(2025, 1, 1), 5), big, song("mid", 25, date(2025, 6, 1), 30)],
+            "big": big, "ge": {"name": "v2", "start": date(2025, 5, 1), "n": 12}, "dens": date(2025, 1, 1),
+            "generations": [date(2024, 1, 1), date(2025, 5, 1)], "today": TODAY, "start": date(2024, 1, 20),
+            "drawn": 3, **more}
+
+
+@pytest.mark.parametrize("width, height, numbers", [(1158, 540, 4), (808, 377, 4), (392, 420, 0)])
+def test_every_song_is_drawn_at_each_width(width, height, numbers):
+    # source: home-rest-G1.md §8.3, §8.4 -- 33 at 1,158 by 540 and the same shape at 808; its phone drawing has no markers
+    chart = home_view.view_every_spot(_every(), width, ["dot", "today", "generation", "burst"])
+    assert (chart["w"], chart["h"]) == (width, height) and len(_numbers(chart)) == numbers
+    dots = [m for m in _marks(chart, "f-brand") if m["t"] == "circle"]
+    # Every dot answers a hover, and the last drawn is on top: the most played wins an overlap.
+    assert [m["tip"].split("\n")[0].split(" ")[0] for m in dots] == ["small", "mid", "big"]
+    assert not any(m.get("passive") for m in dots)
+    assert len({m["o"] for m in dots}) == 1
+    dots = [dots[2], dots[1], dots[0]]
+    assert dots[0]["r"] > dots[1]["r"] > dots[2]["r"]
+    assert dots[0]["x"] < dots[2]["x"] < dots[1]["x"]
+    assert dots[0]["y"] < dots[1]["y"] < dots[2]["y"]
+    assert all(0 <= m["x"] <= width and 0 <= m["y"] <= height for m in dots)
+    # The first generation is where the chart starts, so only the later one gets a diagonal.
+    assert len(_marks(chart, "s-secondary")) == 1
+
+
+def test_every_song_leaves_out_the_points_it_has_no_data_for():
+    # source: home-rest-G1.md §8.1 -- a point whose rule fails drops out
+    assert home_view.every_points(_every()) == ["dot", "today", "generation", "burst"]
+    spot = home_view.every_spot(_every(ge=None, dens=None))
+    assert [p["n"] for p in spot["points"]] == [1, 2]
+    assert ("Hover", "Tap") in spot["facts"] and spot["facts"][0][0].startswith("3 songs drawn.")
+    assert sorted(_numbers(spot["charts"][1158])) == [1, 2]
+
+
+@pytest.mark.parametrize("form, width, shown", [("wide", 828, 5), ("narrow", 388, 2), ("tall", 388, 5)])
+def test_the_odd_hours_card_has_its_own_rows_for_each_form(form, width, shown):
+    # source: home-rest-G1.md §3.4 -- drawn narrow beside others, tall at 1 across
+    data = _odd()
+    data["parts"][0] = [_row(f"m{n}", 9, 20, 0.45) for n in range(6)]
+    view = home_view.view_odd_all(data, {}, form)
+    assert view["svg"]["w"] == width and view["subtitle"].startswith(f"All time · top {shown}")
+    assert [t for t in texts(view) if re.fullmatch(r"m\d", t)] == [f"m{n}" for n in range(shown)]
+
+
+def test_a_riser_and_a_faller_are_told_apart_by_sign_as_well_as_colour():
+    # source: home-rest-G1.md §2 card 27; CLAUDE.md -- never colour alone
+    view = home_view.view_slope({"gaps": [], "artists": [
+        {"id": "a", "name": "Up", "before": 10, "now": 70, "up": True},
+        {"id": "b", "name": "Down", "before": 90, "now": 20, "up": False}]})
+    assert [(m["s"], m["c"]) for m in of(view, "text") if m["s"][0] in "+-−"] == [
+        ("+60", "f-brand"), (home_view.fmt_signed(-70), "f-secondary")]
+    up, down = of(view, "line")
+    assert up["y2"] < up["y1"] and down["y2"] > down["y1"]
+    # Only an hour or more before is labelled on the left.
+    assert [m["s"] for m in of(view, "text") if m["x"] == 100] == ["Down"]
+
+
+def test_an_albums_dots_are_filled_faded_or_hollow_by_what_was_heard():
+    # source: home-rest-G1.md §2 card 29 -- one dot a song: 3+ plays, recent, to go
+    def song(name, status, plays, last=None):
+        return {"name": name, "status": status, "plays": plays, "last": last, "minutes": 1}
+
+    view = home_view.view_albums({"albums": [{
+        "id": "A", "name": "Al", "artist": "Z", "picture": None, "left": 2, "total": 4, "songs": [
+            song("one", "heard", 3, TODAY), song("two", "lately", 1, date(2026, 5, 1)), song("three", "never", 0),
+            song("four", "long", 1, date(2023, 5, 1))]}]}, {})
+    dots = of(view, "circle")
+    assert [(m["c"], m.get("o")) for m in dots] == [("f-brand", 1), ("f-brand", 0.35), ("s-muted", None),
+                                                    ("s-muted", None)]
+    assert [t.split("\n")[1] for t in tips(dots)] == ["3 plays (heard)", "1 play, 2026 (recent)",
+                                                      "never played (to go)", "1 play, 2023 (to go)"]
+    assert "2 to go" in texts(view)
+    assert home_view.view_albums({"albums": []}, {}) is None
+
+
+def test_a_comeback_runs_from_its_last_play_to_the_day_it_came_back():
+    # source: home-rest-G1.md §2 card 30 -- the break as a line between two dots
+    view = home_view.view_comebacks({"gaps": [], "today": TODAY, "rows": [
+        {"id": "a", "name": "Song", "artist": "X", "last": date(2024, 6, 1), "back": date(2026, 6, 5), "away": 734,
+         "since": 2}]})
+    grey, back = by_class(view, "f-grey")[0], by_class(view, "f-brand")[0]
+    dash = of(view, "line")[0]
+    assert (dash["x1"], dash["x2"]) == (grey["x"], back["x"]) and grey["x"] < back["x"]
+    assert "2y 0m" in texts(view) and [t for t in texts(view) if t.startswith("'")] == ["'24", "'25", "'26"]
+
+
+def test_how_long_an_artist_is_known_starts_at_their_first_play():
+    # source: home-rest-G1.md §2 card 31 -- a line from the first play to today; the data's own start says so
+    view = home_view.view_known({"gaps": [], "today": TODAY, "start": date(2024, 1, 5), "artists": [
+        {"id": "a", "name": "A", "minutes": 20, "first": date(2024, 1, 5), "first_song": "S"},
+        {"id": "b", "name": "B", "minutes": 10, "first": date(2025, 1, 5), "first_song": "S"}]})
+    first, second = of(view, "line")
+    assert first["x1"] < second["x1"] and first["x2"] == second["x2"]
+    assert ["since your data begins" in t for t in tips(view["svg"]["marks"])] == [True, False]
+
+
+def test_a_cooling_song_marks_its_best_week_and_breaks_at_a_week_with_no_data():
+    # source: home-rest-G1.md §2 card 28; home-new-look-F.md §9.4 -- missing time is never drawn as none
+    weeks = [2, 10, 4, None, 3, 2, 1, 1, 1, 0, 0, 1, 2]
+    view = home_view.view_cooling({"gaps": [], "starts": [date(2026, 3, 16) + timedelta(weeks=n) for n in range(13)],
+                                   "rows": [{"id": "a", "name": "Song", "artist": "X", "picture": None,
+                                             "weeks": weeks, "peak": 10, "now": 2, "peak_week": date(2026, 3, 23)}]}, {})
+    assert len(of(view, "path")) == 2
+    best = of(view, "circle")[0]
+    assert best["x"] == pytest.approx(210 + 96 / 12)
+    assert len([m for m in by_class(view, "hit") if m["w"] == 8]) == 12

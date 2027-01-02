@@ -3,7 +3,7 @@
   <div class="bottom-bar">
     <button type="button" class="pill-button" id="hidden-open" aria-expanded="false"{% if not home.hidden %} disabled{% endif %}>Hidden cards ({{ "{:,}".format(home.hidden) }})</button>
     <button type="button" class="pill-button" id="reset-layout">Reset layout</button>
-    <span class="bottom-count">{{ "{:,}".format(home.kept) }} kept, {{ "{:,}".format(home.remaining) }} rotating cards remaining</span>
+    <span class="bottom-count"><span data-count>{{ "{:,}".format(home.kept) }} kept, {{ "{:,}".format(home.remaining) }} rotating cards remaining</span>{% if home.missing %} ({{ "{:,}".format(home.missing) }} missing data){% endif %}</span>
   </div>
   <div id="hidden-cards" class="hidden-grid" hidden></div>
 </section>

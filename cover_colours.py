@@ -298,6 +298,21 @@ def edge_flags(image):
     return flags
 
 
+#: The ridgelines behind the spotlights: the page they are on, how much of the colour goes
+#: over it, and the OKLab lightness every one of them is drawn at.
+RIDGE = {'light': ('#F7F4EF', 0.40, 0.82), 'dark': ('#262523', 0.20, 0.33)}
+
+
+def ridge_line(colour, mode):
+    """`colour` as that theme's ridgelines: always the same lightness, so no cover makes them
+    strong behind the text or too pale to see. Worked out here and not in CSS, where a browser
+    without `oklch(from ...)` draws no lines at all."""
+    page, share, lightness = RIDGE[mode]
+    over, under = (np.array([int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]) for c in (colour, page))
+    _, a, b = lin_to_oklab(srgb_to_lin(over * share + under * (1 - share)))
+    return hexc(oklab_to_lin(np.array([lightness, a, b])))
+
+
 def accent_text(colour, mode):
     """`colour` as text on that theme's card at 4.5:1 or better: scaled darker in light
     (the boards' helper), raised in lightness at the same hue in dark."""

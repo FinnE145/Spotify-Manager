@@ -11,8 +11,8 @@
   <button type="button" role="menuitem" data-action="rotate">{{ icon("repeat", 16) }}<span>Put back in rotation</span></button>
   {% else %}
   <button type="button" role="menuitem" data-action="keep">{{ icon("pin", 16) }}<span>Always show</span></button>
-  {% if m.more %}<button type="button" role="menuitem" data-action="more">{{ icon("chevrons-up", 16) }}<span>Show more often</span></button>{% endif %}
-  {% if m.less %}<button type="button" role="menuitem" data-action="less">{{ icon("chevrons-down", 16) }}<span>Show less often</span></button>{% endif %}
+  <button type="button" role="menuitem" data-action="more"{% if not m.more %} hidden{% endif %}>{{ icon("chevrons-up", 16) }}<span>Show more often</span></button>
+  <button type="button" role="menuitem" data-action="less"{% if not m.less %} hidden{% endif %}>{{ icon("chevrons-down", 16) }}<span>Show less often</span></button>
   {% endif %}
   <button type="button" role="menuitem" data-action="hide">{{ icon("eye-off", 16) }}<span>Don't show again</span></button>
   <p class="menu-note" role="status" hidden></p>

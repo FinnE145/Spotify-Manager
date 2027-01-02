@@ -16,7 +16,7 @@
 {% if home.hero and home.hero.blur %}
 <div class="home-blur" aria-hidden="true"><img src="{{ home.hero.blur }}" alt=""><div class="scrim"></div></div>
 {% endif %}
-<main class="home-main" data-ask-keep="{{ "1" if home.ask_keep else "0" }}">
+<main class="home-main">
   {% if home.hero %}{% with hero = home.hero %}{% include "home/_hero.html" %}{% endwith %}{% endif %}
   {% if home.ridges %}{% include "home/_ridges.html" %}{% endif %}
   {% from "home/_menu.html" import menu %}

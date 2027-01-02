@@ -1,6 +1,7 @@
 {#- One spotlight (home-rest-G1.md §8): text beside its chart, over the ridgelines. -#}
 {% from "_icons.html" import icon %}
 {% from "home/_svg.html" import svg %}
+{% macro say(pieces) %}{% for mouse, touch in pieces %}{% if touch %}<span class="hint-hover">{{ mouse }}</span><span class="hint-tap">{{ touch }}</span>{% else %}{{ mouse }}{% endif %}{% endfor %}{% endmacro %}
 <section class="spot spot-{{ spot.place }}" data-card="{{ spot.key }}">
   {% if home.ridges %}<svg class="ridge-layer" aria-hidden="true" focusable="false" preserveAspectRatio="none"><use href="#ridges" width="100%" height="100%"/></svg>{% endif %}
   <div class="spot-body">
@@ -9,13 +10,13 @@
         {% if spot.note %}<span class="spot-note" tabindex="0" data-tip="The current visual of the week needs data you don't have yet; replaced with a random spotlight" aria-label="About this spotlight">{{ icon("info", 14) }}</span>{% endif %}
       </div>
       <h2 class="spot-title">{{ spot.title }}</h2>
-      <p class="spot-lede">{{ spot.lede }}</p>
+      <p class="spot-lede">{{ say(spot.lede) }}</p>
       <div class="spot-points">
         {% for p in spot.points %}
-        <div class="spot-point"><span class="num-dot">{{ p.n }}</span><div><b>{{ p.head }}</b> {{ p.body }}</div></div>
+        <div class="spot-point"><span class="num-dot">{{ p.n }}</span><div><b>{{ say(p.head) }}</b> {{ say(p.body) }}</div></div>
         {% endfor %}
       </div>
-      {% if spot.facts %}<p class="spot-facts">{{ spot.facts }}</p>{% endif %}
+      {% if spot.facts %}<p class="spot-facts">{{ say(spot.facts) }}</p>{% endif %}
       <div class="spot-buttons">
         <div class="spot-button-wrap">
           <button type="button" class="spot-button" data-request-open aria-expanded="false">Request a visual</button>

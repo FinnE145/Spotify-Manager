@@ -14,7 +14,7 @@ import db
 import home_view
 import listening
 from builders import days_ago, make_artist, make_generation, make_play, make_track
-from home_fixtures import NOW, at, cover_all, play, track
+from home_fixtures import NOW, at, cover, cover_all, play, track
 
 A = conftest.TEST_ACCOUNT_ID
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -114,6 +114,17 @@ def test_a_band_one_card_that_cannot_show_gives_its_place_to_a_curiosity(conn):
     assert kinds["strips"] == "strips"
 
 
+def test_a_two_row_card_that_cannot_show_gives_its_place_to_one_curiosity(conn):
+    # source: home-rest-G1.md §3.1 -- "in band 1 to a curiosity"; two in a slot two rows tall left holes
+    cover(conn, at(6, 13), at(6, 15, 12))
+    for i in range(12):
+        play(conn, track(conn, f"t{i}"), at(6, 14, 12, i))
+    page, _, _ = home_view.build_page(conn, A, NOW)
+    names = [s["slot"] for s in page["slots"]]
+    assert dict((s["slot"], s["kind"]) for s in page["slots"])["grid"] == "_curiosity"
+    assert len(names) == len(set(names))
+
+
 def test_the_page_asks_for_the_hero_cover_first(conn, cover_requests):
     # source: home-new-look-F.md §6.2 -- "A page never waits on it"
     cover_all(conn)
@@ -153,7 +164,7 @@ def test_the_palette_block_has_a_set_of_values_for_each_theme(conn):
     assert "--home-p1:#AA0000;" in root
     for block, mode in ((root, "light"), (dark, "dark")):
         names = re.findall(r"(--home-[a-z0-9-]+):(#[0-9A-F]{6});", block)
-        assert [n for n, _ in names] == ["--home-accent", "--home-accent-text", "--home-six",
+        assert [n for n, _ in names] == ["--home-accent", "--home-accent-text", "--home-ridge", "--home-six",
                                          "--home-p1", "--home-p2", "--home-p3", "--home-p4", "--home-p5"]
         card = cover_colours.hex_lin(cover_colours.THEME_CARD[mode])
         values = dict(names)
@@ -448,3 +459,92 @@ def test_a_flat_page_underlines_its_tab_and_sets_its_buttons_off(client):
     # Each with a value in both themes (§3).
     assert len(named) == 3 and all(tokens.count(f"  {name}: ") == 2 for name in named)
     assert "home-blur" not in client.get("/playlists").get_data(as_text=True)
+
+
+class _Page:
+    """What `pick_spotlights` reads of the page: whether a card can show."""
+
+    def __init__(self, *shown):
+        self.shows = lambda key: key in shown
+
+
+class _Choices:
+    def __init__(self, **states):
+        self.state = states.get
+
+
+def _week(key, scheduled=True, ended=()):
+    return home_view.visuals.Week("2026-06-15", key, scheduled, list(ended))
+
+
+@pytest.fixture
+def three_spotlights(monkeypatch):
+    """Two more cards that may be a spotlight, so there is something to choose from."""
+    monkeypatch.setattr(home_view, "SPOTLIGHTS", ("oddall", "every", "x", "y"))
+
+
+def test_a_weeks_visual_that_can_show_is_the_upper_spotlight(three_spotlights):
+    # source: home-rest-G1.md §9.3 -- the week's visual is the upper spotlight, and 33 the lower
+    assert home_view.pick_spotlights(_Page("oddall", "every", "x"), 1, _week("oddall", ended=["x"]), _Choices()) == (
+        {"key": "oddall", "scheduled": True, "replaced": False}, {"key": "every", "replaced": False})
+
+
+def test_a_weeks_visual_that_cannot_show_is_replaced_by_an_ended_one(three_spotlights):
+    # source: home-rest-G1.md §9.3, §9.4 -- the stand-in comes from ended visuals, never a hidden card or the lower
+    # spotlight's
+    pick = home_view.pick_spotlights(_Page("every", "x", "y"), 1, _week("oddall", ended=["every", "x", "y"]),
+                                     _Choices(x="hidden"))
+    assert pick == ({"key": "y", "scheduled": False, "replaced": True}, {"key": "every", "replaced": False})
+
+
+def test_with_no_visual_and_none_to_stand_in_there_is_no_upper_spotlight(three_spotlights):
+    # source: home-rest-G1.md §9.3 -- none finished, none shown; a card not offered as a spotlight never stands in
+    assert home_view.pick_spotlights(_Page("every", "albums", "x"), 1, _week(None, False, ["albums"]),
+                                     _Choices())[0] is None
+
+
+def test_the_lower_spotlight_has_a_stand_in_that_is_not_the_upper_one(three_spotlights):
+    # source: home-rest-G1.md §8, §9.4 -- 33 can't show for a small library
+    for account in range(8):
+        upper, lower = home_view.pick_spotlights(_Page("oddall", "x"), account,
+                                                 _week("oddall", ended=["oddall", "x"]), _Choices())
+        assert (upper["key"], lower) == ("oddall", {"key": "x", "replaced": False})
+
+
+def test_the_menu_offers_only_the_speeds_left():
+    # source: home-rest-G1.md §5.5 -- Show more often and Show less often stop at the ends
+    class Chosen(_Choices):
+        def __init__(self, speed):
+            super().__init__()
+            self.speed = lambda key: speed
+
+    layout = home_view.home_layout
+    menus = [home_view._menu("night", Chosen(s)) for s in (layout.SLOW, layout.SLOW + 1, layout.FAST)]
+    assert [(m["more"], m["less"]) for m in menus] == [(True, False), (True, True), (False, True)]
+    assert home_view._menu("sessions", Chosen(layout.SLOW)) is None
+
+
+@pytest.mark.parametrize("mode, lightness", [("light", 0.82), ("dark", 0.33)])
+@pytest.mark.parametrize("colour", ["#125CF8", "#000000", "#FFFF00", "#FFFFFF", "#007D58"])
+def test_ridgelines_are_one_lightness_whatever_the_cover(colour, mode, lightness):
+    # source: home-rest-G1.md §8.2 -- "always at OKLCH lightness 0.82 (light) or 0.33 (dark)"
+    line = cover_colours.ridge_line(colour, mode)
+    assert re.fullmatch("#[0-9A-F]{6}", line)
+    assert cover_colours.lin_to_oklab(cover_colours.hex_lin(line))[0] == pytest.approx(lightness, abs=0.006)
+
+
+def test_the_spotlights_ridgelines_are_plain_colours_for_both_themes():
+    # source: home-rest-G1.md §8.2 -- worked out in Python, so any browser draws them
+    css = home_view.colour_css((), [{"place": "upper", "ridge": "#125cf8"}])
+    light, dark = cover_colours.ridge_line("#125CF8", "light"), cover_colours.ridge_line(
+        cover_colours.lift("#125CF8", 4.0), "dark")
+    assert css == (f".spot-upper{{--ridge-line:{light}}}"
+                   f'[data-bs-theme="dark"] .spot-upper{{--ridge-line:{dark}}}')
+
+
+def test_the_brands_ridgeline_tokens_are_what_the_function_gives():
+    # source: home-rest-G1.md §8.2 -- the lower spotlight's are the brand colour's
+    from pathlib import Path
+    tokens = (Path(home_view.__file__).parent / "static/css/tokens.css").read_text()
+    assert re.findall(r"--ridge-brand: (#\w+);", tokens) == [
+        cover_colours.ridge_line("#007D58", "light"), cover_colours.ridge_line("#22A97A", "dark")]

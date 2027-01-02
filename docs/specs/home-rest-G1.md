@@ -42,9 +42,17 @@ coverage rules.
 - The admin's card page gives each card without data its requirement, not the account's own reason.
 - The hourly limit on request mail counts stored requests.
 - Shared formatting moved to a new `home_format.py`.
+- A visual finished in a week that had none goes up on the next load, not the next morning (owner, at verify).
+- A drop is stored as the place that puts the card ahead of the one it was dropped before. That is usually that card's
+  index, but not when a card with a place of its own keeps it while the rest close up.
 - The label over a spotlight's title is in sentence case, not capitals.
 - Each curiosity category is a **generator of many facts** with a bar for being notable, not one fact (§10).
-- Ridgelines are a little lighter than drawn in light mode.
+- Ridgelines are fainter than drawn, and one lightness in each theme whatever the cover.
+- Nothing in the card menu, the drag or the bottom bar reloads the page; the cards are fetched and swapped in (§6).
+- Dragging near the top or bottom edge scrolls the page (§6). Curiosities still can't be dragged (owner, at verify).
+- The rotating count is the cards on the page now, and says how many more are missing data (§7.2).
+- Every dot of *Every song you've loved* answers a hover (§8.4).
+- The navbar sticks for the whole page, on every page: `body` was exactly one window tall, which ended it there.
 - The handoff's `home_cache` and per-card endpoints are not built as listed; §12 and §13 are.
 
 ---
@@ -208,8 +216,13 @@ six fixed cards, rotating cards and kept cards move, between A and B too; curios
 band 1 don't.
 
 A press on the card's body that moves 6 px starts it; Escape cancels. The card follows the pointer and a line marks where
-it would land. On the drop the page posts the card and the card it was dropped before, and reloads in place at the same
-scroll position, so the server's packing is the only one. The dropped card is pinned to that place until it rotates out.
+it would land. Within 140 px of the top or bottom edge the page scrolls, faster the closer the pointer is (owner, at
+verify: a spotlight can fill the window).
+
+On the drop the page posts the card and the card it was dropped before, then fetches itself and puts the
+server's cards in place of its own, so the server's packing is the only one. *Don't show again*, *Bring back* and
+*Reset layout* do the same, and the card is dimmed until then; *Always show* and *Put back in rotation* move nothing, so
+only that card's pin and menu change. None reloads the page (owner, at verify). The dropped card is pinned to that place until it rotates out.
 
 **After dropping a rotating card**, a popover by it: `Always show this card?` / `It will rotate out eventually
 otherwise.` Buttons `Always show` and `Not now`, and a `Don't ask again` checkbox, saved with either button. The same
@@ -227,7 +240,9 @@ show, it only returns to the pool.
 
 ### 7.2 The bar
 `Hidden cards (n)`, `Reset layout`, and the line `x kept, y rotating cards remaining`. x is kept cards on the page, y the
-rotating ones on it now (owner: the places left on the page, not the pool).
+rotating ones on it now (owner: the places left on the page, not the pool). After it, `(n missing data)` counts the cards
+rotation could draw but for a window under 70% covered, and is left out at none (owner, at verify); hidden cards, and ones
+whose own rule isn't met, don't count. `home_data.WINDOWS` is the one list of those windows.
 
 **Reset layout** only undoes dragging: fixed cards go to their default places, dragged rotating cards join the flow, kept
 cards stay kept and take the next open places. Hidden cards and speeds are untouched. It asks twice, as the site's other
@@ -258,19 +273,24 @@ ending at the current week's Monday. Weeks not covered are empty rows.
   stroked, so it hides the lines behind it. It stretches to any width and height with strokes that don't scale.
 - Upper colour: the most vivid of the stored palettes' colours (`cover_palette`) of the covers the chart leads with, by the
   handoff's vividness score; the home accent when there are none. Lower: `--brand`.
-- Light: 50% of the colour over the page colour, where the handoff has 62% (owner: a little lighter). Dark: 30% over
-  `#131312`, the colour first lifted as the handoff says. The colours are values in the `<style>` block, mixed in CSS.
+- Light: 40% of the colour over the page colour, dark: 20%, the colour first lifted as the handoff says; then always at OKLCH
+  lightness 0.82 (light) or 0.33 (dark), so no cover makes the lines strong behind the text or too pale to see (owner, at
+  verify). Worked out in Python (`cover_colours.ridge_line`), since a browser without `oklch(from ...)` drew none.
 - Decoration: `aria-hidden`, no hover.
 
 ### 8.3 Spotlight-size charts
-A card marked S draws at 1,158 px wide, height chosen per card (41: 470, 33: 540), at 808 for 2 across, and at phone
-width. The same view function takes width and height. Only 41, 33 and the clock were drawn at this size; the others keep
+A card marked S draws at 1,158 px wide, height chosen per card (41: 470, 33: 540), at 808 **in the same shape** for 2 across
+(41: 4 songs a part instead of 6; the song its text names is always among them), and at phone width in a shape of its own,
+scaled evenly. The same view function takes width and height. Only 41, 33 and the clock were drawn at this size; the others keep
 their two-wide design with the room used for more rows or longer labels, never for bigger type.
 
 ### 8.4 33, *Every song you've loved*
 Lower spotlight from G1a on, with the design's sample text, its numbers filled in from the account. Needs 50 songs with 10
 or more plays and 70% coverage of the account's span. When it can't show, a random spotlight (§9.4) takes its place, or
 none does.
+
+Every dot answers a hover, not only songs with 25 or more plays; where dots overlap the most played one answers, and each
+still answers where it shows on its own (owner, at verify). The pointer has to be on a dot: there is no radius.
 
 ## 9. The visual of the week
 
@@ -311,8 +331,8 @@ A week is Monday 5 am to Monday 5 am, local to each account. The assignment is s
 - **Never turned on:** 41 is in the upper spotlight for everyone, labelled `Spotlight`.
 - **Turning it on** gives 41 the week starting the next Monday; until then nothing changes.
 - **Each later week** takes the first finished visual in the queue that hasn't run, when the first account reaches that
-  Monday. If none is finished the week has none, and is looked at again at each home day, so one finished on Tuesday goes
-  up the next morning.
+  Monday. If none is finished the week has none, and is looked at again at each load, so one finished on Tuesday goes up
+  the next time home is opened.
 - A visual runs once. Its week over, the card joins rotation.
 - **Turning it off** stops new weeks and removes one that hasn't started. The current one finishes, then the slot is an
   ordinary spotlight.
@@ -529,7 +549,8 @@ Admin: `/admin/visuals` with `/move`, `/finished`, `/weekly` and `/<key>/preview
 `/admin/home-cards`. Every change is in the admin log.
 
 **`/admin/home-cards`** shows every shipped card at every size with the admin's own data, ignoring rotation, hidden and
-weekly rules, grouped by session, with a card that has no data named and the reason given. It is how hovers are checked.
+weekly rules, the fixed cards and then the rotating ones, each named by its title and the spotlights also by their layout,
+with what a card needs where the admin's own plays have too little. It is how hovers are checked.
 
 ## 14. Cards: what differs from the handoff
 

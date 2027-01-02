@@ -33,6 +33,26 @@ def _shows(lib, lo, hi):
     return lib.share_covered(lo, hi) >= MIN_COVERAGE
 
 
+def _last(days):
+    return lambda lib, now: [(now - days * DAY, now)]
+
+
+#: The windows each rotating card needs 70% of, for the cards that need any: read by its
+#: builder and by the count of cards held back by missing data (home-rest-G1.md §7.2).
+WINDOWS = {
+    **dict.fromkeys(("night", "early", "scatter", "life1", "life2", "life3", "share30", "comeback", "known"),
+                    _last(30)),
+    "newfinds": _last(91), "oldest": _last(90), "cool": _last(91),
+    "slope": lambda lib, now: [(now - 30 * DAY, now), (now - 60 * DAY, now - 30 * DAY)],
+    "oddall": lambda lib, now: [(lib.plays[0].start, now)] if lib.plays else [],
+}
+
+
+def has_enough(key, lib, now):
+    """Whether there is enough data for the windows a rotating card draws."""
+    return key not in WINDOWS or all(_shows(lib, lo, hi) for lo, hi in WINDOWS[key](lib, now))
+
+
 def _gap_days(lib, lo, hi):
     """[(first uncovered local date, last)] for the gaps a day or longer."""
     clock = lib.clock
@@ -711,7 +731,7 @@ PARTS = (("Morning", "5 am to 12 pm", 5, 12), ("Afternoon", "12 to 5 pm", 12, 17
          ("Evening", "5 to 11 pm", 17, 23), ("Night", "11 pm to 5 am", 23, 29))
 ODD_MIN_PART, ODD_MIN_TOTAL, ODD_LIFT = 8, 20, 1.6
 ODD_ROWS = 6
-EVERY_SHOWN, EVERY_HOVER, EVERY_NEEDED = 10, 25, 50
+EVERY_SHOWN, EVERY_LOVED, EVERY_NEEDED = 10, 25, 50
 
 
 class _Window:
@@ -760,8 +780,7 @@ def _has_history(lib, conn, days):
 
 def build_part_of_day(lib, now, hours):
     """Card 14 and its sibling: songs played in `hours` far more than usual."""
-    lo = now - 30 * DAY
-    if not _shows(lib, lo, now):
+    if not has_enough("night", lib, now):
         return None
     window = _Window(lib, now, 30)
     plays = _counted(window.starting)
@@ -786,7 +805,7 @@ def build_part_of_day(lib, now, hours):
 
 def build_scatter(lib, now):
     """Card 19: each artist's minutes against the days they were played."""
-    if not _shows(lib, now - 30 * DAY, now):
+    if not has_enough("scatter", lib, now):
         return None
     window = _Window(lib, now, 30)
     minutes, days = defaultdict(float), defaultdict(set)
@@ -806,7 +825,7 @@ def build_scatter(lib, now):
 
 def build_lifelines(lib, now, copy):
     """Card 21, copy 0, 1 or 2: your songs ranked copy+1, copy+4, ... as each day's share."""
-    if not _shows(lib, now - 30 * DAY, now):
+    if not has_enough("life1", lib, now):
         return None
     window = _Window(lib, now, 30)
     plays = _counted(window.starting)
@@ -840,7 +859,7 @@ def build_lifelines(lib, now, copy):
 
 def build_share30(lib, now):
     """Card 23: the top 5% of artists, day by day, each day over the seven before it."""
-    if not _shows(lib, now - 30 * DAY, now):
+    if not has_enough("share30", lib, now):
         return None
     clock = lib.clock
     today = clock.day(now)
@@ -891,7 +910,7 @@ def build_share30(lib, now):
 def build_new_finds(lib, conn, now):
     """Card 25: the artists and songs first heard in the past 91 days."""
     lo = now - 91 * DAY
-    if not _shows(lib, lo, now) or not _has_history(lib, conn, 182):
+    if not has_enough("newfinds", lib, now) or not _has_history(lib, conn, 182):
         return None
     first_artist, first_song = {}, lib.first_counted()
     for p in lib.plays:
@@ -938,7 +957,7 @@ def _first_song(lib, artist_id):
 def build_oldest(lib, now):
     """Card 26: the longest-known songs still being played."""
     lo = now - 90 * DAY
-    if not _shows(lib, lo, now):
+    if not has_enough("oldest", lib, now):
         return None
     recent = _counted(lib.starting(lo, now))
     lately, by_song = Counter(p.song for p in recent), _by_song(recent)
@@ -959,7 +978,7 @@ def build_slope(lib, now):
     """Card 27: artists played much more, and much less, than the 30 days before."""
     now_lo, before_lo = now - 30 * DAY, now - 60 * DAY
     # Never backfilled: against a reached-back month the comparison would mislead.
-    if not _shows(lib, now_lo, now) or not _shows(lib, before_lo, now_lo):
+    if not has_enough("slope", lib, now):
         return None
     current, before = defaultdict(float), defaultdict(float)
     for lo, hi, into in ((now_lo, now, current), (before_lo, now_lo, before)):
@@ -980,7 +999,7 @@ def build_slope(lib, now):
 def build_cooling(lib, now):
     """Card 28: songs well down from their best week of the past 13."""
     lo = now - 91 * DAY
-    if not _shows(lib, lo, now):
+    if not has_enough("cool", lib, now):
         return None
     plays = _counted(lib.starting(lo, now))
     by_song = _by_song(plays)
@@ -1134,7 +1153,7 @@ def build_albums(lib, conn, now):
 def build_comebacks(lib, now):
     """Card 30: songs back this month after the longest breaks."""
     lo = now - 30 * DAY
-    if not _shows(lib, lo, now):
+    if not has_enough("comeback", lib, now):
         return None
     by_song = _by_song(_counted(lib.plays))
     gaps = lib.gaps(lib.plays[0].start, now)
@@ -1166,7 +1185,7 @@ def build_comebacks(lib, now):
 
 def build_known(lib, now):
     """Card 31: this month's top artists and how long they've been around."""
-    if not _shows(lib, now - 30 * DAY, now) or now - lib.plays[0].start < 730 * DAY:
+    if not has_enough("known", lib, now) or now - lib.plays[0].start < 730 * DAY:
         return None
     window = _Window(lib, now, 30)
     minutes = defaultdict(float)
@@ -1196,7 +1215,7 @@ def part_of(hour):
 
 def build_odd_all(lib, now):
     """Card 41: songs that land in one part of the day far more often than usual."""
-    if not lib.plays or not _shows(lib, lib.plays[0].start, now):
+    if not lib.plays or not has_enough("oddall", lib, now):
         return None
     plays = _counted(lib.plays)
     per, hours, parts_total = {}, {}, [0, 0, 0, 0]
@@ -1250,28 +1269,26 @@ def build_every(lib, conn, now):
                       "life": (p90 - days[0]).days, "last": days[-1]})
     if len(songs) < EVERY_NEEDED:
         return None
-    hover = [s for s in songs if s["n"] >= EVERY_HOVER]
+    loved = [s for s in songs if s["n"] >= EVERY_LOVED]
     for s in songs:
         s["name"] = lib.song_name(s["song"])
-        if s["n"] >= EVERY_HOVER:
-            line = _song_line(lib, s["song"], by_song)
-            s["artist"] = line["artist"]
+        s["artist"] = _song_line(lib, s["song"], by_song)["artist"]
 
     spans = []
     if generations.enabled(conn):
         spans = [dict(g, start=lib.clock.day(listening.parse(g["started_at"])))
                  for g in generations.generation_spans(conn) if g["started_at"] is not None]
-    for s in hover:
+    for s in songs:
         ended = [g for g in spans if g["start"] <= s["last"]]
         s["generation"] = ended[-1]["name"] if ended else None
-    big = min(hover, key=lambda s: (-s["n"], s["first"], str(s["song"]))) if hover else \
+    big = min(loved, key=lambda s: (-s["n"], s["first"], str(s["song"]))) if loved else \
         min(songs, key=lambda s: (-s["n"], s["first"], str(s["song"])))
     ge = None
     for g in spans:
-        ended = sum(1 for s in hover if 0 <= (s["p90"] - g["start"]).days <= 21)
+        ended = sum(1 for s in loved if 0 <= (s["p90"] - g["start"]).days <= 21)
         if ended >= 10 and (ge is None or ended > ge["n"]):
             ge = {"name": g["name"], "start": g["start"], "n": ended}
-    months = Counter(s["first"].replace(day=1) for s in hover)
+    months = Counter(s["first"].replace(day=1) for s in loved)
     dens = max(months, key=lambda m: (months[m], m), default=None)
     if dens is not None and months[dens] < 15:
         dens = None

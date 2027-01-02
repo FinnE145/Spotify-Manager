@@ -14,12 +14,12 @@
   <h1>Preview</h1>
   {% if home.ridges %}{% include "home/_ridges.html" %}{% endif %}
   {% if spot %}
-  {% for width in (1158, 808, 392) %}
-  <h2 class="h6 mt-3">Spotlight at {{ "{:,}".format(width) }}</h2>
+  {% for width, across in ((1158, "3 or 4 cards across"), (808, "2 cards across"), (392, "1 card across")) %}
+  <h2 class="h6 mt-3">Spotlight, {{ across }}</h2>
   <div class="preview-spot only-{{ width }}">{% include "home/_spotlight.html" %}</div>
   {% endfor %}
   {% else %}
-  <p class="text-body-secondary">No data for this card.</p>
+  <p class="text-body-secondary">Not enough in your plays for this card.</p>
   {% endif %}
   {% for d in cards %}{{ card(d) }}{% endfor %}
 </main>

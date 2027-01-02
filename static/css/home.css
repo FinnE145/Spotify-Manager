@@ -41,7 +41,7 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 /* Three tiles high even with fewer, since a list takes exactly this space. */
 .hero-side { width: 290px; min-height: 242px; flex: none; position: relative; display: flex; flex-direction: column; justify-content: flex-end; }
 .hero-tiles { display: flex; flex-direction: column; gap: 10px; }
-.hero-tile, .hero-list { border-radius: 18px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid var(--glass-edge); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.10); }
+.hero-tile, .hero-list { border-radius: 18px; background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid var(--glass-edge); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.10); }
 .hero-tile { height: 74px; display: flex; align-items: center; gap: 12px; padding: 10px; }
 [data-bs-theme="dark"] .hero-tile, [data-bs-theme="dark"] .hero-list { border-color: transparent; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26); }
 .thumb { width: 54px; height: 54px; flex: none; border-radius: 8px; object-fit: cover; }
@@ -54,7 +54,7 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 /* Not visibility: that takes focus from the tile that opened the list, which closes it. */
 .hero.listing .hero-tiles { opacity: 0; pointer-events: none; }
 /* Or the list's glass can still pick the tiles up behind it. */
-.hero.listing .hero-tile { backdrop-filter: none; background: none; box-shadow: none; }
+.hero.listing .hero-tile { -webkit-backdrop-filter: none; backdrop-filter: none; background: none; box-shadow: none; }
 /* 242 px, the three tiles: 2 of border, 20 of padding, a 20 px header and five 32 px rows 8 px apart. */
 .hero-list { position: absolute; inset: 0; z-index: 20; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .hero-list header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; height: 20px; line-height: 20px; white-space: nowrap; }
@@ -304,13 +304,17 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .menu-note { margin: 0; padding: 8px 12px; color: var(--muted); }
 .menu-note[hidden] { display: none; }
 
+/* Safari before 18 blurs only with the prefix, and no Safari has user-select without one. */
+
 /* -- spotlights (§8) ------------------------------------------------------------ */
 
 .spot { grid-column: 1 / -1; position: relative; padding: 72px 0; margin: 32px 0; min-width: 0; }
-.spot-upper { order: 95; --ridge: var(--home-accent, var(--accent)); }
-.spot-lower { order: 300; --ridge: var(--brand); }
-.spot { --ridge-line: color-mix(in srgb, var(--ridge) 50%, var(--page)); }
-[data-bs-theme="dark"] .spot { --ridge-line: color-mix(in srgb, var(--ridge) 30%, #131312); }
+.spot-upper { order: 95; }
+.spot-lower { order: 300; }
+/* The lines run behind the text, so they are always one lightness, whatever the cover's
+   colour: cover_colours.ridge_line works each colour out. */
+.spot { --ridge-line: var(--home-ridge, var(--ridge-brand)); }
+.spot-lower { --ridge-line: var(--ridge-brand); }
 .ridge-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ridge-layer { position: absolute; z-index: -1; left: 50%; top: -220px; width: 100vw; height: calc(100% + 440px); transform: translateX(-50%); pointer-events: none; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 28%, #000 72%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 28%, #000 72%, transparent 100%); }
 .ridge-fill { fill: var(--page); }
@@ -329,7 +333,7 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .spot-facts { font-size: 13px; line-height: 1.5; color: var(--muted); }
 .spot-buttons { display: flex; gap: 12px; margin-top: 6px; }
 .spot-button-wrap { flex: 1; position: relative; }
-.spot-button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; height: 44px; border-radius: 14px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-card); font: inherit; font-size: 14px; font-weight: 600; color: var(--home-p2, var(--brand)); cursor: pointer; }
+.spot-button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; height: 44px; border-radius: 14px; background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-card); font: inherit; font-size: 14px; font-weight: 600; color: var(--home-p2, var(--brand)); cursor: pointer; }
 [data-bs-theme="dark"] .spot-button { border-color: transparent; }
 .spot-menu { left: 0; bottom: 52px; width: 100%; min-width: 220px; }
 .request-box { left: 0; bottom: 52px; width: 320px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -338,14 +342,18 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 .request-status { margin: 0; color: var(--muted); }
 .request-status[hidden] { display: none; }
 .solid { align-self: flex-end; border: 0; border-radius: 10px; padding: 7px 16px; background: var(--ink); color: var(--card); font: inherit; font-weight: 600; cursor: pointer; }
-.spot-panel { flex: 0 1 auto; min-width: 0; padding: 28px; border-radius: 24px; background: color-mix(in srgb, var(--card) 74%, transparent); backdrop-filter: blur(18px); box-shadow: 0 24px 60px rgba(30, 26, 23, 0.08); }
+.spot-panel { flex: 0 1 auto; min-width: 0; padding: 28px; border-radius: 24px; background: color-mix(in srgb, var(--card) 74%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: 0 24px 60px rgba(30, 26, 23, 0.08); }
+/* A numbered marker sits on a cover's corner, half outside the chart. */
+.spot-panel svg.chart { overflow: visible; }
 .spot-panel .w808, .spot-panel .w392 { display: none; }
 
 /* -- the bottom of home (§7) ---------------------------------------------------- */
 
 .home-bottom { grid-column: 1 / -1; order: 900; margin-top: 16px; }
 .bottom-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
-.pill-button { border: 1px solid var(--card-border); border-radius: 999px; background: var(--card); color: var(--ink); padding: 8px 16px; font: inherit; font-size: 13px; font-weight: 600; box-shadow: var(--shadow-card); cursor: pointer; }
+/* The font draws "(0)" as a circled digit. */
+.pill-button { border: 1px solid var(--card-border); border-radius: 999px; background: var(--card); color: var(--ink); padding: 8px 16px; font: inherit; font-size: 13px; font-weight: 600; font-variant-ligatures: no-common-ligatures; box-shadow: var(--shadow-card); cursor: pointer; }
+.pill-button.primary { border-color: var(--ink); background: var(--ink); color: var(--card); }
 .pill-button:disabled { opacity: 0.5; cursor: default; }
 .pill-button.asking { outline: 2px solid var(--ink); }
 .bottom-count { font-size: 13px; color: var(--muted); }
@@ -362,9 +370,11 @@ body.home .topbar:not(.scrolled) { background: transparent; box-shadow: none; }
 
 .slot.dragging { z-index: 50; pointer-events: none; }
 .slot.dragging .hcard { box-shadow: 0 16px 44px rgba(0, 0, 0, 0.28); }
+/* Moved or hidden, until the server has answered with the new page. */
+.slot.waiting { opacity: 0.45; pointer-events: none; }
 .slot.drop-before::before { content: ""; position: absolute; left: -9px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--ink); }
 .slot.drop-after::after { content: ""; position: absolute; right: -9px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--ink); }
-body.home.is-dragging { user-select: none; cursor: grabbing; }
+body.home.is-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
 body.is-dragging .home-tip { display: none; }
 .ask-box { position: absolute; z-index: 45; top: 46px; left: 50%; transform: translateX(-50%); width: 290px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
 .ask-box p { margin: 0; }
@@ -435,5 +445,8 @@ body.home-admin .home-main { padding: 0 0 48px; }
 .preview-spot .spot { margin: 0; padding: 24px 0; }
 .preview-spot .ridge-layer { width: 100%; }
 .preview-spot .spot-body { flex-direction: column; }
+/* Drawn at its own size where that fits beside the sidebar, and scaled down where it doesn't. */
+.preview-spot .spot-panel { box-sizing: border-box; max-width: 100%; }
+.preview-spot .spot-panel svg.chart { display: block; max-width: 100%; height: auto; }
 .preview-spot .spot-panel .w1158, .preview-spot .spot-panel .w808, .preview-spot .spot-panel .w392 { display: none; }
 .preview-spot.only-1158 .spot-panel .w1158, .preview-spot.only-808 .spot-panel .w808, .preview-spot.only-392 .spot-panel .w392 { display: block; }

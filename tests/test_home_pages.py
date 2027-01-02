@@ -5,6 +5,7 @@ import json
 import logging
 
 import pytest
+from markupsafe import escape
 
 import app as app_module
 import conftest
@@ -14,7 +15,7 @@ import home_layout
 import home_view
 import visuals
 from builders import make_album
-from home_fixtures import at, cover_all, play, track
+from home_fixtures import at, cover, cover_all, play, track
 from test_admin import log_rows
 
 
@@ -60,8 +61,30 @@ def test_the_page_draws_rotating_cards_with_a_menu_and_counts_them(client, conn,
     assert body.count("data-rotating>") == len(flow)
     assert f"0 kept, {len(flow)} rotating cards remaining" in body
     assert "Hidden cards (0)" in body
-    assert act(client, flow[0], "keep").get_json() == {"ok": True}
-    assert f"1 kept, {len(flow) - 1} rotating cards remaining" in home(client)
+    kept = act(client, flow[0], "keep").get_json()
+    # Its pin and menu as the page would draw them, since the page doesn't load again.
+    assert kept["ok"] and "kept-pill" in kept["menu"] and 'data-action="rotate"' in kept["menu"]
+    body = home(client)
+    assert f"1 kept, {len(flow) - 1} rotating cards remaining" in body and kept["menu"] in body
+    back = act(client, flow[0], "rotate").get_json()["menu"]
+    assert "pin-badge" in back and 'data-action="keep"' in back and back in home(client)
+
+
+def test_the_bar_counts_the_cards_held_back_by_missing_data(client, conn):
+    # source: home-rest-G1.md §7.2 -- "(n missing data)" after the count: under 70% covered, not hidden, none at zero
+    cover(conn, at(1, 1, year=2024), at(5, 25, 12))
+    track(conn, "a")
+    play(conn, "a", at(5, 1, 9))
+    # The ten with a 30 day window; 90 and 91 days are still over 70% covered.
+    assert "rotating cards remaining</span> (10 missing data)</span>" in home(client)
+    act(client, "night", "hide")
+    assert act(client, "slope", "less").status_code == 200
+    conn.execute("INSERT INTO home_card (card_key, state) VALUES ('life1', 'hidden')")
+    conn.commit()
+    hidden = conn.execute("SELECT COUNT(*) FROM home_card WHERE state = 'hidden'").fetchone()[0]
+    assert f"({10 - hidden} missing data)" in home(client)
+    cover(conn, at(5, 25, 12), at(6, 15, 12))
+    assert "missing data)" not in home(client)
 
 
 def test_a_hidden_card_is_listed_drawn_and_can_come_back(client, conn, listened):
@@ -73,9 +96,24 @@ def test_a_hidden_card_is_listed_drawn_and_can_come_back(client, conn, listened)
     assert "Hidden cards (1)" in home(client)
     found = client.get("/api/home/hidden").get_json()
     assert f'data-card="{key}"' in found["html"] and "Bring back" in found["html"]
-    assert home_layout.CARDS[key].title in found["html"]
+    # Escaped as the page writes it: which card this is varies, and one title has an apostrophe.
+    assert str(escape(home_layout.CARDS[key].title)) in found["html"]
     act(client, key, "back")
     assert card_state(conn, key) is None and key in rotating(conn)
+
+
+def test_a_change_of_speed_answers_what_the_menu_offers_now(client, conn, listened):
+    # source: home-rest-G1.md §5.5 -- the page doesn't change, so the open menu learns from the answer
+    home(client)
+    key = rotating(conn)[0]
+    while home_layout.Chosen(conn).speed(key) > home_layout.SLOW + 1:
+        act(client, key, "less")
+    if home_layout.Chosen(conn).speed(key) == home_layout.SLOW:
+        act(client, key, "more")
+    assert act(client, key, "less").get_json() == {"ok": True, "more": True, "less": False}
+    menu = home(client).split(f'data-card="{key}"', 1)[1].split('class="menu-note"', 1)[0]
+    assert 'data-action="less" hidden>' in menu and 'data-action="more">' in menu
+    assert act(client, key, "more").get_json() == {"ok": True, "more": True, "less": True}
 
 
 @pytest.mark.parametrize("key, body, status, error", [
@@ -107,9 +145,8 @@ def test_a_drop_asks_to_keep_a_rotating_card_until_told_not_to(client, conn, lis
     assert client.post("/api/home/move", json=moved).get_json() == {"ok": True, "ask": True}
     assert client.post("/settings/home", data={"ask_keep": "0"}).status_code == 302
     assert client.post("/api/home/move", json=moved).get_json() == {"ok": True, "ask": False}
-    assert 'data-ask-keep="0"' in home(client)
     client.post("/settings/home", data={"ask_keep": ["0", "1"]})
-    assert 'data-ask-keep="1"' in home(client)
+    assert client.post("/api/home/move", json=moved).get_json() == {"ok": True, "ask": True}
     assert client.post("/settings/home", data={"ask_keep": "yes"}).status_code == 400
 
 
@@ -209,6 +246,21 @@ def test_a_key_is_forbidden_on_every_home_route(app, anon_client, admin_account)
         method = "GET" if "GET" in rule.methods else "POST"
         response = anon_client.open(path, method=method, headers=conftest.bearer(raw), json={})
         assert response.status_code == 403, path
+
+
+def test_the_admins_card_page_names_cards_by_title_and_whose_plays_they_are(conn, client, listened):
+    # source: home-rest-G1.md §13 -- each named by its title, the spotlights also by their layout
+    for n, hour in enumerate((13, 14, 18, 19, 22, 23)):  # two songs in each of three parts of the day, in Toronto
+        track(conn, f"odd{n}")
+        for minute in range(30):
+            play(conn, f"odd{n}", at(5, 10 + n, hour, minute))
+    conn.commit()
+    body = client.get("/admin/home-cards").get_data(as_text=True)
+    assert "Drawn from your account's plays." in body
+    for layout in ("3 or 4 cards across", "2 cards across", "1 card across"):
+        assert f"Songs out of their usual hours, {layout}</h3>" in body
+    assert "you&#39;ve loved: not enough in your plays. Needs" in body
+    assert "<code>" not in body and "oddall at" not in body
 
 
 def test_the_admin_pages_answer_and_record_what_is_changed(app, client, listened):
@@ -323,3 +375,35 @@ def test_a_failing_fetch_never_raises(conn, monkeypatch):
 
     monkeypatch.setattr(entities, "fetch_album_tracklist", fail)
     app_module._fetch_home_tracklists(conn.account_id, ["al"])
+
+
+def test_the_settings_switch_shows_what_is_stored(client, conn, listened):
+    # source: home-rest-G1.md §6 -- "Ask to keep a card after moving it, on by default"
+    def on():
+        body = client.get("/settings").get_data(as_text=True)
+        tag = next(t for t in body.split("<input")[1:] if 'name="ask_keep"' in t and "checkbox" in t)
+        return "checked" in tag.split(">")[0]
+
+    assert on()
+    client.post("/settings/home", data={"ask_keep": "0"})
+    assert not on()
+    client.post("/settings/home", data={"ask_keep": "1"})
+    assert on()
+
+
+def test_the_admins_arrows_move_a_visual_the_way_they_point(client, listened, monkeypatch):
+    # source: home-rest-G1.md §9.2 -- "position with up and down"
+    monkeypatch.setattr(visuals, "FILES", {k: visuals.Visual(None, k, "t", "l") for k in ("oddall", "b", "c")})
+
+    def order():
+        cat = db.connect_catalog()
+        try:
+            return [r["key"] for r in visuals.queue(cat)]
+        finally:
+            cat.close()
+
+    assert order() == ["oddall", "b", "c"]
+    client.post("/admin/visuals/move", data={"key": "b", "direction": "up"})
+    assert order() == ["b", "oddall", "c"]
+    client.post("/admin/visuals/move", data={"key": "oddall", "direction": "down"})
+    assert order() == ["b", "c", "oddall"]

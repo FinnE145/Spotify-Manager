@@ -1,8 +1,8 @@
 {#- A card drawn at every size it has, for the admin's pages (home-rest-G1.md §13). -#}
 {% macro card(d) %}
-<h3 class="h6 mt-3">{{ d.title }} <code>{{ d.key }}</code></h3>
+<h3 class="h6 mt-3">{{ d.title }}</h3>
 {% if not d.card %}
-<p class="text-body-secondary"><i class="bi bi-slash-circle"></i> No data. Needs {{ d.needs }}.</p>
+<p class="text-body-secondary"><i class="bi bi-slash-circle"></i> Not enough in your plays. Needs {{ d.needs }}.</p>
 {% else %}
 <div class="home-cards-row">
   {% set wide = d.card is mapping and "wide" in d.card %}

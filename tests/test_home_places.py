@@ -526,3 +526,197 @@ def test_a_key_the_code_no_longer_has_is_ignored(conn):
     conn.commit()
     flow, chosen = day(conn).layout()
     assert "gone" not in flow and chosen.hidden() == []
+
+
+# -- where cards land (§3.2, §5.5, §6) --------------------------------------------------------
+
+
+def page(conn, now=NOW, can=ALL, **more):
+    """{segment: [its cards in order]} as the page would show them now."""
+    flow, chosen = day(conn, now, can, **more).layout()
+    segments = hl.fill_segments(flow, chosen, shows(can), more.get("excluded", ()))[0]
+    return {n: [i.key for i in segments[n] if not i.curio] for n in "AB"}
+
+
+@pytest.mark.parametrize("state", ["kept", "dragged"])
+def test_a_fixed_card_dropped_on_a_placed_cards_place_takes_it(conn, state):
+    # source: home-rest-G1.md §3.2 -- "Two cards wanting one place: the one placed last wins", whichever kinds
+    # they are
+    target = next(k for k in page(conn)["B"][1:] if k not in FIXED)
+    if state == "kept":
+        hl.act(day(conn), target, "keep")
+    else:
+        hl.move(day(conn), target, "rising", "B")
+    hl.move(day(conn, NOW + 1), "share", target, "B")
+    b = page(conn)["B"]
+    assert b.index("share") == b.index(target) - 1
+
+
+def test_a_card_never_lands_behind_the_one_it_was_dropped_before(conn):
+    # source: home-rest-G1.md §6 -- "the page posts the card and the card it was dropped before", and "a line
+    # marks where it would land"
+    rng, landed = random.Random(7), 0
+    for trial in range(60):
+        for table in ("home_card", "home_day", "home_shown"):
+            conn.execute(f"DELETE FROM {table}")
+        conn.commit()
+        for step in range(4):
+            cards = page(conn, seed=trial)
+            key, segment = rng.choice(cards["A"] + cards["B"]), rng.choice("AB")
+            target = rng.choice([k for k in cards[segment] if k != key])
+            hl.move(day(conn, NOW + step), key, target, segment)
+            now = page(conn, seed=trial)[segment]
+            assert key in now
+            # A drop into the other segment can push the next card out of it.
+            if target in now:
+                assert now.index(key) < now.index(target), (trial, step, key, target, now)
+                landed += 1
+    assert landed > 150
+
+
+def test_a_drop_past_a_fixed_card_goes_ahead_of_the_card_named(conn):
+    # source: home-rest-G1.md §6 -- the clock keeps B 3 while the card after it closes up behind the one that left
+    conn.execute("INSERT INTO home_day (day, layout_json, made_at) VALUES ('2026-06-15', ?, 'x')",
+                 (json.dumps({"flow": ["night", "scatter", "life1", "early", "slope", "cool", "oldest", "newfinds"]}),))
+    conn.commit()
+    cards = page(conn)["B"]
+    assert cards.index("clock") == 3
+    key, target = cards[2], cards[4]
+    hl.move(day(conn), key, target, "B")
+    after = page(conn)["B"]
+    assert after.index(key) < after.index(target)
+
+
+def test_a_drop_at_the_end_is_the_last_card(conn):
+    # source: home-rest-G1.md §6 -- dropped after the last card
+    key = page(conn)["B"][1]
+    hl.move(day(conn), key, None, "B")
+    assert page(conn)["B"][-1] == key
+
+
+def placed(conn, key="scatter", state=None, seed=1):
+    """A flow card dragged to a place far from its turn in the flow; its (segment, index)."""
+    conn.execute("INSERT INTO home_day (day, layout_json, made_at) VALUES ('2026-06-15', ?, 'x')",
+                 (json.dumps({"flow": [key, "night", "life1", "early", "slope", "cool", "oldest", "newfinds"]}),))
+    conn.commit()
+    hl.move(day(conn), key, "rising", "B")
+    if state:
+        hl.act(day(conn), key, state)
+    return page(conn)["B"].index(key)
+
+
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("state", [None, "keep"])
+def test_hiding_a_placed_card_puts_the_newcomer_in_its_place(conn, state, seed):
+    # source: home-rest-G1.md §5.5 -- "Hidden: leaves now, and the next newcomer takes its place"
+    index = placed(conn, state=state)
+    before = page(conn)
+    hl.act(day(conn, seed=seed), "scatter", "hide")
+    after = page(conn)
+    was = before["A"] + before["B"]
+    assert after["A"] == before["A"] and len(after["B"]) == len(before["B"])
+    assert after["B"][index] not in was
+    assert after["B"][:index] + after["B"][index + 1:] == before["B"][:index] + before["B"][index + 1:]
+
+
+def test_a_dragged_card_that_stops_qualifying_is_replaced_there_and_forgets_its_place(conn):
+    # source: home-rest-G1.md §4 -- "replaced at once by the next newcomer, in the same place"; §6 -- "pinned to
+    # that place until it rotates out"
+    index = placed(conn)
+    before = page(conn)
+    after = page(conn, can=ALL - {"scatter"})
+    assert after["B"][index] not in before["A"] + before["B"]
+    assert after["B"][:index] == before["B"][:index]
+    assert (rows(conn)["scatter"]["segment"], rows(conn)["scatter"]["place"]) == (None, None)
+
+
+def test_a_dragged_card_in_a_spotlight_forgets_its_place_and_a_kept_one_does_not(conn):
+    # source: home-rest-G1.md §6 -- a place lasts until the card leaves the page; §8.1 -- Always show "puts it on
+    # the page once it leaves the spotlight"
+    placed(conn)
+    page(conn, excluded=("scatter",))
+    assert rows(conn)["scatter"]["segment"] is None
+    placed_night = page(conn)["B"][-1]
+    hl.move(day(conn), "night", placed_night if placed_night != "night" else "rising", "B")
+    hl.act(day(conn), "night", "keep")
+    page(conn, excluded=("night",))
+    assert rows(conn)["night"]["segment"] == "B"
+
+
+def test_bring_back_takes_a_dragged_cards_place_on_the_page(conn):
+    # source: home-rest-G1.md §7.1 -- "in the place of the rotating card that has been up longest"
+    index = placed(conn)
+    hl.act(day(conn), "night", "hide")
+    conn.execute("UPDATE home_shown SET since = '2026-01-01T00:00:00Z' WHERE card_key = 'scatter'")
+    conn.commit()
+    hl.act(day(conn), "night", "back")
+    after = page(conn)["B"]
+    assert after[index] == "night" and rows(conn)["scatter"]["segment"] is None
+
+
+def test_put_back_in_rotation_leaves_the_card_where_it_is(conn):
+    # source: home-rest-G1.md §5.5 -- "Put back in rotation" unpins it; nothing says it moves
+    placed(conn, state="keep")
+    before = page(conn)
+    hl.act(day(conn), "scatter", "rotate")
+    assert page(conn) == before and rows(conn)["scatter"]["segment"] is None
+
+
+def test_hiding_a_card_that_is_not_on_the_page_changes_nothing_on_it(conn):
+    # source: home-rest-G1.md §5.5 -- a newcomer takes the hidden card's place, and this one had none
+    before = page(conn)
+    away = next(k for k in hl.ROTATING if k in ALL and k not in before["A"] + before["B"])
+    hl.act(day(conn), away, "hide")
+    assert page(conn) == before
+
+
+@pytest.mark.parametrize("days, waits", [(14, True), (15, False)])
+def test_a_card_shown_in_the_last_fourteen_days_waits(conn, days, waits):
+    # source: home-rest-G1.md §5.2 -- "Cards shown in the last 14 days are skipped unless nothing else is left"
+    last = f"2026-06-{15 - days:02d}" if days < 15 else "2026-05-31"
+    conn.execute("INSERT INTO home_shown (card_key, since, last_day) VALUES ('night', NULL, ?)", (last,))
+    firsts = {hl.candidates(hl.Chosen(conn), (), "2026-06-15", random.Random(s))[0] for s in range(200)}
+    assert ("night" not in firsts) is waits
+
+
+def test_a_reset_on_a_new_day_still_makes_that_days_swap(conn):
+    # source: home-rest-G1.md §4 -- the first visit in a home day makes its layout
+    first, _ = day(conn).layout()
+    later = hl.reset(day(conn, NOW + DAY, seed=2))
+    assert len(set(first) - set(later)) == 1
+
+
+def test_a_day_with_more_cards_than_places_drops_the_one_up_longest(conn):
+    # source: home-rest-G1.md §4 -- the flow holds the cards on the page and no others
+    first, _ = day(conn).layout()
+    extra = [k for k in hl.ROTATING if k in ALL and k not in first][:2]
+    conn.execute("UPDATE home_day SET layout_json = ?", (json.dumps({"flow": first + extra}),))
+    conn.commit()
+    flow, _ = day(conn).layout()
+    now = page(conn)
+    assert set(flow) == set(now["A"] + now["B"]) - FIXED
+    assert len(flow) < len(first) + 2
+
+
+def test_hiding_a_kept_card_that_is_in_a_spotlight_moves_nothing(conn):
+    # source: home-rest-G1.md §8.1 -- a spotlight stays up; the card is only kept out of the grids
+    placed(conn, state="keep")
+    before = page(conn, excluded=("scatter",))
+    hl.act(day(conn, excluded=("scatter",)), "scatter", "hide")
+    assert page(conn, excluded=("scatter",)) == before
+    assert rows(conn)["scatter"]["state"] == "hidden"
+
+
+@pytest.mark.parametrize("wrong", ["itself", "other_segment", "away", "target_unknown", "bad_segment"])
+def test_a_drop_that_names_nothing_on_the_page_is_refused_and_changes_nothing(conn, wrong):
+    # source: home-rest-G1.md §6 -- the drop posts a card on the page and the card it was dropped before there
+    before = page(conn)
+    key, away = before["B"][1], next(k for k in hl.ROTATING if k in ALL and k not in before["A"] + before["B"])
+    args = {"itself": (key, key, "B"), "other_segment": (key, before["A"][1], "B"),
+            "away": (away, before["B"][0], "B"), "target_unknown": (key, "bogus", "B"),
+            "bad_segment": (key, before["B"][3], "Z")}[wrong]
+    with pytest.raises(hl.Refused) as refused:
+        hl.move(day(conn), *args)
+    conn.rollback()
+    assert refused.value.status == (400 if wrong in ("target_unknown", "bad_segment") else 409)
+    assert page(conn) == before and not rows(conn)

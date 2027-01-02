@@ -9,6 +9,7 @@ route turns it into a status. Any random choice takes its generator as an argume
 A key that is no longer in `CARDS` is ignored everywhere (§12).
 """
 
+import copy
 import json
 import random
 from datetime import datetime, timedelta, timezone
@@ -228,24 +229,26 @@ def fill_segments(flow, chosen, can_show, excluded=()):
     `flow` is the day's unkept rotating cards in order. Returns
     ({"A": [Item], "B": [Item]}, [flow keys not placed])."""
     excluded = set(excluded)
-    pinned = []  # (precedence, key, segment or None, place or None)
+    # (precedence, key, segment or None, place or None): the defaults first, then whatever was
+    # placed by hand in the order it was, so the one placed last wins (§3.2).
+    pinned = []
     for key in FIXED:
         if key not in excluded and can_show(key):
             moved = chosen.place(key)
             segment, place = moved or CARDS[key].fixed
-            pinned.append(((1 if moved else 0, chosen.set_at(key)), key, segment, place))
+            pinned.append(((1, chosen.set_at(key)) if moved else (0, ""), key, segment, place))
     for key in chosen.kept():
         # A kept card that cannot show lends its place to rotation (§5.6).
         if key not in excluded and can_show(key):
             where = chosen.place(key)
-            pinned.append(((2, chosen.set_at(key)), key, *(where or (None, None))))
+            pinned.append(((1, chosen.set_at(key)), key, *(where or (None, None))))
     loose = []
     for key in flow:
         if key in excluded:
             continue
         where = chosen.place(key)
         if where:
-            pinned.append(((2, chosen.set_at(key)), key, *where))
+            pinned.append(((1, chosen.set_at(key)), key, *where))
         else:
             loose.append(key)
     pinned.sort(key=lambda p: p[0])
@@ -378,12 +381,17 @@ def _recent(chosen, key, today):
     return (datetime.fromisoformat(today) - datetime.fromisoformat(last)).days <= RECENT_DAYS
 
 
+def in_rotation(chosen, excluded=(), ended=()):
+    """The cards rotation may draw, whether or not they have the data: not hidden, not in a
+    spotlight, and a weekly visual's only once its week is over (§5.1)."""
+    return [k for k in ROTATING if k not in excluded and chosen.state(k) != "hidden"
+            and (CARDS[k].debut != "visual" or k in ended)]
+
+
 def candidates(chosen, on_page, today, rng, excluded=(), ended=()):
     """The pool in the order newcomers are tried: a weighted draw, cards shown in the last
     14 days only after everything else, the one gone longest first (§5.2)."""
-    pool = [k for k in ROTATING
-            if k not in on_page and k not in excluded and chosen.state(k) not in ("kept", "hidden")
-            and (CARDS[k].debut != "visual" or k in ended)]
+    pool = [k for k in in_rotation(chosen, excluded, ended) if k not in on_page and chosen.state(k) != "kept"]
     fresh = [k for k in pool if not _recent(chosen, k, today)]
     out = []
     while fresh:
@@ -446,6 +454,25 @@ class Day:
                 return key
         return None
 
+    def replace(self, chosen, flow, key, newcomer):
+        """`newcomer` where `key` is on the page now; `key` leaves the flow. Returns a new
+        flow. `chosen` still holds `key`'s place.
+
+        The flow's order is not the page's: a card with a place of its own can be anywhere in
+        it. So for one of those the newcomer goes ahead of the next card the flow itself puts
+        on the page."""
+        flow = list(flow)
+        if key in flow and chosen.place(key) is None:
+            flow[flow.index(key)] = newcomer
+            return flow
+        segments, _ = fill_segments(flow, chosen, self.can_show, set(self.excluded) - {key})
+        page = [i.key for name in ("A", "B") for i in segments[name]]
+        after = page[page.index(key) + 1:] if key in page else []
+        flow = [k for k in flow if k != key]
+        following = next((k for k in after if k in flow and chosen.place(k) is None), None)
+        flow.insert(flow.index(following) if following else len(flow), newcomer)
+        return flow
+
     def settle(self, chosen, flow):
         """A card that can no longer show is replaced in its place; then the flow is
         grown or shrunk until the widths work out (§4). Returns a new flow."""
@@ -453,13 +480,12 @@ class Day:
         for key in list(flow):
             gone = chosen.state(key) in ("kept", "hidden") or key in self.excluded
             if gone or not self.can_show(key):
-                index = flow.index(key)
-                flow.remove(key)
                 # A kept card left the flow for its own place: nothing replaces it.
-                if chosen.state(key) != "kept":
-                    newcomer = self._newcomer(chosen, set(flow) | {key})
-                    if newcomer:
-                        flow.insert(index, newcomer)
+                newcomer = None if chosen.state(key) == "kept" else self._newcomer(chosen, set(flow))
+                if newcomer:
+                    flow = self.replace(chosen, flow, key, newcomer)
+                else:
+                    flow.remove(key)
         while True:
             segments, rest = fill_segments(flow, chosen, self.can_show, self.excluded)
             loose = [k for k in rest if chosen.place(k) is None]
@@ -490,11 +516,15 @@ class Day:
             newcomer = self._newcomer(chosen, set(flow) | {gone})
             if newcomer:
                 insert_at(flow, newcomer, self.rng)
-            # A dragged card loses its place when it rotates out.
-            if chosen.place(gone):
-                _set_card(self.conn, gone, segment=None, place=None, set_at=None)
-                chosen.rows[gone].update(segment=None, place=None, set_at=None)
+            # Before the page is settled, or it could come straight back pinned.
+            self._forget_place(chosen, gone)
         return self.settle(chosen, flow)
+
+    def _forget_place(self, chosen, key):
+        """A dragged card is pinned only until it leaves the page (§6)."""
+        if chosen.place(key):
+            _set_card(self.conn, key, segment=None, place=None, set_at=None)
+            chosen.rows[key].update(segment=None, place=None, set_at=None)
 
     def layout(self):
         """(flow, chosen). Reads without a lock; takes the write lock before it reads
@@ -521,7 +551,11 @@ class Day:
             self.rng.setstate(state)
 
     def save(self, chosen, flow):
-        """The day's row, and `home_shown` for what is now on the page."""
+        """The day's row, `home_shown` for what is now on the page, and no place for a
+        dragged card that has left it, whatever made it leave."""
+        for key in ROTATING:
+            if key not in flow and chosen.state(key) != "kept":
+                self._forget_place(chosen, key)
         self.conn.execute("DELETE FROM home_day WHERE day != ?", (self.today,))
         self.conn.execute(
             "INSERT INTO home_day (day, layout_json, made_at) VALUES (?, ?, ?) "
@@ -577,12 +611,9 @@ def act(day, key, action):
     elif action == "rotate":
         if state != "kept":
             raise Refused(409, "not_kept")
-        segments = fill_segments(flow, chosen, day.can_show, day.excluded)[0]
-        before = [i.key for name in ("A", "B") for i in segments[name]]
-        index = sum(1 for k in before[:before.index(key)] if k in flow) if key in before else len(flow)
-        _set_card(conn, key, state=None, segment=None, place=None, set_at=None)
         if not spot:
-            flow.insert(index, key)
+            flow = day.replace(chosen, flow, key, key)
+        _set_card(conn, key, state=None, segment=None, place=None, set_at=None)
     elif action in ("more", "less"):
         step = 1 if action == "more" else -1
         if state == "hidden" or not SLOW <= chosen.speed(key) + step <= FAST:
@@ -593,13 +624,13 @@ def act(day, key, action):
         if state == "hidden":
             raise Refused(409, "hidden_already")
         # A spotlight stays up; the card is only kept out of the grids and later ones.
-        index = flow.index(key) if key in flow else None
-        _set_card(conn, key, state="hidden", segment=None, place=None, set_at=None)
-        if index is not None:
-            flow.remove(key)
-            newcomer = day._newcomer(Chosen(conn), set(flow) | {key})
+        if key in flow or (state == "kept" and not spot and day.can_show(key)):
+            newcomer = day._newcomer(chosen, set(flow) | {key})
             if newcomer:
-                flow.insert(index, newcomer)
+                flow = day.replace(chosen, flow, key, newcomer)
+            elif key in flow:
+                flow.remove(key)
+        _set_card(conn, key, state="hidden", segment=None, place=None, set_at=None)
     else:  # back
         if state != "hidden":
             raise Refused(409, "not_hidden")
@@ -608,9 +639,8 @@ def act(day, key, action):
         if not spot and key not in flow and CARDS[key].debut != "spotlight" and day.can_show(key):
             if flow:
                 gone = day._longest(fresh, flow)
-                index = flow.index(gone)
-                flow[index] = key
-                _set_card(conn, gone, segment=None, place=None, set_at=None)
+                flow = day.replace(fresh, flow, gone, key)
+                day._forget_place(fresh, gone)
             else:
                 flow.append(key)
     chosen = Chosen(conn)
@@ -618,6 +648,28 @@ def act(day, key, action):
     day.save(chosen, flow)
     conn.commit()
     return flow
+
+
+def _landing(day, chosen, flow, key, before, segment, cards):
+    """The place that puts `key` where it was dropped among `cards`, the segment's others in
+    order. Usually `before`'s index. But a card with a place of its own holds it while the
+    rest close up behind the one that left, which can carry `before` past that index, so
+    each place is tried and the one that comes out nearest to the drop is taken: ahead of
+    `before` first, then with the fewest other cards on the wrong side."""
+    drop = cards.index(before) if before is not None else len(cards)
+    ahead = set(cards[:drop])
+    trial = {"state": chosen.state(key), "speed_shift": 0, "segment": segment, "set_at": _stamp(day.now)}
+
+    def off(place):
+        there = copy.copy(chosen)
+        there.rows = {**chosen.rows, key: {**trial, "place": place}}
+        items = fill_segments(flow, there, day.can_show, day.excluded)[0][segment]
+        page = [i.key for i in items if not i.curio]
+        at = page.index(key)
+        wrong = sum(1 for n, k in enumerate(page) if k in cards and (n < at) != (k in ahead))
+        return before in page[:at], wrong, abs(place - drop)
+
+    return min(range(len(cards) + 1), key=off)
 
 
 def move(day, key, before, segment):
@@ -636,7 +688,7 @@ def move(day, key, before, segment):
     cards = [i.key for i in segments[segment] if not i.curio and i.key != key]
     if before is not None and before not in cards:
         raise Refused(409, "not_on_page")
-    place = cards.index(before) if before is not None else len(cards)
+    place = _landing(day, chosen, flow, key, before, segment, cards)
     _set_card(conn, key, segment=segment, place=place, set_at=_stamp(day.now))
     chosen = Chosen(conn)
     flow = day.settle(chosen, flow)

@@ -1059,11 +1059,12 @@ def editing(f):
     days = {p: v for p, v in _change_days(f).items() if p != lists.catch_all and p not in lists.generation}
     spans = {p: (max(v) - min(v)).days for p, v in days.items()}
     prefix = f"Besides {_name(lists.names[lists.catch_all])}, " if lists.catch_all in lists.names else ""
+    you = "you" if prefix else "You"
     out = []
     long = _clear_winner(spans)
     if long is not None and spans[long] >= 365:
         years = spans[long] // 365
-        out.append(Fact("editing", "span", f"{prefix}you kept changing {_name(lists.names[long])} for",
+        out.append(Fact("editing", "span", f"{prefix}{you} kept changing {_name(lists.names[long])} for",
                         years, _n(years, "year"), f"from {month_year(min(days[long]))} to "
                         f"{month_year(max(days[long]))}", ("playlist", long)))
     counts = {p: len(v) for p, v in days.items()}
@@ -1105,13 +1106,13 @@ def added_in_a_day(f):
             by_day[f.lib.clock.day(listening.parse(added))][playlist].add(song)
     totals = {}
     for day, per in by_day.items():
-        n = 0
+        new = set()  # a song put in two playlists is one song
         for playlist, songs in per.items():
             # A copy of a whole playlist is not adding songs.
             if not any(songs <= lists.live.get(other, set()) and len(songs) > 1 and other != playlist
                        for other in lists.live):
-                n += len(songs)
-        totals[day] = n
+                new |= songs
+        totals[day] = len(new)
     return [Fact("added_in_a_day", d.isoformat(), "You added", fmt_int(totals[d]), "songs",
                  f"to your playlists on {date_long(d)}, not counting copies of whole playlists")
             for d in _top(totals, 5, 40)]

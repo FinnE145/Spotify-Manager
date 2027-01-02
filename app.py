@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
 
-from flask import Flask, abort, flash, g, jsonify, make_response, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, get_template_attribute, jsonify, make_response, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 import api
@@ -518,7 +518,14 @@ def create_app():
         except home_layout.Refused as e:
             db.get_db().rollback()
             return _refused(e)
-        return jsonify(ok=True)
+        # No card moves for these, so the page keeps its cards and only changes this one's menu.
+        more = {}
+        if action in ("more", "less"):
+            more = home_view.speed_offers(db.get_db(), key)
+        elif action in ("keep", "rotate"):
+            menu = get_template_attribute("home/_menu.html", "menu")
+            more = {"menu": str(menu(home_view.card_menu(db.get_db(), key)))}
+        return jsonify(ok=True, **more)
 
     @app.route("/api/home/move", methods=["POST"], endpoint="api_home_move")
     def api_home_move():
@@ -2127,7 +2134,7 @@ def create_app():
     @_admin_only
     def admin_home_cards():
         conn = db.get_db()
-        sessions = [("F", list(home_layout.FIXED)), ("G1a", list(home_layout.ROTATING))]
+        sessions = [("Fixed cards", list(home_layout.FIXED)), ("Rotating cards", list(home_layout.ROTATING))]
         groups, styles = [], []
         for name, keys in sessions:
             cards, css = home_view.draw_all(conn, g.account_id, keys)
@@ -2135,6 +2142,7 @@ def create_app():
             styles.append(css)
         spots, spot_css, ridges = home_view.draw_spotlights(conn, g.account_id)
         return render_template("admin_home_cards.html", active="admin_home_cards", groups=groups, spots=spots,
+                               titles={key: card.title for key, card in home_layout.CARDS.items()},
                                css="".join(styles) + spot_css, home={"ridges": ridges})
 
     @app.route("/admin/errors", endpoint="admin_errors")

@@ -14,14 +14,21 @@
    must keep owning them: hardcoding them here is what silently masked dark
    mode -- the attribute was set, the theme was active, and the page still
    painted white. Only the box-model bits Symr needs survive. */
-html, body {
+html {
   height: 100%;
+}
+
+/* At least the window's height, and never exactly it: the navbar sticks only as far down as
+   its parent reaches, so a body one window tall lets it scroll away after one window. */
+body {
+  min-height: 100%;
   margin: 0;
 }
 
 /* Immersive pages (the canvas) fill the viewport and never scroll the
    document; ordinary pages get default flow and scroll normally. */
 body.immersive {
+  height: 100%;
   overflow: hidden;
   display: flex;
   flex-direction: column;

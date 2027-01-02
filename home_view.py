@@ -1278,6 +1278,15 @@ def view_odd_all(data, borders, form):
                    gap_tip(data["gaps"], years=True))
 
 
+def _spot_rows(data, part, most):
+    """The first `most` songs of a part, the one the text names always among them."""
+    rows = data["parts"][part]
+    best_part, best_row = data["best"]
+    if part == best_part and best_row >= most:
+        return rows[:most - 1] + [rows[best_row]]
+    return rows[:most]
+
+
 def _marker(k, x, y):
     return [circle(x, y, 12, "f-ink"), text(x, y + 4.5, str(k), 12, "f-marker", "middle", 700)]
 
@@ -1294,20 +1303,24 @@ def odd_points(data):
 
 
 def view_odd_spot(data, borders, width, markers):
-    """The spotlight's chart at 1,158 (470 high), 808 (2 across) or 392 (a phone, parts
-    stacked). `markers` is the point names to number, in order."""
+    """The spotlight's chart at 1,158 by 470, at 808 (2 across) in the same shape with four
+    songs a part, or at 392 (a phone, parts stacked, three). `markers` is the point names to
+    number, in order."""
     marks = []
     names = [p[0] for p in home_data.PARTS]
     numbered = {name: i + 1 for i, name in enumerate(markers)}
-    best_part, best_row = data["best"]
+    most = 6 if width > 1000 else 4 if width >= 800 else 3
+    best_part, best_row = data["best"][0], min(data["best"][1], most - 1)
     if width >= 800:
         col = (width - 3 * 28) / 4
+        # Two across, the hours and the share only just fit on one line, with no marker between.
+        of_plays = "of your plays" if width > 1000 else "of plays"
         for part, rows in enumerate(data["parts"]):
             x = part * (col + 28)
             marks += [text(x, 16, names[part], 16, "f-ink", weight=700),
                       text(x, 36, home_data.PARTS[part][1], 12),
-                      text(x + col, 36, f"{fmt_pct(data['base'][part])} of your plays", 12, anchor="end")]
-            for i, row in enumerate(rows):
+                      text(x + col, 36, f"{fmt_pct(data['base'][part])} {of_plays}", 12, anchor="end")]
+            for i, row in enumerate(_spot_rows(data, part, most)):
                 y = 56 + 66 * i
                 chars = 21 if width > 1000 else 14
                 bar = col - 54 - 44
@@ -1322,9 +1335,9 @@ def view_odd_spot(data, borders, width, markers):
                                y + 51, "s-ink", 1.6, passive=True),
                           text(x + col, y + 48, fmt_pct(row["share"]), 13, "f-brand dnum", "end", 600,
                                passive=True)]
-        spots = {"share": (col - 122, 31), "best": (best_part * (col + 28) + 2, 56 + best_row * 66 + 2),
+        spots = {"share": (col - 122, 31) if width > 1000 else (col - 12, 11), "best": (best_part * (col + 28) + 2, 56 + best_row * 66 + 2),
                  "night": (3 * (col + 28) + 62, 11)}
-        height = 470
+        height = round(width * 470 / 1158)
     else:
         y = 0
         for part, rows in enumerate(data["parts"]):
@@ -1332,7 +1345,7 @@ def view_odd_spot(data, borders, width, markers):
                       text(0, y + 36, home_data.PARTS[part][1], 12),
                       text(width, y + 36, f"{fmt_pct(data['base'][part])} of your plays", 12, anchor="end")]
             bar = width - 54 - 50
-            for i, row in enumerate(rows[:3]):
+            for i, row in enumerate(_spot_rows(data, part, most)):
                 top = y + 48 + 58 * i
                 marks.append(rect(-4, top - 4, width + 8, 54, "hit", 8, tip=_part_hover(row, part)))
                 marks += tile(0, top, 44, row["picture"], clean(row["name"]), borders, 7, passive=True)
@@ -1348,7 +1361,7 @@ def view_odd_spot(data, borders, width, markers):
             y += 48 + 58 * min(3, len(rows)) + 22
         night_top = sum(48 + 58 * min(3, len(r)) + 22 for r in data["parts"][:3])
         best_top = sum(48 + 58 * min(3, len(r)) + 22 for r in data["parts"][:best_part])
-        spots = {"share": (width - 136, 11), "best": (2, best_top + 48 + 58 * min(best_row, 2) + 2),
+        spots = {"share": (width - 136, 11), "best": (2, best_top + 48 + 58 * best_row + 2),
                  "night": (64, night_top + 11)}
         height = y - 22
     for name, k in numbered.items():
@@ -1369,9 +1382,9 @@ def every_points(data):
 
 
 def view_every_spot(data, width, markers):
-    """Card 33's scatter at 1,158 (540), 808 (500) or 392 (420) wide."""
-    height = {1158: 540, 808: 500}.get(width, 420)
+    """Card 33's scatter at 1,158 by 540, at 808 in the same shape, or at 392 by 420."""
     big = width >= 800
+    height = round(width * 540 / 1158) if big else 420
     today = data["today"]
     d0 = data["start"].replace(day=1)
     d1 = date(today.year + 1, 1, 1)
@@ -1397,17 +1410,14 @@ def view_every_spot(data, width, markers):
     most = max(s["n"] for s in data["songs"])
     rmax = 10 if width >= 900 else 8 if width >= 800 else 6
     opacity = 0.25 if data["drawn"] >= 600 else 0.35
-    for s in sorted(data["songs"], key=lambda s: -s["n"]):
-        more = {}
-        if s["n"] >= home_data.EVERY_HOVER and s["first"] >= d0:
-            rows = [f"{fmt_int(s['n'])} plays, found {date_short(s['first'])}, {s['first'].year}"]
-            if s["generation"]:
-                rows.append(("Last in", f"{s['generation']}, {date_short(s['last'])}"))
-            more["tip"] = tip(f"{s['name']}{MIDDOT}{s['artist']}", *rows)
-        else:
-            more["passive"] = True
+    # Every dot answers a hover, and the one drawn last is the one under the pointer, so the
+    # most played go on top. They are all one colour and opacity: the order doesn't show.
+    for s in sorted(data["songs"], key=lambda s: s["n"]):
+        rows = [f"{fmt_int(s['n'])} plays, found {date_short(s['first'])}, {s['first'].year}"]
+        if s["generation"]:
+            rows.append(("Last in", f"{s['generation']}, {date_short(s['last'])}"))
         marks.append(circle(xd(s["first"]), yd(s["life"]), 1.6 + rmax * math.sqrt(s["n"] / most), "f-brand",
-                            o=opacity, **more))
+                            o=opacity, tip=tip(f"{s['name']}{MIDDOT}{s['artist']}", *rows)))
     numbered = {name: i + 1 for i, name in enumerate(markers)}
     if big and "dot" in numbered:
         marks += _marker(numbered["dot"], xd(data["big"]["first"]) + 24, yd(data["big"]["life"]) - 22)
@@ -1465,6 +1475,7 @@ def palette_css(light):
         values = {
             "--home-accent": colours[0],
             "--home-accent-text": cover_colours.accent_text(colours[0], mode),
+            "--home-ridge": cover_colours.ridge_line(colours[0], mode),
             "--home-six": cover_colours.sixth_colour(colours, card, light=mode == "light")[0],
             **{f"--home-p{i + 1}": c for i, c in enumerate(colours)},
         }
@@ -1480,8 +1491,6 @@ def palette_css(light):
 ORDER = ("year", "week", "strips", "cloud", "grid", "wheel", "generation", "weekly", "once",
          "artist_ranks", "song_ranks")
 BAND_ONE = ORDER[:9]
-#: A fixed card two rows tall, whose place takes two curiosities.
-TALL_SLOTS = ("cloud", "grid")
 MOST_CURIOSITIES = 5
 #: The curiosity of band 1.
 ONCE = "once"
@@ -1694,6 +1703,21 @@ def visual_markers(key, data):
     return odd_points(data) if key == "oddall" else []
 
 
+_HOVER = re.compile(r"\b([Hh])over\b")
+
+
+def hover_words(words, values=None):
+    """[(with a mouse, without one)] pieces of a spotlight's text: "hover" reads "tap" where
+    there is no hover (§8.1), and CSS shows one of the two. The words are looked for before
+    the names are filled, so a song called Hover keeps its title."""
+    out, at = [], 0
+    for m in _HOVER.finditer(words):
+        out += [(words[at:m.start()], None), (m[0], "Tap" if m[1] == "H" else "tap")]
+        at = m.end()
+    out.append((words[at:], None))
+    return [(visuals.fill(a, values or {}), b) for a, b in out if a]
+
+
 def visual_spot(key, data, palettes, visual):
     """A visual's spotlight from its file: the text, filled, and its charts."""
     markers = visual_markers(key, data)
@@ -1702,9 +1726,9 @@ def visual_spot(key, data, palettes, visual):
     points = [p for p in visual.points if p.get("marker") in markers]
     shown = [p["marker"] for p in points]
     return {
-        "title": visuals.fill(visual.title, values), "lede": visuals.fill(visual.lede, values),
-        "facts": visuals.fill(visual.facts, values),
-        "points": [{"n": i, "head": visuals.fill(p["head"], values), "body": visuals.fill(p["body"], values)}
+        "title": visuals.fill(visual.title, values), "lede": hover_words(visual.lede, values),
+        "facts": hover_words(visual.facts, values),
+        "points": [{"n": i, "head": hover_words(p["head"], values), "body": hover_words(p["body"], values)}
                    for i, p in enumerate(points, 1)],
         "charts": {width: view_odd_spot(data, palettes, width, shown) for width in SPOT_WIDTHS},
     }
@@ -1731,11 +1755,12 @@ def every_spot(data):
                           "stack reaches to tell which finds lasted.")
     return {
         "title": "Every song you've loved",
-        "lede": "Every song you've played 10 times or more, all on one chart. It's a map of how you find music "
-                "and how you wear it out, and it moves a little every day.",
-        "facts": f"{fmt_int(data['drawn'])} songs drawn. Songs with 25+ plays answer a hover, and near a cluster "
-                 "the most played one takes it.",
-        "points": [{"n": i, "head": words[m][0], "body": words[m][1]} for i, m in enumerate(markers, 1)],
+        "lede": hover_words("Every song you've played 10 times or more, all on one chart. It's a map of how you "
+                            "find music and how you wear it out, and it moves a little every day."),
+        "facts": hover_words(f"{fmt_int(data['drawn'])} songs drawn. Hover any dot for its song; where dots "
+                             "overlap, it's the most played one."),
+        "points": [{"n": i, "head": [(words[m][0], None)], "body": [(words[m][1], None)]}
+                   for i, m in enumerate(markers, 1)],
         "charts": {width: view_every_spot(data, width, markers) for width in SPOT_WIDTHS},
     }
 
@@ -1856,19 +1881,33 @@ def colour_css(colours, spots):
                 out.append(f'[data-bs-theme="dark"] .{name}{{fill:{dark}}}')
     for spot in spots:
         if spot and spot["ridge"]:
-            dark = cover_colours.lift(spot["ridge"].upper(), 4.0)
-            out.append(f".spot-{spot['place']}{{--ridge:{spot['ridge']}}}")
-            if _HEXISH.fullmatch(dark):
-                out.append(f'[data-bs-theme="dark"] .spot-{spot["place"]}{{--ridge:{dark}}}')
+            colour = spot["ridge"].upper()
+            light = cover_colours.ridge_line(colour, "light")
+            dark = cover_colours.ridge_line(cover_colours.lift(colour, 4.0), "dark")
+            out.append(f".spot-{spot['place']}{{--ridge-line:{light}}}")
+            out.append(f'[data-bs-theme="dark"] .spot-{spot["place"]}{{--ridge-line:{dark}}}')
     return "".join(out)
 
 
 def _menu(key, chosen):
     if not home_layout.CARDS[key].rotating:
         return None
+    return {"key": key, "kept": chosen.state(key) == "kept", **_offers(key, chosen)}
+
+
+def _offers(key, chosen):
     speed = chosen.speed(key)
-    return {"key": key, "kept": chosen.state(key) == "kept", "more": speed < home_layout.FAST,
-            "less": speed > home_layout.SLOW}
+    return {"more": speed < home_layout.FAST, "less": speed > home_layout.SLOW}
+
+
+def card_menu(conn, key):
+    """What a rotating card's pin and menu are drawn from, as they are now."""
+    return _menu(key, home_layout.Chosen(conn))
+
+
+def speed_offers(conn, key):
+    """Whether a card's menu offers *Show more often* and *Show less often* now (§5.5)."""
+    return _offers(key, home_layout.Chosen(conn))
 
 
 def _spot_keys(upper, lower):
@@ -1973,14 +2012,15 @@ def build_page(conn, account_id, now=None, rng=None):
     flow, chosen = day.layout()
     segments, _ = home_layout.fill_segments(flow, chosen, page.shows, day.excluded)
 
-    # Band 1: a card that cannot show gives its place to a curiosity (§3.1).
+    # Band 1: a card that cannot show gives its place to a curiosity (§3.1), one whatever the
+    # place's height: it takes the slot's own span, so the rows stay as full as with the card.
     band, missing = [], []
     for name in ORDER:
         if name == ONCE:
-            missing.append((ONCE, False))
+            missing.append(ONCE)
         elif not page.shows(name):
             if name in BAND_ONE:
-                missing += [(name, name in TALL_SLOTS)] * (2 if name in TALL_SLOTS else 1)
+                missing.append(name)
         else:
             band.append(name)
     curio_items = [i.key for side in ("A", "B") for i in segments[side] if i.curio]
@@ -1996,7 +2036,7 @@ def build_page(conn, account_id, now=None, rng=None):
         if name in band:
             template, card = page.card(name)
             slots.append({"slot": name, "kind": template, "card": card, "menu": None})
-    for name, _ in missing:
+    for name in missing:
         if queue:
             slots.append({"slot": name, "kind": "_curiosity", "card": curiosity_card(queue.pop(0)), "menu": None})
     for side in ("A", "B"):
@@ -2042,7 +2082,10 @@ def build_page(conn, account_id, now=None, rng=None):
     menus = [s["menu"] for s in slots if s["menu"]]
     home = {"hero": hero, "slots": slots, "upper": upper_ctx, "lower": lower_ctx, "ridges": ridges,
             "kept": sum(1 for m in menus if m["kept"]), "remaining": sum(1 for m in menus if not m["kept"]),
-            "hidden": len(chosen.hidden()), "ask_keep": db.get_meta(conn, "home_ask_keep") != "0",
+            # Held back by gaps in the plays, not by a rule of the card's own.
+            "missing": sum(1 for k in home_layout.in_rotation(chosen, day.excluded, day.ended)
+                           if not home_data.has_enough(k, data.lib(conn), now)),
+            "hidden": len(chosen.hidden()),
             "today": today}
     albums = data.built.get("albums")
     return home, css, (albums or {}).get("wanted", [])

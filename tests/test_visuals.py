@@ -288,3 +288,50 @@ def test_a_request_is_marked_done_and_open_again(cat):
     visuals.set_done(cat, ident, False, NOW)
     assert visuals.requests(cat)[0]["done_at"] is None
     assert visuals.set_done(cat, ident + 1, True, NOW) is False
+
+
+# -- the queue, the week and the limits at their edges ------------------------------------------------
+
+
+def test_a_week_with_none_finished_has_none_and_off_gives_it_none(cat):
+    # source: home-rest-G1.md §9.3 -- "Turning it off stops new weeks"; "If none is finished the week has none"
+    some = files("oddall", "b")
+    visuals.set_weekly(cat, True, "2026-06-10")
+    assert week(cat, "2026-06-15", some)[1] == "oddall"
+    visuals.set_weekly(cat, False, "2026-06-16")
+    assert week(cat, "2026-06-22", some) == ("2026-06-22", None, False, ["oddall"])
+    assert cat.execute("SELECT COUNT(*) FROM visual_week").fetchone()[0] == 1
+
+
+def test_the_queue_numbers_its_rows_from_one_and_says_when_each_ran(cat):
+    # source: home-rest-G1.md §9.2 -- "in order: position with up and down, ... the week it ran"
+    some = files("a", "b", "c")
+    visuals.queue(cat, some)
+    visuals.move(cat, "c", True, some)
+    cat.execute("INSERT INTO visual_week (week_start, card_key) VALUES ('2026-06-15', 'c')")
+    assert [(r["key"], r["position"], r["week"]) for r in visuals.queue(cat, some)] == [
+        ("a", 1, None), ("c", 2, "2026-06-15"), ("b", 3, None)]
+
+
+def test_a_request_leaves_the_day_after_24_hours(cat):
+    # source: home-rest-G1.md §11 -- three a day an account
+    for n in range(3):
+        assert add(cat, when=NOW + n) == ("stored", True)
+    assert add(cat, when=NOW + 86399) == ("limit", False)
+    assert add(cat, account=2, when=NOW + 86399) == ("stored", True)
+    assert add(cat, when=NOW + 86400) == ("stored", True)
+
+
+def test_a_mail_leaves_the_hour_after_an_hour(cat):
+    # source: home-rest-G1.md §11 -- ten mails an hour
+    for n in range(visuals.MAILS_PER_HOUR):
+        assert add(cat, account=n + 1, when=NOW) == ("stored", True)
+    assert add(cat, account=50, when=NOW + 3599) == ("stored", False)
+    assert add(cat, account=51, when=NOW + 3600)[1] is True
+
+
+def test_requests_are_listed_newest_first(cat):
+    # source: home-rest-G1.md §11 -- the admin's list, newest first
+    add(cat, text="one")
+    add(cat, account=2, text="two")
+    assert [r["text"] for r in visuals.requests(cat)] == ["two", "one"]

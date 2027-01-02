@@ -84,6 +84,7 @@
   --chip-bg: rgba(255, 255, 255, 0.72);
   --mark: #016E4D;
   --brand: #007D58;
+  --ridge-brand: #A0D1BF; /* cover_colours.ridge_line(--brand) */
   --brand-rgb: 0, 125, 88;
   --secondary: #2F5D8C;
   --accent: #E8340F;
@@ -139,6 +140,7 @@
   --chip-bg: rgba(12, 11, 10, 0.50);
   --mark: #3DD6A3;
   --brand: #22A97A;
+  --ridge-brand: #223C31; /* cover_colours.ridge_line(--brand) */
   --brand-rgb: 34, 169, 122;
   --secondary: #6E9BD6;
   --accent: #FA3517;

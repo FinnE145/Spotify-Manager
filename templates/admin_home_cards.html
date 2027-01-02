@@ -12,16 +12,17 @@
 {% block admin_content %}
 <main class="page admin-wide home-main">
   <h1>Home cards</h1>
+  <p class="text-body-secondary">Drawn from your account's plays.</p>
   {% if home.ridges %}{% include "home/_ridges.html" %}{% endif %}
   <h2 class="h5 mt-4">Spotlights</h2>
   {% for key, spot, needs in spots %}
   {% if spot %}
-  {% for width in (1158, 808, 392) %}
-  <h3 class="h6 mt-3">{{ key }} at {{ "{:,}".format(width) }}</h3>
+  {% for width, across in ((1158, "3 or 4 cards across"), (808, "2 cards across"), (392, "1 card across")) %}
+  <h3 class="h6 mt-3">{{ titles[key] }}, {{ across }}</h3>
   <div class="preview-spot only-{{ width }}">{% include "home/_spotlight.html" %}</div>
   {% endfor %}
   {% else %}
-  <p class="text-body-secondary"><i class="bi bi-slash-circle"></i> {{ key }}: no data. Needs {{ needs }}.</p>
+  <p class="text-body-secondary"><i class="bi bi-slash-circle"></i> {{ titles[key] }}: not enough in your plays. Needs {{ needs }}.</p>
   {% endif %}
   {% endfor %}
   {% for session, cards in groups %}
